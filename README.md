@@ -26,8 +26,11 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 ```toml
 dependencies = [
     "dev-chat @ git+https://github.com/is7and22/agent-kit@v0.1.0#subdirectory=chat",
+    "dev-contracts @ git+https://github.com/is7and22/agent-kit@v0.1.0#subdirectory=contracts",
 ]
 ```
+
+子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`；`dev-contracts`、`dev-eval`、`dev-infra` 不依賴其他子套件。
 
 連不到 GitHub 的環境（中國大陸、離線交付）先在能連的地方打成 wheel 帶進去。
 
@@ -36,3 +39,17 @@ dependencies = [
 ## 支援的 Python
 
 3.11 以上。CI 跑 3.11 與 3.14。
+
+## 開發
+
+uv workspace，四個子套件各自是一個發行套件。
+
+```sh
+uv sync
+uv run pytest
+uv run lint-imports   # import 邊界，設定在 .importlinter
+uv run mypy
+pre-commit run --all-files
+```
+
+各子套件的用法見各自的 README。

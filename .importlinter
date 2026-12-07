@@ -1,0 +1,78 @@
+# import 邊界。lint-imports 讀本檔；CI 每個 Python 版本都跑
+[importlinter]
+root_packages =
+    dev.chat
+    dev.contracts
+    dev.eval
+    dev.infra
+include_external_packages = True
+
+# 共用層不得依賴任何項目的程式碼。新項目的前綴出現時加進 forbidden_modules
+[importlinter:contract:no-project-code]
+name = dev 底下不 import 項目模組
+type = forbidden
+source_modules =
+    dev.chat
+    dev.contracts
+    dev.eval
+    dev.infra
+forbidden_modules =
+    ts
+    fi
+
+# 宣告詞彙是葉節點：不依賴其他子套件
+[importlinter:contract:contracts-is-leaf]
+name = dev.contracts 不依賴其他子套件
+type = forbidden
+source_modules =
+    dev.contracts
+forbidden_modules =
+    dev.chat
+    dev.eval
+    dev.infra
+
+# 機制層不依賴轉接層：外部資源一律由組裝根注入
+[importlinter:contract:chat-not-infra]
+name = dev.chat 不依賴 dev.infra 與 dev.eval
+type = forbidden
+source_modules =
+    dev.chat
+forbidden_modules =
+    dev.infra
+    dev.eval
+
+[importlinter:contract:eval-is-leaf]
+name = dev.eval 不依賴其他子套件
+type = forbidden
+source_modules =
+    dev.eval
+forbidden_modules =
+    dev.chat
+    dev.contracts
+    dev.infra
+
+[importlinter:contract:infra-not-chat]
+name = dev.infra 不依賴 dev.chat 與 dev.eval
+type = forbidden
+source_modules =
+    dev.infra
+forbidden_modules =
+    dev.chat
+    dev.eval
+
+# 追蹤由呼叫端注入 callbacks；子套件不得直接依賴追蹤套件。
+# dev.eval.langfuse_sync / langfuse_experiment 是選用安裝 [langfuse] 的模組，例外
+[importlinter:contract:no-tracing-deps]
+name = 不直接依賴 Langfuse 與 OpenTelemetry
+type = forbidden
+source_modules =
+    dev.chat
+    dev.contracts
+    dev.infra
+    dev.eval
+forbidden_modules =
+    langfuse
+    opentelemetry
+ignore_imports =
+    dev.eval.langfuse_sync -> langfuse
+    dev.eval.langfuse_experiment -> langfuse
