@@ -199,8 +199,17 @@ def encode_sse(event: BaseEvent) -> dict[str, str]:
 
 
 async def _encoded(events: AsyncIterator[BaseEvent]) -> AsyncIterator[dict[str, str]]:
+    """序列化放在這裡，失敗時補一個 RUN_ERROR，前端才知道這輪結束了。
+
+    agent 送進來的 dict 若含不可序列化的值，事件建得出來、到這裡才會失敗。
+    """
     async for event in events:
-        yield encode_sse(event)
+        try:
+            yield encode_sse(event)
+        except (TypeError, ValueError) as e:  # pydantic 序列化失敗丟 PydanticSerializationError（ValueError 子類）
+            logger.exception("[AG-UI] 事件序列化失敗 | type={}", event.type)
+            yield encode_sse(RunErrorEvent(message=f"事件序列化失敗：{type(e).__name__}"))
+            return
 
 
 def _interrupt_from_payload(payload: object) -> Interrupt:

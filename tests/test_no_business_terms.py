@@ -5,7 +5,12 @@
 註解、測試資料、README 一律要掃，只清識別字不夠。
 
 比對單位是「詞」：識別字依 snake_case 與 camelCase 拆開後逐詞比對，所以
-`order_id`、`customerName` 會中，`border`、`OrderedDict` 不會。
+`order_id`、`customerName` 會中，`border`、`OrderedDict` 不會。沒有歧義的詞幹
+（consent、crisis、intake 等）改比對整個識別字的子字串，連 `reconsented` 這類複合詞
+與詞形變化一起擋。
+
+不掃的路徑：`docs/`（派工單要寫出被禁的詞才能交代規則）、根目錄 `CLAUDE.md` 與
+`.pre-commit-config.yaml`（兩者在描述這條規則本身）。
 """
 
 from __future__ import annotations
@@ -41,6 +46,8 @@ FORBIDDEN_WORDS = frozenset(
 )
 # 開頭相符就算中：clinic、clinical、clinician 都要擋
 FORBIDDEN_PREFIXES = ("clin",)
+# 整個識別字（轉小寫、不拆詞）含這些子字串就算中：詞形變化與複合詞
+FORBIDDEN_SUBSTRINGS = ("consent", "crisis", "crises", "intake", "procurement", "agenc")
 # 中文沒有詞界，直接比對子字串
 FORBIDDEN_ZH = (
     "訂單",
@@ -62,7 +69,10 @@ FORBIDDEN_ZH = (
 ALLOWED_ZH = ("客戶端",)
 
 SCANNED_DIRS = ("chat", "contracts", "eval", "infra", "tests", ".github")
-SCANNED_SUFFIXES = {".py", ".md", ".toml", ".yml", ".yaml", ".json", ".cfg", ".ini", ".txt"}
+SCANNED_SUFFIXES = {
+    ".py", ".md", ".toml", ".yml", ".yaml", ".json", ".cfg", ".ini", ".txt",
+    ".sh", ".sql", ".html", ".js", ".j2", "",
+}
 SCANNED_ROOT_FILES = ("README.md", "pyproject.toml", ".importlinter")
 SELF = Path(__file__).resolve()
 
@@ -84,6 +94,9 @@ def find_terms(text: str) -> list[tuple[int, str]]:
         for word in _words(line):
             if word in FORBIDDEN_WORDS or word.startswith(FORBIDDEN_PREFIXES):
                 hits.append((lineno, word))
+        for token in _WORD.findall(line):
+            lowered = token.lower()
+            hits.extend((lineno, s) for s in FORBIDDEN_SUBSTRINGS if s in lowered)
         zh_line = line
         for allowed in ALLOWED_ZH:
             zh_line = zh_line.replace(allowed, "")
@@ -99,7 +112,7 @@ def _scanned_files() -> list[Path]:
             continue
         for path in base.rglob("*"):
             if path.is_file() and path.suffix in SCANNED_SUFFIXES and path.resolve() != SELF:
-                if not any(part in {".venv", "__pycache__", ".mypy_cache"} for part in path.parts):
+                if not any(part.startswith(".venv") or part in {"__pycache__", ".mypy_cache"} for part in path.parts):
                     files.append(path)
     return sorted(files)
 
@@ -125,6 +138,8 @@ def test_source_has_no_business_terms() -> None:
         ("客戶端與客戶", ["客戶"]),
         ("border = OrderedDict()", []),
         ("refreshed escalate declined", []),
+        ("_runner_auto_reconsented", ["consent"]),
+        ("crises intakes", ["crises", "intake"]),
     ],
 )
 def test_matcher(line: str, expected: list[str]) -> None:

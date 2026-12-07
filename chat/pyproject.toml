@@ -14,6 +14,7 @@ dependencies = [
     "loguru>=0.7.3",
     "pydantic>=2.11",
     "sse-starlette>=2.1.0",
+    "typing-extensions>=4.12",
 ]
 
 [tool.uv.sources]

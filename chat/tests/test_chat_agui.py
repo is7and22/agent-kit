@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import pytest
-from ag_ui.core import BaseEvent
+from ag_ui.core import BaseEvent, CustomEvent, RunFinishedEvent, RunStartedEvent
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
@@ -556,3 +556,16 @@ def test_history_uses_the_injected_decision_resolver() -> None:
 
 def test_history_decisions_default_to_empty_without_a_resolver() -> None:
     assert _history(TestClient(_app(with_history=True)), threadId="t-1").json()["resolvedDecisions"] == []
+
+
+async def test_unserializable_event_ends_the_stream_with_run_error() -> None:
+    """agent 送出不可序列化的值時，串流以 RUN_ERROR 收尾，不是無聲斷線。"""
+    from dev.chat.agui import _encoded
+
+    async def events():
+        yield RunStartedEvent(thread_id="t", run_id="r")
+        yield CustomEvent(name="x", value={"bad": object()})
+        yield RunFinishedEvent(thread_id="t", run_id="r")
+
+    frames = [json.loads(f["data"]) async for f in _encoded(events())]
+    assert [f["type"] for f in frames] == ["RUN_STARTED", "RUN_ERROR"]

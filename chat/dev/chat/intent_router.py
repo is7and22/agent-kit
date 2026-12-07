@@ -34,6 +34,7 @@ from typing import Any
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from loguru import logger
@@ -54,6 +55,7 @@ from dev.chat.declare import (
     text_reply_node,
 )
 from dev.chat.form_escape import FormEscapeDetector
+from dev.chat.intent_classifier import IntentClassifier
 from dev.chat.state import ChatState
 from dev.chat.turn_interceptor import TurnInterceptor
 from dev.contracts.llm import extract_text
@@ -179,9 +181,9 @@ class IntentRouter:
         self,
         flows: dict[str, Any],
         default_flow: str,
-        checkpointer: Any,
-        intent_classifier: Any | None = None,
-        fallback_classifier: Any | None = None,
+        checkpointer: BaseCheckpointSaver,
+        intent_classifier: IntentClassifier | None = None,
+        fallback_classifier: IntentClassifier | None = None,
         confidence_threshold: float = _DEFAULT_CONFIDENCE_THRESHOLD,
         fallback_margin_threshold: float = _DEFAULT_FALLBACK_MARGIN_THRESHOLD,
         escape_confidence_threshold: float = _DEFAULT_ESCAPE_CONFIDENCE_THRESHOLD,
