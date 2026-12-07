@@ -36,11 +36,12 @@ authorized: 「好，先派 agent-kit v0.2.0」（2026-12-07，使用者對協�
 寫入端：checkpoint 只由 `IntentRouter` 的 graph 執行寫；本單新增的只讀 checkpoint（pending interrupts），不新增寫入
 驗收分派：執行者做驗收 1 到 4（測試與檔案，不開 qa）
 手冊：不適用（共用程式庫，沒有使用者畫面）
+突變範圍：權限（誰的確認能讓寫入發生、能發生幾次）
 資源：手機 無；頻道 無；併主幹 照收尾規則；閘門 無；等 無
 
 ## 驗收
 
-1. 第 5 步的五支測試在 3.11 與 3.14 都綠；各自把對應的防護拿掉（突變）會紅，進度貼紅的那一行
+1. 第 5 步的五支測試在 3.11 與 3.14 都綠。突變只做兩條：拿掉 interruptId 比對、拿掉鎖，各自讓對應的測試紅，進度貼紅的那一行
 2. v0.1.0 既有測試全部不改判準照綠，含 `chat/tests/test_chat_thread_id.py` 的三組 thread_id
 3. `pre-commit run --all-files` 綠，import-linter 與業務名詞守衛不放寬
 4. README 有「續跑的保證」一段，`error_message` 有最小用法
