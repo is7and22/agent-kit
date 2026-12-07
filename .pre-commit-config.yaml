@@ -2,7 +2,7 @@
 # 本 repo 公開：客戶資料、主機位址、金鑰、業務名詞一律不得進來
 repos:
   - repo: https://github.com/is7and22/dev-checks
-    rev: v0.5.0
+    rev: v0.6.0
     hooks:
       - id: ticket-format
       - id: forbidden-text
