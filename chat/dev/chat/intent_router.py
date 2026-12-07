@@ -37,6 +37,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import StateSnapshot
 from loguru import logger
 
 from dev.chat.client_tools import answered_tool_call_ids, client_tool_names
@@ -151,6 +152,21 @@ def _has_client_tool_call(data: dict, client_names: set) -> bool:
             if name in client_names:
                 return True
     return False
+
+
+def _leaf_interrupt_ids(state: StateSnapshot) -> list[str]:
+    """`aget_state(subgraphs=True)` 的結果往下走到最深層，收沒有 error 的 task 的 interrupt id。
+
+    task 的 `state` 是 `StateSnapshot` 代表它是子圖、往下走；`None` 或只是 config
+    （沒要 subgraphs 時）就是葉節點。
+    """
+    ids: list[str] = []
+    for task in state.tasks:
+        if isinstance(task.state, StateSnapshot):
+            ids.extend(_leaf_interrupt_ids(task.state))
+        elif task.error is None:
+            ids.extend(i.id for i in task.interrupts)
+    return ids
 
 
 def _is_inner_node_event(metadata: dict) -> bool:
@@ -924,6 +940,24 @@ class IntentRouter:
         )
         async for ev in self._stream(stream_input, config, thread_id, is_disconnected):
             yield ev
+
+    async def pending_interrupts(self, thread_id: str) -> list[str]:
+        """這段對話正在等回答的 interrupt id（LangGraph 的 `Interrupt.id`）。沒有就回空清單。
+
+        AG-UI 端點續跑前用它比對客戶端回的 interruptId。只讀 checkpoint，不跑圖。
+
+        **從子圖最深層的 task 收，不看父圖那層。** flow 以子圖掛在父圖上，父圖的 task
+        要等整個子圖跑完才結束，期間父圖一直列著「進子圖時撞到的那個 interrupt」。
+        確認節點已經跑完、子圖停在下一個節點（例如寫入中途斷線）時，父圖仍說卡片在等，
+        重送同一個 id 就會再跑一次寫入。最深層的 task 才反映子圖實際停在哪裡。
+
+        **帶 error 的 task 不算。** 續跑之後節點丟例外，checkpoint 照樣留著那個
+        interrupt；再送一次 resume 時 LangGraph 會把**上一次**的回答再交給節點，
+        於是寫入又跑一次。卡片已經回答過，就不再收。
+        """
+        config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+        state = await self._get_graph().aget_state(config, subgraphs=True)
+        return _leaf_interrupt_ids(state)
 
     async def _check_interrupted(self, config: RunnableConfig) -> Any | None:
         """判斷 graph 是暫停在 `interrupt()`，還是真的跑完。

@@ -21,7 +21,7 @@ authorized: 「好，先派 agent-kit v0.2.0」（2026-12-07，使用者對協�
 
 1. **resume 要對上正在等的卡片**：帶 resume 的請求，先讀這段對話 checkpoint 的 pending interrupts，收到的 interruptId 集合要剛好等於它，否則送 `RUN_STARTED`、`RUN_ERROR`（固定文字，可由呼叫端換）並結束，不呼叫 `aresume_events`。沒有 pending 卻帶 resume 同樣拒絕
 2. **同一段對話的 resume 一次一個**：以命名空間化後的 thread_id 為鍵的行程內鎖，從第 1 步的檢查包到串流結束（含例外、斷線取消）。後到的等前一個跑完再檢查，卡片已處理就照第 1 步拒絕。鎖用 `WeakValueDictionary`，不隨對話數長大。README 寫明這是行程內的鎖，多 worker 或多副本時擋不住
-3. **錯誤文字不外洩**：`RUN_ERROR.message` 預設一律換成固定文字；`build_copilot_router` 增加注入點（例如 `error_message: Callable[[BaseException], str | None]`），呼叫端回字串就用它，回 `None` 用固定文字。例外原文只進 log。序列化失敗那條同樣處理
+3. **錯誤文字不外洩**：`RUN_ERROR.message` 預設一律換成固定文字；`build_copilot_router` 增加注入點（例如 `error_message(exc: BaseException) -> str | None`），呼叫端回字串就用它，回 `None` 用固定文字。例外原文只進 log。序列化失敗那條同樣處理
 4. **客戶端旁路**：拿掉讀 `forwardedProps.command.resume` 的舊式續跑，只收頂層 `resume[]`。查一遍 `forwardedProps`、`state` 還有沒有其他路徑進到 graph 的輸入或 config（例如 node 名稱），有就拿掉，並在進度列出查了哪些
 5. 每一項一支會紅的測試，放進 `tests/test_e2e_interrupt_resume.py` 或同層新檔，走 httpx ASGI 真的打端點：
    - 舊 interruptId 回應新卡片 → `RUN_ERROR`，flow 的寫入函式呼叫次數 0

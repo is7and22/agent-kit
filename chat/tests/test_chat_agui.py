@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
 import dev.chat.agui as agui_mod
 from dev.chat.agui import AguiAgent, build_copilot_router, encode_sse, extract_resume, to_agui_events
@@ -37,6 +38,26 @@ async def _echo_node(state: ChatState) -> dict[str, Any]:
     # resume 一個沒暫停過的 thread 時圖會從頭跑、messages 是空的
     last = state["messages"][-1].content if state["messages"] else ""
     return {"messages": [AIMessage(content=f"echo: {last}")]}
+
+
+@text_reply_node
+@implements(Checkpoint.STATE_MANAGEMENT)
+async def _ask_node(state: ChatState) -> dict[str, Any]:
+    interrupt({"type": "confirm_card", "payload": {}})
+    return {"messages": [AIMessage(content="ok")]}
+
+
+def _ask_agent() -> IntentRouter:
+    builder = StateGraph(ChatState)
+    builder.add_node("ask", _ask_node)
+    builder.add_edge(START, "ask")
+    builder.add_edge("ask", END)
+    return IntentRouter(
+        flows={"ask": builder.compile()},
+        default_flow="ask",
+        checkpointer=MemorySaver(),
+        confidence_threshold=0.5,
+    )
 
 
 def _echo_agent(checkpointer: MemorySaver | None = None) -> IntentRouter:
@@ -222,7 +243,8 @@ def test_extract_resume_rejects_multiple_entries() -> None:
     ("body", "expected"),
     [
         ({"resume": {"choiceId": "c1"}}, {"choiceId": "c1"}),
-        ({"forwardedProps": {"command": {"resume": {"confirmed": True}}}}, {"confirmed": True}),
+        # v0.2 起不收 forwardedProps.command.resume：那是繞過 interruptId 比對的旁路
+        ({"forwardedProps": {"command": {"resume": {"confirmed": True}}}}, None),
         ({"messages": []}, None),
         ({"resume": []}, None),
     ],
@@ -312,11 +334,21 @@ def test_sse_wire_format_uses_lf_separators() -> None:
 
 
 def test_resume_accepts_the_same_kwargs_as_a_normal_run() -> None:
-    """run 與 resume 用同一包參數呼叫 agent；從 HTTP 進去才驗得到實際的呼叫點。"""
+    """run 與 resume 用同一包參數呼叫 agent；從 HTTP 進去才驗得到實際的呼叫點。
+
+    v0.2 起 resume 要對上正在等的卡片，所以先跑出一張卡片、拿串流裡的 id 回送。
+    """
+    app = _app()
+    app.state.agent = _ask_agent()
+    client = TestClient(app)
+    first = [
+        json.loads(ln[len("data:") :]) for ln in _run(client, thread="resume-kwargs").text.split("\n") if ln.startswith("data:")
+    ]
+    (pending,) = first[-1]["outcome"]["interrupts"]
     resp = _run(
-        TestClient(_app()),
+        client,
         thread="resume-kwargs",
-        resume=[{"interruptId": "i1", "status": "resolved", "payload": {"confirmed": True}}],
+        resume=[{"interruptId": pending["id"], "status": "resolved", "payload": {"confirmed": True}}],
         context=[{"description": "目前畫面", "value": "設定頁"}],
         tools=[{"name": "updateField", "description": "改一格"}],
     )
@@ -353,6 +385,10 @@ class _SpyAgent:
     def aresume_events(self, decision: object, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
         self.calls.append(("resume", {"decision": decision, **kwargs}))
         return self._done()
+
+    async def pending_interrupts(self, thread_id: str) -> list[str]:
+        # v0.2 的 resume 要對上正在等的卡片；測試替身回下面 resume 帶的那個 id
+        return ["i"]
 
 
 @pytest.mark.parametrize("callbacks", [(), ("handler-a", "handler-b")])

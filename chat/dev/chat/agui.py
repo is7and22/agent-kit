@@ -15,6 +15,10 @@ agent 實例可以同時掛在別的接入端上。
 （狀態在 checkpointer，不在連線裡）。AG-UI 的「run 在中斷處以
 `RUN_FINISHED{outcome: interrupt}` 結束，客戶端開新 run 帶 `resume`」是同一件事。
 
+續跑的三道防護（interruptId 比對、同一段對話一次一個 resume、錯誤文字不外洩）在
+`build_copilot_router` 這一層，見 `_guarded_resume` 與 `_ErrorText`。`to_agui_events`
+本身維持純轉換。
+
 ## 注入的東西
 
 本模組不自己取任何外部資源，也不依賴任何追蹤套件：
@@ -29,9 +33,11 @@ agent 實例可以同時掛在別的接入端上。
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
+from weakref import WeakValueDictionary
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
@@ -67,6 +73,45 @@ if TYPE_CHECKING:
 REASON_INPUT_REQUIRED = "input_required"
 
 
+# 對外的 RUN_ERROR 一律用固定文字；例外原文只進 log。呼叫端用 `error_message` 換。
+RUN_ERROR_MESSAGE = "處理時發生錯誤，請稍後再試。"
+# 帶 resume 的請求對不上正在等的卡片時送這句（已處理過、舊卡片、或根本沒有在等）。
+RESUME_REJECTED_MESSAGE = "這個確認已經處理過或已失效，請重新整理後再試。"
+
+
+class ResumeRejected(Exception):
+    """resume 帶的 interruptId 對不上這段對話正在等的卡片。
+
+    `error_message` 收得到它，要換拒絕的文字就判斷這個型別。
+    """
+
+
+class _ResumeLocks:
+    """同一段對話（命名空間化後的 thread_id）的 resume 一次一個。
+
+    帶同一個 interruptId 的兩個 resume（連點、兩個分頁）同時到時，兩個都在對方寫回
+    checkpoint 前通過比對，寫入就跑兩次。鎖從比對包到串流結束，後到的等前一個跑完
+    再比對，卡片那時已經不在等了，就被拒。
+
+    `WeakValueDictionary`：沒有請求拿著的鎖自動消失，不隨對話數長大。
+    **行程內的鎖**：多 worker 或多副本時擋不住跨行程的並行 resume。
+    """
+
+    def __init__(self) -> None:
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    def for_key(self, key: str) -> asyncio.Lock:
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[key] = lock
+        return lock
+
+
+# 模組層級一份：同一個 agent 掛在兩個 router 上（例如兩個 prefix）時也要共用同一把鎖。
+_RESUME_LOCKS = _ResumeLocks()
+
+
 class ChatAgent(Protocol):
     """`build_copilot_router` 對 agent 的要求。`IntentRouter` 滿足它。"""
 
@@ -80,6 +125,7 @@ async def to_agui_events(
     *,
     thread_id: str,
     run_id: str,
+    error_message: Callable[[BaseException], str] | None = None,
 ) -> AsyncIterator[BaseEvent]:
     """把 `IntentRouter` 的事件翻成 AG-UI 事件。純函式，沒有 IO。
 
@@ -95,6 +141,11 @@ async def to_agui_events(
        塞進 `TOOL_CALL_*` 會讓客戶端以為要執行東西。
     4. **`client_tool_call` 用 `TOOL_CALL_*`**。它就是一次工具呼叫：請客戶端執行並
        回傳結果，客戶端據此加一則 tool 訊息、開下一個 run。
+
+    `error_message(exc)` 決定 `RUN_ERROR.message`。不給就是原文（例外的 `str`、來源
+    `error` 事件的 message），只適合不對外的用途；對外的端點由 `build_copilot_router`
+    一律給。來源的 `error` 事件只有字串（`IntentRouter` 自己接住例外），這裡包成
+    `RuntimeError` 再交出去，原本的例外型別拿不到。
     """
     yield RunStartedEvent(thread_id=thread_id, run_id=run_id)
 
@@ -135,8 +186,10 @@ async def to_agui_events(
                         outcome=RunFinishedSuccessOutcome(),
                     )
                 else:
-                    message = _as_dict(_loads(raw)).get("message", "unknown error")
-                    yield RunErrorEvent(message=str(message))
+                    message = str(_as_dict(_loads(raw)).get("message", "unknown error"))
+                    if error_message is not None:
+                        message = error_message(RuntimeError(message))
+                    yield RunErrorEvent(message=message)
                 finished = True
 
             elif name == "client_tool_call":
@@ -175,7 +228,7 @@ async def to_agui_events(
         logger.exception("[AGUI] stream failed | thread={}", thread_id)
         if text_open:
             yield TextMessageEndEvent(message_id=message_id)
-        yield RunErrorEvent(message=str(e))
+        yield RunErrorEvent(message=error_message(e) if error_message is not None else str(e))
         return
 
     # 來源提早結束（既沒 done 也沒 interrupt）也要收尾，否則客戶端會等到逾時
@@ -198,17 +251,22 @@ def encode_sse(event: BaseEvent) -> dict[str, str]:
     return {"data": event.model_dump_json(by_alias=True)}
 
 
-async def _encoded(events: AsyncIterator[BaseEvent]) -> AsyncIterator[dict[str, str]]:
+async def _encoded(
+    events: AsyncIterator[BaseEvent],
+    error_message: Callable[[BaseException], str] | None = None,
+) -> AsyncIterator[dict[str, str]]:
     """序列化放在這裡，失敗時補一個 RUN_ERROR，前端才知道這輪結束了。
 
     agent 送進來的 dict 若含不可序列化的值，事件建得出來、到這裡才會失敗。
+    `error_message` 同 `to_agui_events`。
     """
     async for event in events:
         try:
             yield encode_sse(event)
         except (TypeError, ValueError) as e:  # pydantic 序列化失敗丟 PydanticSerializationError（ValueError 子類）
             logger.exception("[AG-UI] 事件序列化失敗 | type={}", event.type)
-            yield encode_sse(RunErrorEvent(message=f"事件序列化失敗：{type(e).__name__}"))
+            text = error_message(e) if error_message is not None else f"事件序列化失敗：{type(e).__name__}"
+            yield encode_sse(RunErrorEvent(message=text))
             return
 
 
@@ -254,15 +312,11 @@ def extract_resume(body: dict[str, Any]) -> object:
     - 只取 `payload`：`{interruptId, status}` 是協議層欄位，節點不認識。
     - `cancelled` 送 `{"cancelled": True}`，不在這一層翻成各節點的取消語意；
       節點要顯式處理取消就讀這個鍵。
-    - 頂層 `resume` 是標準位置；`forwardedProps.command.resume` 是其他客戶端的形狀，
-      一併收。
+    - 只收頂層 `resume`。v0.1 另外收 `forwardedProps.command.resume`，v0.2 拿掉：
+      `forwardedProps` 是客戶端任意轉交的欄位，留著它就多一條繞過 interruptId 比對的路。
     - 非陣列的單值原樣放行，不猜形狀。
     """
     entries = body.get("resume")
-    if entries is None:
-        forwarded = body.get("forwardedProps") or {}
-        command = forwarded.get("command") or {}
-        entries = command.get("resume")
     if entries is None:
         return None
 
@@ -366,6 +420,7 @@ def build_copilot_router(
     verify_thread_binding: Callable[[dict[str, Any], str], Awaitable[None]] | None = None,
     resolve_decisions: Callable[[dict[str, Any]], list[Any]] | None = None,
     extra_agents: Mapping[str, AguiAgent] | None = None,
+    error_message: Callable[[BaseException], str | None] | None = None,
 ) -> APIRouter:
     """建出 AG-UI 端點：`GET /info`、`POST /agent/{id}/run`、`GET /agent/{id}/history`。
 
@@ -383,6 +438,18 @@ def build_copilot_router(
       別人的資源上。不注入就是不驗。
     - `resolve_decisions`：見 `AguiAgent`。
     - `extra_agents`：同一個 prefix 上多掛的 agent，`{agent_id: AguiAgent}`。
+    - `error_message(exc)`：`RUN_ERROR.message` 的文字。回字串就用它，回 `None` 用固定
+      文字（`RUN_ERROR_MESSAGE`；resume 被拒時 `RESUME_REJECTED_MESSAGE`）。不注入就
+      一律固定文字，例外原文只進 log。flow 裡的例外被 `IntentRouter` 接住、只剩訊息
+      字串，這裡收到的是包了那個字串的 `RuntimeError`，原本的型別拿不到。
+
+    續跑（body 帶 `resume[]`）的防護，不能關：
+    1. 收到的 interruptId 集合要剛好等於 agent `pending_interrupts(thread_id)` 回的
+       集合，否則 `RUN_STARTED` → `RUN_ERROR` 並結束，不呼叫 `aresume_events`。沒有
+       pending、agent 沒有 `pending_interrupts` 都算對不上。
+    2. 同一個 thread_id 的 resume 一次一個（`_ResumeLocks`），鎖從比對包到串流結束。
+    3. `RUN_FINISHED` 帶的 interrupt id 換成 `pending_interrupts` 回的值，客戶端回傳的
+       才對得上。
 
     路徑是寫死的，factory 不收 prefix；掛在 app 上時由 `include_router(prefix=...)` 給。
 
@@ -405,6 +472,7 @@ def build_copilot_router(
         registry[extra_id] = spec
 
     single_agent_mode = not extra_agents
+    error_text = _error_text(error_message)
     router_callbacks = list(callbacks)
     router = APIRouter()
 
@@ -488,7 +556,13 @@ def build_copilot_router(
         source: AsyncIterator[dict[str, Any]]
         if resume is not None:
             logger.info("[AGUI] resume | thread={} | agent={}", thread_id, resolved_id)
-            source = agent.aresume_events(decision=resume, **common)
+            source = _guarded_resume(
+                agent,
+                thread_id=thread_id,
+                answered=_resume_interrupt_ids(body),
+                decision=resume,
+                common=common,
+            )
         else:
             # 客戶端執行完工具之後的那一輪：body 裡沒有新的 user 訊息，只多了 tool 訊息。
             # 不分流的話會撈到上一個問題重跑一次，而工具結果被忽略。
@@ -509,10 +583,12 @@ def build_copilot_router(
         # `sep="\n"` 是線材格式的硬需求：sse_starlette 預設 "\r\n"，而 `@ag-ui/client`
         # 只用 /\n\n/ 切事件塊。送 \r\n\r\n 的話整條串流會黏成一塊，要到結束才在
         # JSON.parse 失敗，看起來像內容壞掉而不是格式問題。
-        return EventSourceResponse(
-            _encoded(to_agui_events(source, thread_id=thread_id, run_id=run_id)),
-            sep="\n",
+        events = _with_interrupt_ids(
+            to_agui_events(source, thread_id=thread_id, run_id=run_id, error_message=error_text),
+            agent,
+            thread_id=thread_id,
         )
+        return EventSourceResponse(_encoded(events, error_text), sep="\n")
 
     run_endpoint: Callable[..., Any] = rate_limit(run) if rate_limit is not None else run
 
@@ -554,6 +630,99 @@ def build_copilot_router(
     router.add_api_route("/agent/{requested_agent_id}/run", run_endpoint, methods=["POST"])
     router.add_api_route("/agent/{requested_agent_id}/history", history, methods=["GET"])
     return router
+
+
+def _error_text(custom: Callable[[BaseException], str | None] | None) -> Callable[[BaseException], str]:
+    """呼叫端的 `error_message` 加上固定文字的退路。呼叫端自己丟例外也退回固定文字。"""
+
+    def text(exc: BaseException) -> str:
+        if custom is not None:
+            try:
+                chosen = custom(exc)
+            except Exception:  # noqa: BLE001 — 注入的函式失敗不能讓錯誤原文外洩，也不能讓串流沒有終結事件
+                logger.exception("[AGUI] error_message 失敗，改用固定文字")
+                chosen = None
+            if isinstance(chosen, str):
+                return chosen
+        return RESUME_REJECTED_MESSAGE if isinstance(exc, ResumeRejected) else RUN_ERROR_MESSAGE
+
+    return text
+
+
+def _resume_interrupt_ids(body: dict[str, Any]) -> set[str]:
+    """resume 陣列裡客戶端回的 interruptId。非陣列的單值沒有 id，回空集合，比對時一定被拒。"""
+    entries = body.get("resume")
+    if not isinstance(entries, list):
+        return set()
+    return {str(e["interruptId"]) for e in entries if isinstance(e, dict) and e.get("interruptId")}
+
+
+async def _pending_interrupts(agent: ChatAgent, thread_id: str) -> list[str] | None:
+    """agent 有 `pending_interrupts` 就問它；沒有回 `None`。"""
+    lookup = getattr(agent, "pending_interrupts", None)
+    if lookup is None:
+        return None
+    return list(await lookup(thread_id))
+
+
+async def _guarded_resume(
+    agent: ChatAgent,
+    *,
+    thread_id: str,
+    answered: set[str],
+    decision: object,
+    common: dict[str, Any],
+) -> AsyncIterator[dict[str, Any]]:
+    """比對 interruptId，對得上才續跑；鎖從比對包到續跑的串流結束。
+
+    鎖只包比對不包執行的話，兩個請求照樣先後通過比對、各自續跑，寫入跑兩次，而且
+    沒有任何錯誤訊息。所以這裡是 generator：串流結束、丟例外或被取消時才離開 `async with`。
+    """
+    async with _RESUME_LOCKS.for_key(thread_id):
+        pending = await _pending_interrupts(agent, thread_id)
+        if not pending or set(pending) != answered:
+            logger.warning(
+                "[AGUI] resume 對不上正在等的卡片，拒絕 | thread={} | pending={} | answered={}",
+                thread_id,
+                pending,
+                sorted(answered),
+            )
+            raise ResumeRejected
+        async for item in agent.aresume_events(decision=decision, **common):
+            yield item
+
+
+async def _with_interrupt_ids(
+    events: AsyncIterator[BaseEvent],
+    agent: ChatAgent,
+    *,
+    thread_id: str,
+) -> AsyncIterator[BaseEvent]:
+    """`RUN_FINISHED{outcome: interrupt}` 的 id 換成 LangGraph 的 `Interrupt.id`。
+
+    `to_agui_events` 是純函式，拿不到 checkpoint，只能給一個隨機 id；客戶端回傳的
+    是這個 id，不換的話續跑的比對永遠對不上。agent 沒有 `pending_interrupts`、或數量
+    對不上時保留原值並記 warning：續跑會被拒，比拿錯的 id 去對好查。
+    """
+    async for event in events:
+        outcome = getattr(event, "outcome", None)
+        if isinstance(event, RunFinishedEvent) and isinstance(outcome, RunFinishedInterruptOutcome):
+            try:
+                ids = await _pending_interrupts(agent, thread_id)
+            except Exception:  # noqa: BLE001 — 讀不到 id 時卡片照送，續跑會被比對擋下
+                logger.exception("[AGUI] 讀 pending interrupts 失敗 | thread={}", thread_id)
+                ids = None
+            if ids is not None and len(ids) == len(outcome.interrupts):
+                interrupts = [i.model_copy(update={"id": new_id}) for i, new_id in zip(outcome.interrupts, ids)]
+                event = event.model_copy(update={"outcome": outcome.model_copy(update={"interrupts": interrupts})})
+            else:
+                logger.warning(
+                    "[AGUI] interrupt id 換不了，保留原值 | thread={} | pending={} | sent={}",
+                    thread_id,
+                    ids,
+                    len(outcome.interrupts),
+                )
+        yield event
 
 
 def _tool_results_after_last_user(body: dict[str, Any]) -> list[dict[str, str]]:

@@ -59,6 +59,37 @@ app.include_router(
 
 interrupt 與 resume 的完整走法見 repo 根目錄 `tests/test_e2e_interrupt_resume.py`。
 
+## 續跑的保證
+
+v0.2 起，`build_copilot_router` 對帶 `resume[]` 的請求一律做下面的檢查，不能關。各項的測試在 repo 根目錄 `tests/test_resume_guard.py`。
+
+1. **resume 要對上正在等的卡片。** 收到的 interruptId 集合要剛好等於 `IntentRouter.pending_interrupts(thread_id)` 回的集合。對不上時送 `RUN_STARTED`、`RUN_ERROR`（`RESUME_REJECTED_MESSAGE`）就結束，不續跑。以下都算對不上：舊卡片的 id、這段對話沒有在等卡片、agent 沒有 `pending_interrupts`
+2. **卡片續跑後出錯就作廢。** 續跑之後節點丟例外，那張卡片算已回答；再送同一個 id 會被拒，只能送新訊息重來
+3. **同一段對話的 resume 一次一個。** 以命名空間化後的 thread_id 為鍵上鎖，從比對包到串流結束（含例外與斷線取消）。後到的請求等前一個跑完再比對，卡片那時已經處理過，所以被拒
+4. **錯誤文字不外洩。** `RUN_ERROR.message` 一律是固定文字（`RUN_ERROR_MESSAGE`），例外原文只寫進 log
+5. **只收頂層 `resume[]`。** v0.1 會讀 `forwardedProps.command.resume`，v0.2 拿掉了
+
+**interruptId 的值格式改了。** `RUN_FINISHED.outcome.interrupts[].id` 從 v0.1 的 `int-` 加 12 碼 hex（每次隨機產生）改成 LangGraph 的 `Interrupt.id`（32 碼 hex）。欄位位置不變，前端照原樣回傳就好；解析或比對 `int-` 前綴的前端要改。
+
+**限制：**
+
+- 鎖只在單一行程內有效。多 worker 或多副本時，兩個 resume 落在不同行程就擋不住，要另外加跨行程的鎖（例如資料庫的 advisory lock）
+- 確認和寫入放在同一個節點時，續跑到一半斷線取消，checkpoint 不會記下卡片已經回答過；重送同一個 id 會再跑一次那個節點。避開的方法：**確認節點只呼叫 `interrupt()`，寫入放在下一個節點**。確認節點跑完，卡片就不在 pending 裡了，斷線後重送會被拒
+
+### 換錯誤文字：`error_message`
+
+```python
+def error_message(exc: BaseException) -> str | None:
+    if isinstance(exc, ResumeRejected):
+        return "這張卡片已經處理過了"
+    return None  # 其餘用固定文字
+
+
+build_copilot_router(..., error_message=error_message)
+```
+
+回字串就用它，回 `None` 用固定文字；這個函式自己丟例外時也退回固定文字。flow 裡丟的例外會先被 `IntentRouter` 接住，只剩訊息字串，所以這裡收到的是包了那個字串的 `RuntimeError`，原本的例外型別拿不到。要給使用者看特定文字，請在 flow 裡就把例外訊息寫成那段文字，再在這裡判斷要不要放行。`ResumeRejected` 從 `dev.chat.agui` import。
+
 ## 相依
 
 `uv tree` 裡會看到 `opentelemetry-api`：它是 FastAPI 0.143 起的硬相依，只有 API、沒有 SDK。本套件不 import 它，也不帶 `opentelemetry-sdk` 或 `langfuse`（`tests/test_dependency_tree.py` 守）。
