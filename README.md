@@ -1,0 +1,38 @@
+# agent-kit
+
+LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、意圖路由、節點宣告、評估，以及 agent 端接外部資源的轉接（JWT、checkpointer、LLM、MCP client）。沒有業務程式。
+
+本 repo 公開，授權 Apache-2.0。客戶資料、主機位址、網域、帳號、密鑰與任何業務名詞都不得放進來；pre-commit 擋常見的幾種。
+
+## 收什麼
+
+整個 repo 一個版本號，底下是四個子套件，import 前綴都是 `dev`（命名空間套件）：
+
+| 子套件 | import | 內容 |
+|---|---|---|
+| `chat/` | `dev.chat` | AG-UI 端點、事件轉換、interrupt 與 resume、對話歷史、thread_id、狀態基底、意圖路由、flow 建構器 |
+| `contracts/` | `dev.contracts` | 節點與工具的宣告詞彙 |
+| `eval/` | `dev.eval` | 評估機制；Langfuse 同步是選用安裝 `[langfuse]` |
+| `infra/` | `dev.infra` | JWT 驗證、checkpointer、LLM 建構、MCP client |
+
+共用層不自己取外部資源，也不依賴任何追蹤套件：LLM、checkpointer、callbacks 都由項目的組裝根注入。
+
+## 版本
+
+照 semver 打 tag（`v0.1.0`）。項目引用時指定 tag，不跟 main。打 tag 由協調決定。
+
+## 引用
+
+```toml
+dependencies = [
+    "dev-chat @ git+https://github.com/is7and22/agent-kit@v0.1.0#subdirectory=chat",
+]
+```
+
+連不到 GitHub 的環境（中國大陸、離線交付）先在能連的地方打成 wheel 帶進去。
+
+項目根目錄不得有 `dev.py` 或帶 `__init__.py` 的 `dev/`，會蓋掉命名空間。
+
+## 支援的 Python
+
+3.11 以上。CI 跑 3.11 與 3.14。
