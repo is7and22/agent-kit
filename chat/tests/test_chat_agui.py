@@ -5,11 +5,12 @@ graph 本身由其他測試覆蓋；這裡只驗 AG-UI 這一層。
 
 from __future__ import annotations
 
+import inspect
 import json
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from ag_ui.core import BaseEvent, CustomEvent, RunFinishedEvent, RunStartedEvent
@@ -605,3 +606,56 @@ async def test_unserializable_event_ends_the_stream_with_run_error() -> None:
 
     frames = [json.loads(f["data"]) async for f in _encoded(events())]
     assert [f["type"] for f in frames] == ["RUN_STARTED", "RUN_ERROR"]
+
+
+def _foreign_decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """模擬 slowapi 的 `Limiter.limit` 在 FastAPI < 0.125 看起來的樣子。
+
+    舊版 FastAPI 從原函式取簽名（字串標註），卻用 wrapper 的 `__globals__` 解析；新版
+    先 `inspect.unwrap` 才取，所以用 `functools.wraps` 的裝飾器在新版重現不出來。這裡
+    直接給 `__signature__`、不留 `__wrapped__`，在任何版本都是「簽名來自原函式、名字
+    在 wrapper 的模組裡找」。wrapper 的模組有 `Request`（slowapi 的也有），沒有
+    `EventSourceResponse`。
+    """
+    namespace: dict[str, Any] = {"fn": fn}
+    exec(  # noqa: S102 — 刻意造一個 __globals__ 不是 agui 的 wrapper
+        "from starlette.requests import Request\n"
+        "async def wrapper(*args, **kwargs):\n"
+        "    return await fn(*args, **kwargs)\n",
+        namespace,
+    )
+    assert "EventSourceResponse" not in namespace
+    wrapper: Any = namespace["wrapper"]
+    wrapper.__signature__ = inspect.signature(fn)
+    return cast("Callable[..., Any]", wrapper)
+
+
+def _paths(app: FastAPI) -> set[str]:
+    return set(app.openapi()["paths"])
+
+
+def test_openapi_builds_when_run_is_wrapped_by_a_foreign_decorator() -> None:
+    """`rate_limit` 可以是任何裝飾器；wrapper 的 `__globals__` 不含本模組的名字時，
+    `/openapi.json` 與 `/docs` 不能 500。`/run` 照常不算數，問題只在文件頁浮現。"""
+    app = FastAPI()
+    app.state.checkpointer = MemorySaver()
+    app.state.agent = _echo_agent(app.state.checkpointer)
+    app.include_router(
+        build_copilot_router(
+            get_agent=lambda r: r.app.state.agent,
+            verify_token=lambda r: dict(IDENTITY),
+            agent_id="demo",
+            rate_limit=_foreign_decorator,
+        ),
+        prefix="/agui",
+    )
+    assert "/agui/agent/{requested_agent_id}/run" in _paths(app)
+    assert _run(TestClient(app)).status_code == 200
+
+
+def test_openapi_paths_without_rate_limit_are_unchanged() -> None:
+    assert _paths(_app()) == {
+        "/agui/info",
+        "/agui/agent/{requested_agent_id}/run",
+        "/agui/agent/{requested_agent_id}/history",
+    }
