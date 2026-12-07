@@ -1,0 +1,46 @@
+"""LangGraph 對話 agent 的共用機制層。
+
+只放機制，不放領域內容。判準：新項目只寫 flows、tools、prompts、intents 設定與
+組裝，其餘不必寫、也不必改這一層。所以業務名詞、特定 prompt 文字、特定
+intent／flow 名稱都不屬於這裡，只能由組裝處以參數傳進來。
+
+## 注入
+
+這一層不自己取任何外部資源，也不依賴任何追蹤套件：
+
+| 接縫 | 注入什麼 |
+|---|---|
+| `IntentRouter(...)` | `checkpointer`（必填）、`intent_classifier`、`callbacks` |
+| `IntentRouter.astream_events(...)` 等 | 單次請求的 `callbacks`，接在建構時的後面 |
+| `LLMIntentClassifier(...)` | `llm`（必填） |
+| `build_copilot_router(...)` | `get_agent`、`verify_token`、`get_checkpointer`、`callbacks` |
+
+必填的在建構時就驗證，設定錯誤在啟動時失敗，不是等到第一次送訊息。沒有
+「不傳就自己去拿」的預設值。
+
+## 模組
+
+- `agui`：AG-UI 端點與事件轉換、`namespaced_thread_id`
+- `intent_router`：分類 → flow 路由、事件映射、interrupt 與 resume
+- `flow_builders`：可重用的 subgraph（ReAct 迴圈、固定回覆）
+- `state`：跨 flow 共用的 `ChatState`
+- `history`：唯讀的對話歷史
+- `intent_classifier`：意圖分類器介面與實作
+- `turn_interceptor`、`form_escape`、`confirm_gate`、`client_context`、`client_tools`：
+  每輪攔截、表單逃生、客戶端工具確認閘門、客戶端畫面狀態與工具
+- `declare`：節點宣告（`@implements`、`@domain_tool`、`@text_reply_node`、`@llm_reply_node`）
+"""
+
+from dev.chat.agui import AguiAgent, build_copilot_router, extract_resume, namespaced_thread_id, to_agui_events
+from dev.chat.intent_router import IntentRouter
+from dev.chat.state import ChatState
+
+__all__ = [
+    "AguiAgent",
+    "ChatState",
+    "IntentRouter",
+    "build_copilot_router",
+    "extract_resume",
+    "namespaced_thread_id",
+    "to_agui_events",
+]

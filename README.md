@@ -2,7 +2,7 @@
 
 LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、意圖路由、節點宣告、評估，以及 agent 端接外部資源的轉接（JWT、checkpointer、LLM、MCP client）。沒有業務程式。
 
-本 repo 公開，授權 Apache-2.0。客戶資料、主機位址、網域、帳號、密鑰與任何業務名詞都不得放進來；pre-commit 擋常見的幾種。
+本 repo 公開，授權 Apache-2.0。真實的使用者資料、主機位址、網域、帳號、密鑰與任何業務名詞都不得放進來；pre-commit 擋常見的幾種。
 
 ## 收什麼
 

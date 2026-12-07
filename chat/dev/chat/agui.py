@@ -1,0 +1,585 @@
+"""AG-UI 接入端：把 `IntentRouter` 的事件流翻成 AG-UI 事件，掛成 FastAPI 路由。
+
+這一層只做**協議轉換**。graph、護欄、checkpointer、節點宣告都不在這裡；同一個
+agent 實例可以同時掛在別的接入端上。
+
+## 事件型別
+
+事件用官方 `ag-ui-protocol` 套件的 Pydantic 型別（`ag_ui.core`），序列化時
+`by_alias=True` 得到前端認得的 camelCase 欄位，值為 `None` 的選用欄位由套件自己
+省略。轉換邏輯（`to_agui_events`）仍是本模組自己寫的：來源事件的語意只有這裡知道。
+
+## interrupt 與 resume
+
+`IntentRouter` 撞到 interrupt 時就結束這一輪，resume 是**另一個 HTTP 請求**
+（狀態在 checkpointer，不在連線裡）。AG-UI 的「run 在中斷處以
+`RUN_FINISHED{outcome: interrupt}` 結束，客戶端開新 run 帶 `resume`」是同一件事。
+
+## 注入的東西
+
+本模組不自己取任何外部資源，也不依賴任何追蹤套件：
+
+| 參數 | 注入什麼 |
+|---|---|
+| `get_agent` | 從 request 取 agent（通常是 `lambda r: r.app.state.agent`） |
+| `verify_token` | 驗 token，回已驗身分 `{tenant_id, user_id, user_token}`；驗不過自己丟 `HTTPException` |
+| `get_checkpointer` | 給了才掛唯讀的 `/history` |
+| `callbacks` | LangChain callbacks，原樣放進每一輪 graph 的 config |
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
+
+from ag_ui.core import (
+    BaseEvent,
+    CustomEvent,
+    Interrupt,
+    RunErrorEvent,
+    RunFinishedEvent,
+    RunFinishedInterruptOutcome,
+    RunFinishedSuccessOutcome,
+    RunStartedEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+    ToolCallArgsEvent,
+    ToolCallEndEvent,
+    ToolCallStartEvent,
+)
+from fastapi import APIRouter, HTTPException, Request
+from loguru import logger
+from sse_starlette.sse import EventSourceResponse
+
+from .history import ThreadHistoryReader
+
+if TYPE_CHECKING:
+    from langchain_core.callbacks import BaseCallbackHandler
+    from langgraph.checkpoint.base import BaseCheckpointSaver
+
+# `Interrupt.reason` 是分類路由提示（`tool_call` / `input_required`），不是卡片型別。
+# 本層的中斷都是「人在卡片上選或確認」，一律 input_required；卡片型別走 metadata。
+REASON_INPUT_REQUIRED = "input_required"
+
+
+class ChatAgent(Protocol):
+    """`build_copilot_router` 對 agent 的要求。`IntentRouter` 滿足它。"""
+
+    def astream_events(self, message: str | None, **kwargs: Any) -> AsyncIterator[dict[str, Any]]: ...
+
+    def aresume_events(self, decision: object, **kwargs: Any) -> AsyncIterator[dict[str, Any]]: ...
+
+
+async def to_agui_events(
+    source: AsyncIterator[dict[str, Any]],
+    *,
+    thread_id: str,
+    run_id: str,
+) -> AsyncIterator[BaseEvent]:
+    """把 `IntentRouter` 的事件翻成 AG-UI 事件。純函式，沒有 IO。
+
+    來源形狀：`{"event": "text"|"tool"|"ui"|"interrupt"|"done"|"error"|"client_tool_call",
+    "data": "<json 字串>"}`。
+
+    1. **`text` 要補出 START/END**。來源只有一塊一塊的文字、沒有訊息邊界；AG-UI 要
+       START → CONTENT* → END。第一塊文字到才補 START：無條件先發的話，只有工具
+       事件的回合會在前端留下一則空訊息。
+    2. **`interrupt` 是終結事件**。來源 yield interrupt 後就結束、不再發 `done`，
+       所以直接翻成 `RUN_FINISHED{outcome: interrupt}`。
+    3. **`tool` / `ui` 原樣包進 CUSTOM**。它們是進度與畫面指令，不是工具呼叫，
+       塞進 `TOOL_CALL_*` 會讓客戶端以為要執行東西。
+    4. **`client_tool_call` 用 `TOOL_CALL_*`**。它就是一次工具呼叫：請客戶端執行並
+       回傳結果，客戶端據此加一則 tool 訊息、開下一個 run。
+    """
+    yield RunStartedEvent(thread_id=thread_id, run_id=run_id)
+
+    message_id = f"msg-{uuid.uuid4().hex[:12]}"
+    emitted_tool_calls: set[str] = set()
+    text_open = False
+    finished = False
+
+    try:
+        async for item in source:
+            name = item.get("event")
+            raw = item.get("data") or "{}"
+
+            if name == "text":
+                if not text_open:
+                    yield TextMessageStartEvent(message_id=message_id, role="assistant")
+                    text_open = True
+                chunk = _as_dict(_loads(raw)).get("chunk", "")
+                if chunk:
+                    yield TextMessageContentEvent(message_id=message_id, delta=str(chunk))
+
+            elif name in ("interrupt", "done", "error"):
+                if text_open:
+                    yield TextMessageEndEvent(message_id=message_id)
+                    text_open = False
+                if name == "interrupt":
+                    yield RunFinishedEvent(
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        outcome=RunFinishedInterruptOutcome(
+                            interrupts=[_interrupt_from_payload(_loads(raw))],
+                        ),
+                    )
+                elif name == "done":
+                    yield RunFinishedEvent(
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        outcome=RunFinishedSuccessOutcome(),
+                    )
+                else:
+                    message = _as_dict(_loads(raw)).get("message", "unknown error")
+                    yield RunErrorEvent(message=str(message))
+                finished = True
+
+            elif name == "client_tool_call":
+                call = _as_dict(_loads(raw))
+                call_id = str(call.get("id") or f"call-{uuid.uuid4().hex[:12]}")
+                # 去重在上游已經做了；這裡是第二道，只讓「協定被違反」在日誌留下痕跡。
+                # 同一個 id 送兩次時客戶端會什麼都不執行，而伺服器照樣正常結束，
+                # 兩邊都不會報錯。
+                if call_id in emitted_tool_calls:
+                    logger.warning(
+                        "[AGUI] 同一個 toolCallId 重複送出，已略過 | thread={} | toolCallId={} | name={}",
+                        thread_id,
+                        call_id,
+                        call.get("name"),
+                    )
+                    continue
+                emitted_tool_calls.add(call_id)
+                # 掛在這一輪的訊息上，客戶端才知道是哪一則 assistant 要求的
+                yield ToolCallStartEvent(
+                    tool_call_id=call_id,
+                    tool_call_name=str(call.get("name") or ""),
+                    parent_message_id=message_id,
+                )
+                # 參數一次送完：LLM 的 tool_calls 在節點結束時已經完整
+                yield ToolCallArgsEvent(
+                    tool_call_id=call_id,
+                    delta=json.dumps(call.get("args") or {}, ensure_ascii=False),
+                )
+                yield ToolCallEndEvent(tool_call_id=call_id)
+
+            else:
+                # tool / ui / 之後新增的事件：原樣保留，不猜語意
+                yield CustomEvent(name=str(name), value=_loads(raw))
+
+    except Exception as e:  # noqa: BLE001 — 最外層：串流中途失敗也要給客戶端一個終結事件
+        logger.exception("[AGUI] stream failed | thread={}", thread_id)
+        if text_open:
+            yield TextMessageEndEvent(message_id=message_id)
+        yield RunErrorEvent(message=str(e))
+        return
+
+    # 來源提早結束（既沒 done 也沒 interrupt）也要收尾，否則客戶端會等到逾時
+    if not finished:
+        if text_open:
+            yield TextMessageEndEvent(message_id=message_id)
+        yield RunFinishedEvent(
+            thread_id=thread_id,
+            run_id=run_id,
+            outcome=RunFinishedSuccessOutcome(),
+        )
+
+
+def encode_sse(event: BaseEvent) -> dict[str, str]:
+    """AG-UI 事件 → `sse_starlette` 吃的 `{"data": ...}`。
+
+    `by_alias=True` 是線材格式的一部分：前端認的是 `threadId`、`messageId` 這類
+    camelCase 欄位。少了它不會報錯，前端只是收不到值。
+    """
+    return {"data": event.model_dump_json(by_alias=True)}
+
+
+async def _encoded(events: AsyncIterator[BaseEvent]) -> AsyncIterator[dict[str, str]]:
+    async for event in events:
+        yield encode_sse(event)
+
+
+def _interrupt_from_payload(payload: object) -> Interrupt:
+    """interrupt payload → AG-UI 的 `Interrupt`。
+
+    payload 的外殼由發出它的節點決定（慣例是 `{"type": ..., "payload": {...}}`）。
+    **整包放進 `metadata`，不拆開分配到 AG-UI 的各欄位**：`reason` 是路由提示不是
+    卡片型別，把 `type` 塞進去會讓它同時承擔兩種語意；前端靠 `metadata.type` 選卡片。
+    """
+    return Interrupt(
+        id=f"int-{uuid.uuid4().hex[:12]}",
+        reason=REASON_INPUT_REQUIRED,
+        metadata=payload if isinstance(payload, dict) else {"payload": payload},
+    )
+
+
+def _loads(raw: object) -> Any:  # 來源 data 是任意 JSON
+    if isinstance(raw, (dict, list)):
+        return raw
+    if not isinstance(raw, (str, bytes, bytearray)):
+        return {"raw": raw}
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return {"raw": raw}
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def extract_resume(body: dict[str, Any]) -> object:
+    """從 `RunAgentInput` 取出要餵給 `Command(resume=...)` 的值，沒有就回 `None`。
+
+    線材形狀（`@ag-ui/client` 的 `buildResumeArray`）：
+
+        resume: [{interruptId, status: "resolved"|"cancelled", payload?, metadata?}]
+
+    是**陣列**，`payload` 只在 `resolved` 時存在。原樣回傳整個陣列的話，節點拿到的是
+    `[{...}]`，讀不到自己要的鍵，於是走進防呆分支；症狀像是查詢失敗，很難認。
+
+    - 只取 `payload`：`{interruptId, status}` 是協議層欄位，節點不認識。
+    - `cancelled` 送 `{"cancelled": True}`，不在這一層翻成各節點的取消語意；
+      節點要顯式處理取消就讀這個鍵。
+    - 頂層 `resume` 是標準位置；`forwardedProps.command.resume` 是其他客戶端的形狀，
+      一併收。
+    - 非陣列的單值原樣放行，不猜形狀。
+    """
+    entries = body.get("resume")
+    if entries is None:
+        forwarded = body.get("forwardedProps") or {}
+        command = forwarded.get("command") or {}
+        entries = command.get("resume")
+    if entries is None:
+        return None
+
+    if not isinstance(entries, list):
+        return entries
+    if not entries:
+        return None
+
+    if len(entries) > 1:
+        # graph 一次只會暫停在一個節點上；收到第二筆代表設計外的情況。
+        # 在這裡失敗，比隨便挑一筆讓節點拿到錯的值好查。
+        raise HTTPException(
+            status_code=422,
+            detail=f"resume 帶了 {len(entries)} 筆，本層一次只支援一個 interrupt",
+        )
+
+    entry = entries[0]
+    if not isinstance(entry, dict):
+        return entry
+    if entry.get("status") == "cancelled":
+        return {"cancelled": True}
+    return entry.get("payload")
+
+
+def namespaced_thread_id(agent: str, tenant: str, user: str, client_thread_id: str) -> str:
+    """把前端給的對話鍵放進已驗身分的命名空間，回 checkpointer 用的 `thread_id`。
+
+    格式：`{agent}:{tenant}:{user}:{sha256(client_thread_id).hexdigest()[:16]}`。
+    **格式與雜湊算法是相容性契約**：改一點，既有 checkpoint 裡的對話就讀不到，
+    也不會報錯。
+
+    為什麼不直接用前端的值：`thread_id` 是 checkpointer 的鍵，直接採用的話，任何通過
+    認證的人送別人的 threadId 就能續跑對方的對話。這裡把前端的值只當成不透明的鍵，
+    命名空間由伺服器從已驗身分組出來，前端結構上說不出別人的 thread 名。
+
+    雜湊而不是原樣串接：前端的值可能含冒號、可能很長，原樣拼進去會讓分段語意崩掉。
+
+    任一參數空就丟 `ValueError`，**不給預設值**：預設值會讓所有缺身分的呼叫者落進
+    同一格命名空間，等於在 fallback 上重建這個函式要防的跨使用者讀取。
+    """
+    missing = [
+        name
+        for name, value in (
+            ("agent", agent),
+            ("tenant", tenant),
+            ("user", user),
+            ("client_thread_id", client_thread_id),
+        )
+        if not value
+    ]
+    if missing:
+        raise ValueError(f"namespaced_thread_id 缺少：{', '.join(missing)}")
+    key = hashlib.sha256(str(client_thread_id).encode("utf-8")).hexdigest()[:16]
+    return f"{agent}:{tenant}:{user}:{key}"
+
+
+def _scoped_thread_id(agent: str, identity: Mapping[str, Any], client_thread_id: str) -> str:
+    """已驗身分缺 tenant 或 user 時回 401，其餘同 `namespaced_thread_id`。"""
+    tenant = identity.get("tenant_id")
+    user = identity.get("user_id")
+    if not tenant or not user:
+        raise HTTPException(
+            status_code=401,
+            detail="Cannot scope conversation: identity lacks tenant or user",
+        )
+    return namespaced_thread_id(agent, str(tenant), str(user), client_thread_id)
+
+
+@dataclass(frozen=True)
+class AguiAgent:
+    """同一個 router 上多掛一個 agent 時，那個 agent 自己的設定。
+
+    `build_copilot_router` 的路徑是寫死的，同一個 prefix 再 include 一條 router 會
+    路徑全撞，而 FastAPI 不報錯（先註冊的贏）。另開 prefix 雖能避開，`/info` 卻列不出
+    第二個 agent。所以多 agent 用 `extra_agents`，每個 agent 帶自己這一份設定。
+
+    - `verify_thread_binding(identity, client_thread)`：選用的歸屬驗證，跟著 agent 走
+      （有的 agent 的 thread 要綁在某個呼叫端擁有的資源上，有的不用）。
+    - `get_checkpointer`：給了才有 `/history`。刻意不從 agent 反推：唯讀的保證在於
+      `ThreadHistoryReader` 只收 checkpointer、拿不到 agent。
+    - `resolve_decisions(form_slots)`：把 state 裡的表單欄位解讀成「已回答的決定」。
+      那是領域知識，所以注入。
+    """
+
+    get_agent: Callable[[Request], ChatAgent]
+    description: str = ""
+    verify_thread_binding: Callable[[dict[str, Any], str], Awaitable[None]] | None = None
+    get_checkpointer: Callable[[Request], BaseCheckpointSaver[Any]] | None = None
+    resolve_decisions: Callable[[dict[str, Any]], list[Any]] | None = None
+
+
+def build_copilot_router(
+    *,
+    get_agent: Callable[[Request], ChatAgent],
+    verify_token: Callable[[Request], dict[str, Any]],
+    agent_id: str,
+    agent_description: str = "",
+    get_checkpointer: Callable[[Request], BaseCheckpointSaver[Any]] | None = None,
+    callbacks: Sequence[BaseCallbackHandler] = (),
+    rate_limit: Callable[[Any], Any] | None = None,  # slowapi 的 limit 裝飾器沒有標型別
+    verify_thread_binding: Callable[[dict[str, Any], str], Awaitable[None]] | None = None,
+    resolve_decisions: Callable[[dict[str, Any]], list[Any]] | None = None,
+    extra_agents: Mapping[str, AguiAgent] | None = None,
+) -> APIRouter:
+    """建出 AG-UI 端點：`GET /info`、`POST /agent/{id}/run`、`GET /agent/{id}/history`。
+
+    - `get_agent(request)`：回要跑的 agent。
+    - `verify_token(request)`：驗不過自己丟 `HTTPException(401)`；驗過回 dict，
+      至少要有 `tenant_id`、`user_id`，`user_token` 會原樣轉交給 graph。
+    - `agent_id`：`/info` 宣告的 agent 名，也是 `/agent/{id}/run` 的路徑段。
+    - `get_checkpointer(request)`：給了才掛 `/history`，沒給該路由回 404。
+    - `callbacks`：LangChain callbacks（追蹤用），每一輪原樣傳進 graph 的 config。
+      預設空，本層不建任何追蹤。
+    - `rate_limit`：套在 `/run` 上的裝飾器。這個端點通常直接對外，限流不該是選配。
+    - `verify_thread_binding(identity, client_thread)`：在命名空間化**之前**跑，
+      拿到的是前端原樣給的值。命名空間化擋「讀別人的」，綁定驗證擋「寫到別人的東西
+      上」：送別人的資源 id 只會拿到自己命名空間下的一條空對話，但那條對話從此掛在
+      別人的資源上。不注入就是不驗。
+    - `resolve_decisions`：見 `AguiAgent`。
+    - `extra_agents`：同一個 prefix 上多掛的 agent，`{agent_id: AguiAgent}`。
+
+    路徑是寫死的，factory 不收 prefix；掛在 app 上時由 `include_router(prefix=...)` 給。
+
+    分派刻意不對稱：只有一個 agent 時，路徑上的 id 對不上仍用那一個（記 warning），
+    避免既有客戶端送錯 id 就整個 404；多 agent 時沒有「唯一那個」可退，回 404。
+    """
+    registry: dict[str, AguiAgent] = {
+        agent_id: AguiAgent(
+            get_agent=get_agent,
+            description=agent_description or agent_id,
+            verify_thread_binding=verify_thread_binding,
+            get_checkpointer=get_checkpointer,
+            resolve_decisions=resolve_decisions,
+        ),
+    }
+    for extra_id, spec in (extra_agents or {}).items():
+        if extra_id in registry:
+            # 靜默覆蓋會讓「我明明註冊了」與「它不在」同時成立
+            raise ValueError(f"agent_id 重複註冊：{extra_id}")
+        registry[extra_id] = spec
+
+    single_agent_mode = not extra_agents
+    router_callbacks = list(callbacks)
+    router = APIRouter()
+
+    async def info() -> dict[str, Any]:
+        """CopilotKit 連上來的第一個請求。
+
+        `capabilities.interrupts: True` 宣告了，客戶端才走標準的 `outcome.interrupts`
+        路徑，而不是舊的 `on_interrupt` 事件。
+        """
+        return {
+            "version": "1",
+            "agents": {
+                known_id: {
+                    "description": spec.description or known_id,
+                    "capabilities": {"interrupts": True},
+                }
+                for known_id, spec in registry.items()
+            },
+        }
+
+    def resolve(requested: str) -> tuple[str, AguiAgent]:
+        spec = registry.get(requested)
+        if spec is not None:
+            return requested, spec
+        if single_agent_mode:
+            logger.warning(
+                "[AGUI] 路徑上的 agent id 對不上，單 agent 模式照舊使用唯一的那個 | requested={} | actual={}",
+                requested,
+                agent_id,
+            )
+            return agent_id, registry[agent_id]
+        raise HTTPException(status_code=404, detail=f"Unknown agent: {requested}")
+
+    async def run(request: Request, requested_agent_id: str) -> EventSourceResponse:
+        identity = verify_token(request)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=422, detail="request body must be a JSON object")
+        resolved_id, spec = resolve(requested_agent_id)
+
+        client_thread = body.get("threadId")
+        if not client_thread:
+            # 記下實際收到的東西：兩邊都「看起來對」時，只有這行分辨得出來
+            logger.warning(
+                "[AGUI] threadId 缺失 | agent={} | body keys={}",
+                requested_agent_id,
+                sorted(body.keys()),
+            )
+            raise HTTPException(status_code=422, detail="threadId is required")
+        client_thread = str(client_thread)
+
+        # 綁定驗證在命名空間化之前：它要的是前端原樣給的值
+        if spec.verify_thread_binding is not None:
+            await spec.verify_thread_binding(identity, client_thread)
+
+        # 用分派到的 id 而不是主 agent 的 id：否則多 agent 會共用同一個命名空間
+        thread_id = _scoped_thread_id(resolved_id, identity, client_thread)
+        run_id = str(body.get("runId") or uuid.uuid4())
+
+        agent = spec.get_agent(request)
+        resume = extract_resume(body)
+
+        common: dict[str, Any] = {
+            "thread_id": thread_id,
+            # 前端給的原始對話鍵，由伺服器轉交。thread_id 是雜湊過的，流程裡取不回原值。
+            # 有注入 verify_thread_binding 時，這就是剛驗過的那個值；沒有時它只是未經
+            # 驗證的不透明鍵，消費端要自己判斷能不能信。
+            "binding_ref": client_thread,
+            "tenant_id": identity.get("tenant_id"),
+            "user_id": identity.get("user_id"),
+            "user_token": identity.get("user_token"),
+            "app_name": body.get("appName") or "agui",
+            "is_disconnected": request.is_disconnected,
+            # 前端宣告的「使用者現在在看什麼」與「它自己能執行的工具」。原樣轉交、不可信：
+            # 可以描述他在看什麼，不得決定他可以讀什麼。見 client_context / client_tools。
+            "client_context": body.get("context"),
+            "client_tools": body.get("tools"),
+            "callbacks": router_callbacks,
+        }
+
+        source: AsyncIterator[dict[str, Any]]
+        if resume is not None:
+            logger.info("[AGUI] resume | thread={} | agent={}", thread_id, resolved_id)
+            source = agent.aresume_events(decision=resume, **common)
+        else:
+            # 客戶端執行完工具之後的那一輪：body 裡沒有新的 user 訊息，只多了 tool 訊息。
+            # 不分流的話會撈到上一個問題重跑一次，而工具結果被忽略。
+            tool_results = _tool_results_after_last_user(body)
+            if tool_results:
+                logger.info(
+                    "[AGUI] run (tool results) | thread={} | agent={} | count={}",
+                    thread_id,
+                    resolved_id,
+                    len(tool_results),
+                )
+                source = agent.astream_events(message=None, tool_results=tool_results, **common)
+            else:
+                # 沒有 user 訊息是合法的：那是由 agent 先開口
+                logger.info("[AGUI] run | thread={} | agent={}", thread_id, resolved_id)
+                source = agent.astream_events(message=_last_user_message(body), **common)
+
+        # `sep="\n"` 是線材格式的硬需求：sse_starlette 預設 "\r\n"，而 `@ag-ui/client`
+        # 只用 /\n\n/ 切事件塊。送 \r\n\r\n 的話整條串流會黏成一塊，要到結束才在
+        # JSON.parse 失敗，看起來像內容壞掉而不是格式問題。
+        return EventSourceResponse(
+            _encoded(to_agui_events(source, thread_id=thread_id, run_id=run_id)),
+            sep="\n",
+        )
+
+    run_endpoint: Callable[..., Any] = rate_limit(run) if rate_limit is not None else run
+
+    async def history(request: Request, requested_agent_id: str, threadId: str = "") -> dict[str, Any]:  # noqa: N803 — 查詢參數名是線材格式
+        """這個 thread 的對話歷史，唯讀。
+
+        權限走與 `run` 相同的兩步、相同的順序（綁定驗證 → 命名空間化）。只做後者的話，
+        送別人的資源 id 仍拿得到一條自己命名空間下的空對話；同一份資料不該有兩道
+        強度不同的門。
+
+        唯讀是結構保證：這裡拿的是 checkpointer 不是 agent，`ThreadHistoryReader`
+        只收 checkpointer，沒有辦法觸發圖的執行。
+
+        回傳 `{threadId, messages, resolvedDecisions, pendingInterrupt}`。
+        `resolvedDecisions` 由注入的 `resolve_decisions` 從 state 判斷，不交給前端判。
+        """
+        identity = verify_token(request)
+        resolved_id, spec = resolve(requested_agent_id)
+
+        if spec.get_checkpointer is None:
+            raise HTTPException(status_code=404, detail="history is not available for this agent")
+        if not threadId:
+            raise HTTPException(status_code=422, detail="threadId is required")
+
+        if spec.verify_thread_binding is not None:
+            await spec.verify_thread_binding(identity, threadId)
+        thread_id = _scoped_thread_id(resolved_id, identity, threadId)
+
+        raw = await ThreadHistoryReader(spec.get_checkpointer(request)).read(thread_id)
+        decisions = spec.resolve_decisions(raw["formSlots"]) if spec.resolve_decisions else []
+        return {
+            "threadId": threadId,
+            "messages": raw["messages"],
+            "resolvedDecisions": decisions,
+            "pendingInterrupt": raw["pendingInterrupt"],
+        }
+
+    router.add_api_route("/info", info, methods=["GET"])
+    router.add_api_route("/agent/{requested_agent_id}/run", run_endpoint, methods=["POST"])
+    router.add_api_route("/agent/{requested_agent_id}/history", history, methods=["GET"])
+    return router
+
+
+def _tool_results_after_last_user(body: dict[str, Any]) -> list[dict[str, str]]:
+    """這一輪客戶端回來的工具結果：最後一則 user 訊息之後的所有 tool 訊息。
+
+    不是只取最後一則：一輪可以有多個工具呼叫，只取一則的話其他結果會消失，
+    LLM 下一輪會等一個永遠不來的回覆。切在最後一則 user 之後：AG-UI 每個 run 都送
+    整串歷史，更早輪次的 tool 訊息已經在 checkpointer 裡了。
+    """
+    msgs = body.get("messages") or []
+    start = 0
+    for i, m in enumerate(msgs):
+        if m.get("role") == "user":
+            start = i + 1
+    out: list[dict[str, str]] = []
+    for m in msgs[start:]:
+        if m.get("role") != "tool":
+            continue
+        call_id = m.get("toolCallId") or m.get("tool_call_id")
+        if not call_id:
+            continue
+        content = m.get("content")
+        out.append(
+            {
+                "tool_call_id": str(call_id),
+                "content": content if isinstance(content, str) else json.dumps(content, ensure_ascii=False),
+            }
+        )
+    return out
+
+
+def _last_user_message(body: dict[str, Any]) -> str:
+    """這一輪要處理的使用者訊息：最後一則 user 訊息（歷史在 checkpointer 裡）。"""
+    for m in reversed(body.get("messages") or []):
+        if m.get("role") == "user":
+            content = m.get("content")
+            return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    return ""
