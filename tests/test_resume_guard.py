@@ -42,7 +42,26 @@ class _Writer:
     started: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+def _same_node_flow(writer: _Writer) -> Any:
+    """確認與寫入在同一個節點：續跑時整個節點重跑，`interrupt()` 回上一次的回答。"""
+
+    @text_reply_node
+    @implements(Checkpoint.STATE_MANAGEMENT)
+    async def confirm_and_write(state: ChatState) -> dict[str, Any]:
+        interrupt({"type": "confirm_card", "payload": {}})
+        writer.calls += 1
+        raise RuntimeError(SECRET)
+
+    builder = StateGraph(ChatState)
+    builder.add_node("confirm_and_write", confirm_and_write)
+    builder.add_edge(START, "confirm_and_write")
+    builder.add_edge("confirm_and_write", END)
+    return builder.compile()
+
+
 def _flow(writer: _Writer, cards: int) -> Any:
+    if cards == 0:
+        return _same_node_flow(writer)
     builder = StateGraph(ChatState)
 
     def card_node(n: int) -> Any:
@@ -83,6 +102,7 @@ def _verify(request: Request) -> dict[str, Any]:
 
 
 def _client(writer: _Writer, *, cards: int = 1, **router_kwargs: Any) -> httpx.AsyncClient:
+    """`cards`：確認節點數；0 是確認與寫入同一個節點（`_same_node_flow`）。"""
     app = FastAPI()
     app.state.agent = IntentRouter(
         flows={"confirm": _flow(writer, cards)},
@@ -178,6 +198,23 @@ async def test_resending_after_a_failed_write_does_not_write_again() -> None:
     """確認後寫入失敗，再送同一個 id：拒絕，寫入次數不增加。"""
     writer = _Writer(mode="fail")
     async with _client(writer) as client:
+        card = await _start(client)
+        failed = await _resume(client, card)
+        assert failed[-1]["type"] == "RUN_ERROR"
+        assert writer.calls == 1
+
+        again = await _resume(client, card)
+        assert _rejected(again), again
+        assert writer.calls == 1
+
+
+async def test_resending_after_a_failed_same_node_write_is_rejected() -> None:
+    """確認與寫入同一個節點、寫入丟例外，再送同一個 id：拒絕，寫入次數不增加。
+
+    這時最深層的 task 仍列著那張卡片，只靠「帶 error 的 task 不算」擋。
+    """
+    writer = _Writer()
+    async with _client(writer, cards=0) as client:
         card = await _start(client)
         failed = await _resume(client, card)
         assert failed[-1]["type"] == "RUN_ERROR"

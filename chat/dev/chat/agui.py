@@ -16,7 +16,7 @@ agent 實例可以同時掛在別的接入端上。
 `RUN_FINISHED{outcome: interrupt}` 結束，客戶端開新 run 帶 `resume`」是同一件事。
 
 續跑的三道防護（interruptId 比對、同一段對話一次一個 resume、錯誤文字不外洩）在
-`build_copilot_router` 這一層，見 `_guarded_resume` 與 `_ErrorText`。`to_agui_events`
+`build_copilot_router` 這一層，見 `_guarded_resume` 與 `_error_text`。`to_agui_events`
 本身維持純轉換。
 
 ## 注入的東西
@@ -37,10 +37,10 @@ import asyncio
 import hashlib
 import json
 import uuid
-from weakref import WeakValueDictionary
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
+from weakref import WeakValueDictionary
 
 from ag_ui.core import (
     BaseEvent,
@@ -113,7 +113,11 @@ _RESUME_LOCKS = _ResumeLocks()
 
 
 class ChatAgent(Protocol):
-    """`build_copilot_router` 對 agent 的要求。`IntentRouter` 滿足它。"""
+    """`build_copilot_router` 對 agent 的要求。`IntentRouter` 滿足它。
+
+    續跑另外要 `async pending_interrupts(thread_id) -> list[str]`。不列在這裡，是為了
+    不讓只跑一般對話的 agent 也得實作；但**少了它，所有 resume 都會被拒**。
+    """
 
     def astream_events(self, message: str | None, **kwargs: Any) -> AsyncIterator[dict[str, Any]]: ...
 
@@ -225,7 +229,10 @@ async def to_agui_events(
                 yield CustomEvent(name=str(name), value=_loads(raw))
 
     except Exception as e:  # noqa: BLE001 — 最外層：串流中途失敗也要給客戶端一個終結事件
-        logger.exception("[AGUI] stream failed | thread={}", thread_id)
+        if isinstance(e, ResumeRejected):
+            pass  # 預期內的拒絕，`_guarded_resume` 已經記過 warning；不印 traceback
+        else:
+            logger.exception("[AGUI] stream failed | thread={}", thread_id)
         if text_open:
             yield TextMessageEndEvent(message_id=message_id)
         yield RunErrorEvent(message=error_message(e) if error_message is not None else str(e))
