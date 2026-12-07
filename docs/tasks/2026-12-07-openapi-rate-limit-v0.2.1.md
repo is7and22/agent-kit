@@ -42,3 +42,14 @@ authorized: 「可以，照方案做」（2026-12-07，使用者對協調 mini-1
 - 不改線材與續跑防護；不打 tag（協調打）
 
 ## 進度
+
+14:31 backend-ak-openapi-fix：
+
+- 修法：`/run` 的 `add_api_route` 明寫 `response_model=None`，回傳標註保留給讀程式的人與 mypy。`info`、`history` 不會被 `rate_limit` 包到，維持推導。回傳本來就是 Response，FastAPI 不替它建 model，所以明寫 None 不改文件輸出
+- 版本界線：用真的 slowapi 逐版跑，FastAPI 0.117.1 到 0.123.4 會炸，0.123.5 起不會（新版先 `inspect.unwrap` 再取 `__globals__`）。dev-chat 宣告 `fastapi>=0.117.1`，lock 是 0.165.2，所以 repo 原有測試看不到。修後 0.117.1、0.120.0、0.165.2 加 slowapi，`app.openapi()` 都成功
+- 測試：`_foreign_decorator` 給 `__signature__`、不留 `__wrapped__`，在新版 FastAPI 也能重現舊版行為：簽名取自原函式，名字到 wrapper 的模組找。slowapi 不在依賴裡，沒加
+- 修前紅：`FAILED chat/tests/test_chat_agui.py::test_openapi_builds_when_run_is_wrapped_by_a_foreign_decorator`，錯誤是 `pydantic.errors.PydanticUserError: TypeAdapter[typing.Annotated[ForwardRef('EventSourceResponse'), ...]] is not fully defined`
+- 驗收 1：修後綠；3.11 與 3.14 各 362 passed；`pre-commit run --all-files` 綠
+- 驗收 2：不帶 `rate_limit` 時，修前修後的 `app.openapi()` 整份 JSON 相同，不只比 paths 鍵。v0.2.0 到 origin/main 之間 `chat/dev` 沒有改動，修前就等於 v0.2.0
+- 第 3 步：`chat/README.md` 與根目錄 README 都沒提到 `rate_limit`，沒有要補的地方
+- diff 審查：開唯讀子代理。`python-expert` 載不到（Skill 工具回 Unknown skill，本機也找不到這份 skill），改用一般 Python／FastAPI 判準。必修 0。可修兩項都修了：註解原本寫的版本界線 < 0.125 是錯的，改成 < 0.123.5；第 3 步不必做的理由寫進這段。不修建議：`info` 與 `history` 不加 `response_model=None`，因為兩者不會被包到；測試不改用真的 slowapi，因為新版 FastAPI 會 unwrap，重現不出錯誤。審查者用 scratch worktree 驗過修前紅、修後綠

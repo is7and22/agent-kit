@@ -609,7 +609,7 @@ async def test_unserializable_event_ends_the_stream_with_run_error() -> None:
 
 
 def _foreign_decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """模擬 slowapi 的 `Limiter.limit` 在 FastAPI < 0.125 看起來的樣子。
+    """模擬 slowapi 的 `Limiter.limit` 在 FastAPI < 0.123.5 看起來的樣子。
 
     舊版 FastAPI 從原函式取簽名（字串標註），卻用 wrapper 的 `__globals__` 解析；新版
     先 `inspect.unwrap` 才取，所以用 `functools.wraps` 的裝飾器在新版重現不出來。這裡

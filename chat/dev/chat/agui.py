@@ -635,7 +635,7 @@ def build_copilot_router(
 
     router.add_api_route("/info", info, methods=["GET"])
     # response_model=None：不讓 FastAPI 從回傳標註推 response model。`run_endpoint` 可能是
-    # rate_limit 包出來的 wrapper，FastAPI < 0.125 用 wrapper 的 `__globals__` 解析字串
+    # rate_limit 包出來的 wrapper，FastAPI < 0.123.5 用 wrapper 的 `__globals__` 解析字串
     # 標註（本模組有 `from __future__ import annotations`），找不到 `EventSourceResponse`，
     # `app.openapi()` 丟 PydanticUserError，`/openapi.json` 與 `/docs` 回 500，`/run` 照常。
     # 回傳本來就是 Response，FastAPI 不會替它建 model，明寫 None 輸出的文件不變。
