@@ -32,7 +32,7 @@ dependencies = [
 
 子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`；`dev-contracts`、`dev-eval`、`dev-infra` 不依賴其他子套件。
 
-連不到 GitHub 的環境（中國大陸、離線交付）先在能連的地方打成 wheel 帶進去。
+連不到 GitHub 的環境先在能連的地方打成 wheel 帶進去。
 
 項目根目錄不得有 `dev.py` 或帶 `__init__.py` 的 `dev/`，會蓋掉命名空間。
 
