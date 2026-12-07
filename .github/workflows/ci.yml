@@ -43,3 +43,6 @@ jobs:
         with:
           python-version: "3.11"
       - uses: pre-commit/action@v3.0.1
+        env:
+          # runner 沒設 git 身分，commit-identity 只在本機 commit 時有意義
+          SKIP: commit-identity
