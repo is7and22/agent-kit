@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from dev.eval.harness import run_all
 
 
@@ -64,3 +66,49 @@ async def test_no_capability_probes_leaves_summary_shaped_as_before(tmp_path):
     report = await run_all(cases_path, adapter)
 
     assert report["summary"] == {"total": 2, "passed": 1, "failed": 1, "capability_probes": []}
+
+
+# ---- extra_events ----
+
+class _EventAdapter:
+    """回傳固定事件、記錄 run_case 被呼叫幾次。"""
+
+    def __init__(self, event: str):
+        self._event = event
+        self.calls = 0
+
+    async def run_case(self, case: dict, *, verbose: bool = False) -> list[dict]:
+        self.calls += 1
+        return [{"turn_index": 0, "state": {"field": {"presence": "explicit"}},
+                 "events": [{"event": self._event}]}]
+
+
+async def test_run_all_accepts_extra_events(tmp_path):
+    cases_path = _write_cases(tmp_path, [_case("R-1")])
+    report = await run_all(
+        cases_path, _EventAdapter("step_skipped"),
+        extra_events={"step_skipped": "假事件：測試用"},
+    )
+    assert report["summary"]["passed"] == 1
+
+
+async def test_run_all_without_extra_events_rejects_project_event(tmp_path):
+    cases_path = _write_cases(tmp_path, [_case("R-1")])
+    with pytest.raises(ValueError, match="未登記的事件名稱"):
+        await run_all(cases_path, _EventAdapter("step_skipped"))
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"field_asked": "改寫共用說明"}, "已是共用事件"),
+        ({"step_skipped": " "}, "沒有說明"),
+        ({1: "假說明"}, "非空字串"),
+    ],
+)
+async def test_bad_extra_events_raise_before_any_case(tmp_path, extra, match):
+    cases_path = _write_cases(tmp_path, [_case("R-1"), _case("R-2")])
+    adapter = _EventAdapter("field_asked")
+    with pytest.raises(ValueError, match=match):
+        await run_all(cases_path, adapter, extra_events=extra)
+    assert adapter.calls == 0

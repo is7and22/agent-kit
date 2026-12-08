@@ -31,28 +31,40 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, UTC
 from pathlib import Path
 
 from dev.eval.cases import load_cases
 from dev.eval.comparator import compare_case
-from dev.eval.events import validate_event_names
+from dev.eval.events import check_extra_events, validate_event_names
 from dev.eval.ports import EvalAdapter
 
 
-async def run_all(cases_path: Path, adapter: EvalAdapter, *, verbose: bool = False) -> dict:
+async def run_all(
+    cases_path: Path,
+    adapter: EvalAdapter,
+    *,
+    verbose: bool = False,
+    extra_events: Mapping[str, str] | None = None,
+) -> dict:
     """跑整份案例集，回傳報告的通用部分。項目專屬欄位由呼叫端自己補，見模組
     docstring。
 
     每筆案例的 observations 跑完立刻過 `validate_event_names()`，未登記的事件名稱
     在這裡就 raise，不會混進結果檔才被發現。
+
+    `extra_events`：只有這個項目用的事件表（名稱 → 一句說明），與
+    `dev.eval.events.KNOWN_EVENTS` 合併後驗證。表本身在跑任何案例之前先檢查，
+    重名或缺說明不必等第一筆案例打完模型才發現。見 `dev.eval.events` 模組 docstring。
     """
+    check_extra_events(extra_events)
     data = load_cases(cases_path)
 
     results = []
     for case in data["items"]:
         observations = await adapter.run_case(case, verbose=verbose)
-        validate_event_names(observations)
+        validate_event_names(observations, extra_events)
         comparison = compare_case(case["id"], case["expected_output"], observations)
         result = {
             "id": case["id"],

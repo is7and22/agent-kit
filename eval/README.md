@@ -34,4 +34,20 @@ report = asyncio.run(run_all(Path("evals/cases.v1.json"), Adapter()))
 write_report(report, Path("evals/results/latest.json"))
 ```
 
-事件名稱要先登記在 `dev.eval.events.KNOWN_EVENTS`，未登記的名稱會讓 `run_all` 失敗。
+事件名稱要先登記，未登記的名稱會讓 `run_all` 失敗。登記處有兩個：
+
+- 跨項目會比較、共用 comparator 要認的事件，加進 `dev.eval.events.KNOWN_EVENTS`
+- 只有一個項目用的事件，呼叫 `run_all` 時用 `extra_events` 傳入，格式同共用表（名稱 → 一句說明）
+
+```python
+PROJECT_EVENTS = {
+    "step_skipped": "表單流程這一輪使用者選擇略過某個選填步驟",
+}
+
+report = asyncio.run(
+    run_all(Path("evals/cases.v1.json"), Adapter(), extra_events=PROJECT_EVENTS)
+)
+```
+
+`extra_events` 在跑第一筆案例前先檢查：名稱與 `KNOWN_EVENTS` 重複（共用事件直接用，
+不重登記）、名稱不是非空字串、說明空白，都會直接 raise。
