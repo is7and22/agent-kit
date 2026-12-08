@@ -52,3 +52,7 @@ authorized: 「b」（2026-12-07，使用者對協調 mini-16；回答「照 B�
 - 發現非改其他 package 不可就停下來回報
 
 ## 進度
+
+- 08:30 backend-project-events-v0.3：完成。`check_extra_events` 在 `run_all` 開頭擋重名、空說明、非字串或空名稱；`validate_event_names` 合併成新 dict，`KNOWN_EVENTS` 與呼叫端的表不動；未登記訊息列出兩個登記處；README 與 `events.py` docstring 補用法。3.11、3.14 測試 376 passed，mypy、lint-imports、`pre-commit run --all-files` 綠
+  - 例子改名：單子舉的 `consent_withheld` 撞到 `tests/test_no_business_terms.py` 的業務名詞守衛，README 與測試改用 `step_skipped`，守衛沒動
+  - diff 審查：唯讀子代理，必修 0。項目 CLAUDE.md 指定的 `python-expert` skill 這台機器沒有（Skill 工具回 Unknown skill），主 session 與子代理都照一般 Python 實務。子代理做了突變測試：拿掉 `run_all` 開頭的檢查，驗收 1(b) 三個參數全部轉紅。可修 1（README「注入什麼」表補 `extra_events`）已修；可修 2（傳入非 Mapping 時報 AttributeError）不修，單子沒要求，型別註記已寫明

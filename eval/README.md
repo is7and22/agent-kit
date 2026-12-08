@@ -7,7 +7,7 @@
 
 | 接縫 | 呼叫端給 |
 |---|---|
-| `harness.run_all(cases_path, adapter)` | 實作 `ports.EvalAdapter` 的物件：把一筆案例跑過 agent，回傳觀察值 |
+| `harness.run_all(cases_path, adapter, extra_events=None)` | 實作 `ports.EvalAdapter` 的物件：把一筆案例跑過 agent，回傳觀察值；選填 `extra_events` 是項目自己的事件表，見下方事件段 |
 | `langfuse_sync.push/pull/check_drift(..., client=)` | Langfuse client（選用安裝） |
 | `langfuse_experiment.run_experiment_from_report(client=...)` | Langfuse client；`None` 代表不同步 |
 
