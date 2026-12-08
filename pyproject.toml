@@ -7,7 +7,7 @@ dependencies = [
     "dev-chat",
     "dev-contracts",
     "dev-eval[langfuse]",
-    "dev-infra[google]",
+    "dev-infra[google,mcp]",
 ]
 
 [dependency-groups]

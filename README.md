@@ -13,9 +13,9 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 | `chat/` | `dev.chat` | AG-UI 端點、事件轉換、interrupt 與 resume、對話歷史、thread_id、狀態基底、意圖路由、flow 建構器 |
 | `contracts/` | `dev.contracts` | 節點與工具的宣告詞彙 |
 | `eval/` | `dev.eval` | 評估機制；Langfuse 同步是選用安裝 `[langfuse]` |
-| `infra/` | `dev.infra` | JWT 驗證、checkpointer、LLM 建構、MCP client |
+| `infra/` | `dev.infra` | JWT 驗證、checkpointer、LLM 建構、MCP client、log 接線，以及照環境變數組好這幾樣的自動配置層 |
 
-共用層不自己取外部資源，也不依賴任何追蹤套件：LLM、checkpointer、callbacks 都由項目的組裝根注入。
+共用層不自己取外部資源，也不依賴任何追蹤套件：LLM、checkpointer、callbacks 都由項目的組裝根注入。整個 repo 只有 `dev.infra.autoconfig` 讀環境變數，它照約定的變數名替組裝根把五樣組好；不用它的項目照舊自己組。
 
 ## 版本
 

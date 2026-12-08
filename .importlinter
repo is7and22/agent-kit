@@ -76,3 +76,22 @@ forbidden_modules =
 ignore_imports =
     dev.eval.langfuse_sync -> langfuse
     dev.eval.langfuse_experiment -> langfuse
+
+# 只有自動配置層讀環境變數、組五樣；它在 dev.infra 的最上層。
+# 核心模組不 import 它：反過來的話核心模組會間接讀到環境變數。
+# 引用端（項目的組裝根）可以 import 它；dev 底下的其他子套件不行（見 chat-not-infra、eval-is-leaf）
+[importlinter:contract:autoconfig-is-top]
+name = dev.infra 的核心模組不依賴 dev.infra.autoconfig
+type = forbidden
+source_modules =
+    dev.infra.checkpointer
+    dev.infra.llm_errors
+    dev.infra.llm_factory
+    dev.infra.llm_fake
+    dev.infra.llm_spec
+    dev.infra.log
+    dev.infra.mcp_client
+    dev.infra.mcp_protocol
+    dev.infra.security
+forbidden_modules =
+    dev.infra.autoconfig
