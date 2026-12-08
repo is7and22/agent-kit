@@ -39,3 +39,16 @@ authorized: 「要，一起收」（2026-12-08，使用者對協調 mini-16）
 - 測試用的 schema 沒清掉：每次跑用不重複的名字，結束時 `DROP SCHEMA ... CASCADE`
 
 ## 進度
+
+14:13 backend-ak-checkpointer-schema：完成。`open_postgres_checkpointer` 加選填 `schema=`，不給時行為不變。
+
+- search_path 寫進 conninfo 的 `options`，連線池換上的新連線也會帶到；測試同時借兩條連線各查 `current_schema()`
+- schema 名稱只收 `[a-z_][a-z0-9_]*`，不合就 `ValueError`；conninfo 的 options 已設 search_path（不分大小寫，URL 編碼也算）又給 schema 也是 `ValueError`
+- `CREATE SCHEMA` 用 `sql.Identifier`，先查 `pg_namespace`，已存在就不建：帳號沒有資料庫 CREATE 權限、schema 由 DBA 預先建好時，`setup=True` 照樣能開
+- `setup=False` 不建 schema。單子字面寫「給了 schema 就建」，這裡改成跟 `setup` 同進退：`setup=False` 是把 DDL 交給 migration，建 schema 也是 DDL。可駁回
+- 要 Postgres 的測試讀 `AGENT_KIT_TEST_PG_URL`，沒設就跳過；CI 沒有 Postgres，這 4 條在 CI 是跳過的。本機用暫起的 postgres:16 容器實跑
+- 每條測試建不重名的資料庫，結束時 `DROP DATABASE ... WITH (FORCE)`，比單子寫的 `DROP SCHEMA ... CASCADE` 隔離得更乾淨
+- 檢查：3.11 與 3.14 各 392 passed（設了 PG）；mypy、lint-imports、`pre-commit run --all-files` 綠
+- 既有問題，本單沒動：連線池 min_size 預設 4，`max_size` 小於 4 時開池就 `ValueError`
+
+diff 審查：開唯讀子代理。`python-expert` 這台機器上找不到（skill 清單裡沒有，全機搜尋也沒有），改照一般 Python 與 psycopg 實務審。必修 0。可修 3 條，已修 2 條：大小寫不同的 search_path 偵測、schema 已存在但帳號沒有 CREATE 權限時會失敗（補了測試）。不修 1 條：建 schema 的連線沒有逾時，呼叫端可在 conninfo 加 `connect_timeout`，連線池的連線也用同一份設定。審查者也認為 `setup=False` 不建 schema 合理

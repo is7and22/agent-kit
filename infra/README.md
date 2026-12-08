@@ -9,10 +9,12 @@ agent 端接外部資源的轉接：JWT 驗證、Postgres checkpointer、LLM 建
 | 模組 | 呼叫端給 | 得到 |
 |---|---|---|
 | `dev.infra.security` | 密鑰、租戶與使用者的 claim 名稱 | `JwtVerifier.verify_bearer`，可直接當 `build_copilot_router(verify_token=...)` |
-| `dev.infra.checkpointer` | 連線字串 | `open_postgres_checkpointer()`：有連線池與探活的 `AsyncPostgresSaver` |
+| `dev.infra.checkpointer` | 連線字串、選用的 `schema` | `open_postgres_checkpointer()`：有連線池與探活的 `AsyncPostgresSaver` |
 | `dev.infra.llm_spec` | `LlmSpec`（provider、模型、金鑰） | `build_llm()`：純函式，每次造新的 |
 | `dev.infra.llm_factory` | 各角色的 `LlmSpec`、閘道位址 | `LlmRoles`（依角色快取）、`via_gateway()` |
 | `dev.infra.mcp_client` | 端點位址、選用的 `on_fallback` | `McpClient`：帶 circuit breaker 的 `call()` / `query()` |
+
+checkpoint 表要放在獨立 schema 時傳 `open_postgres_checkpointer(url, schema="agent_cp")`：會先建 schema（`setup=False` 時不建），連線池每條連線的 search_path 指向它。名稱只收 `[a-z_][a-z0-9_]*`；連線字串已在 `options` 設 search_path 又給 `schema` 會 `ValueError`。
 
 Google GenAI 是選用安裝：`dev-infra[google]`。
 
