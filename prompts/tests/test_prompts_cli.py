@@ -169,3 +169,51 @@ def test_lock_is_stable_text(project: Path) -> None:
     text = (project / "prompts.lock.json").read_text(encoding="utf-8")
     assert text.endswith("\n")
     assert list(json.loads(text)) == ["prompts", "version"]
+
+
+def test_config_in_subdirectory_checks_git_ref(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """設定檔不在 git 根目錄：比對某個 commit 時路徑前綴只加一次；--config 可接在子命令後。"""
+    import subprocess
+
+    monkeypatch.delenv("DEV_PROMPTS_ACCEPT", raising=False)
+    sub = tmp_path / "proj"
+    (sub / "prompts").mkdir(parents=True)
+    (sub / "dev-prompts.toml").write_text('directories = ["prompts"]\n', encoding="utf-8")
+    (sub / "prompts" / "a.prompt").write_text("假的提示詞\n", encoding="utf-8")
+    config = str(sub / "dev-prompts.toml")
+    assert main(["accept", "a", "--config", config]) == 0
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("-c", "user.email=fake@example.invalid", "-c", "user.name=fake", "add", "-A")
+    git("-c", "user.email=fake@example.invalid", "-c", "user.name=fake", "commit", "-q", "-m", "init")
+    monkeypatch.chdir(sub)
+    assert main(["check", "--ref", "HEAD", "--config", config]) == 0
+    monkeypatch.setenv("PRE_COMMIT_REMOTE_BRANCH", "refs/heads/main")
+    assert main(["check", "--pre-push", "--config", config]) == 0     # 沒有 TO_REF 時比 HEAD
+
+    (sub / "prompts" / "a.prompt").write_text("改過的假提示詞\n", encoding="utf-8")
+    git("-c", "user.email=fake@example.invalid", "-c", "user.name=fake",
+        "commit", "-q", "-am", "改提示詞")
+    assert main(["accept", "a", "--config", config]) == 0              # 鎖檔寫了沒提交
+    assert main(["check", "--config", config]) == 0                    # 工作目錄一致
+    assert main(["check", "--pre-push", "--config", config]) == 1      # 要推的 HEAD 是舊鎖檔
+
+
+def test_bom_does_not_hide_frontmatter_or_change_fingerprint(project: Path) -> None:
+    path = project / "prompts" / "demo.system.prompt"
+    text = path.read_text(encoding="utf-8")
+    path.write_text("﻿" + text, encoding="utf-8")
+    prompt = load_prompt("demo.system", project / "prompts")
+    assert prompt.model == "fake-model"
+    assert main(["check"]) == 0
+
+
+def test_eval_command_not_found(make_project: Callable[..., Path], capsys: pytest.CaptureFixture[str]) -> None:
+    root = make_project({"demo.system": "no-such-command-for-dev-prompts-test"})
+    before = (root / "prompts.lock.json").read_bytes()
+    assert main(["eval", "demo.system"]) == 2
+    assert "跑不起來" in capsys.readouterr().err
+    assert (root / "prompts.lock.json").read_bytes() == before

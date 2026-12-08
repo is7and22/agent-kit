@@ -6,7 +6,7 @@
 
 ## 指紋算在哪
 
-`fingerprint()` 算在**代入前的整份原檔**上（YAML 段加本文，換行統一成 `\\n`）。
+`fingerprint()` 算在**代入前的整份原檔**上（YAML 段加本文，去掉 BOM、換行統一成 `\\n`）。
 
 - 不算在代入後的文字：每個使用者、每天的日期都會產生不同指紋，trace 按版本篩就失效，
   而且不會有任何錯誤訊息
@@ -60,8 +60,9 @@ class MissingVariablesError(KeyError):
         return str(self.args[0])
 
 
-def _normalize(text: str) -> str:
-    return text.replace("\r\n", "\n")
+def normalize(text: str) -> str:
+    """算指紋前的正規化：去掉 UTF-8 BOM、換行統一成 `\\n`。載入、鎖檔、graphdoc 共用這一支。"""
+    return text.removeprefix("\ufeff").replace("\r\n", "\n")
 
 
 def _split(name: str, text: str) -> tuple[dict[str, Any], str]:
@@ -146,7 +147,7 @@ def parse_prompt(name: str, text: str, *, source: str = "") -> Prompt:
     """原檔文字 → `Prompt`。`name` 是檔名去掉 `.prompt`；YAML 段寫了 `name` 就要相同。"""
     if not _NAME.match(name):
         raise PromptFileError(f"提示詞名稱只能用英數、底線、點、連字號：{name!r}")
-    raw = _normalize(text)
+    raw = normalize(text)
     meta, body = _split(name, raw)
     declared = meta.get("name")
     if declared is not None and declared != name:

@@ -1,8 +1,9 @@
 # 給引用 agent-kit 的項目用的 hook。用法見 prompts/README.md
+# --no-sync：推送途中不改 uv.lock、不連網
 # language: system：用項目自己 venv 裡的 dev-prompts（版本跟項目引用的 tag 一致），不另裝一份
 - id: dev-prompts-check
   name: 提示詞指紋跟鎖檔（只在推主幹時檢查）
-  entry: uv run dev-prompts check --pre-push
+  entry: uv run --no-sync dev-prompts check --pre-push
   language: system
   stages: [pre-push]
   pass_filenames: false

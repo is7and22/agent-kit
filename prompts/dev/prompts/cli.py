@@ -110,7 +110,10 @@ def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
         elif not _is_main(remote, settings.main_branch):
             print(f"推到 {remote}，不是 {settings.main_branch}，不檢查提示詞")
             return 0
-        ref = ref or os.environ.get("PRE_COMMIT_TO_REF")
+        # pre-commit 判成 all_files（例：推的 commit 跟遠端沒有共同祖先）時不給 TO_REF，
+        # 也不暫存未提交的改動；這時比 HEAD，不比工作目錄，免得「accept 了沒提交」誤綠
+        elif not ref:
+            ref = os.environ.get("PRE_COMMIT_TO_REF") or "HEAD"
     source = GitRefSource(settings.root, ref) if ref else WorktreeSource(settings.root)
     mismatches = compare(settings, source)
     if not mismatches:
@@ -190,7 +193,11 @@ def cmd_eval(settings: Settings, args: argparse.Namespace) -> int:
         env = {**os.environ, "DEV_PROMPTS_NAME": args.name, "DEV_PROMPTS_SHA": sha,
                "DEV_PROMPTS_RUN_TAG": run_tag, "DEV_PROMPTS_RESULT": str(result_path)}
         print(f"跑評估：{' '.join(command)}（run tag {run_tag}）")
-        code = subprocess.run(command, cwd=settings.root, env=env, check=False).returncode
+        try:
+            code = subprocess.run(command, cwd=settings.root, env=env, check=False).returncode
+        except OSError as exc:
+            print(f"評估指令跑不起來，鎖檔沒動：{exc}", file=sys.stderr)
+            return 2
         result = _read_result(result_path)
     reported_tag = result.get("run_tag")
     entry = LockEntry(
@@ -213,21 +220,26 @@ def cmd_eval(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    config_help = f"設定檔路徑，預設目前目錄的 {CONFIG_NAME}"
     parser = argparse.ArgumentParser(prog="dev-prompts", description="提示詞指紋與鎖檔")
-    parser.add_argument("--config", help=f"設定檔路徑，預設目前目錄的 {CONFIG_NAME}")
+    parser.add_argument("--config", help=config_help)
+    # 子命令也收 --config：hook 的 args 接在 entry 之後（`check --pre-push --config x`）。
+    # SUPPRESS：沒給時不蓋掉最上層的值
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", default=argparse.SUPPRESS, help=config_help)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    check = sub.add_parser("check", help="提示詞指紋跟鎖檔一致才回 0；只讀")
+    check = sub.add_parser("check", parents=[common], help="提示詞指紋跟鎖檔一致才回 0；只讀")
     check.add_argument("--ref", help="比對這個 commit 的內容，不看工作目錄")
     check.add_argument("--pre-push", action="store_true",
                        help="pre-push hook 用：只在推到主幹時檢查，比對要推上去的 commit")
     check.set_defaults(func=cmd_check)
 
-    ev = sub.add_parser("eval", help="跑登記的評估指令，依結束碼寫鎖檔")
+    ev = sub.add_parser("eval", parents=[common], help="跑登記的評估指令，依結束碼寫鎖檔")
     ev.add_argument("name")
     ev.set_defaults(func=cmd_eval)
 
-    acc = sub.add_parser("accept", help="不跑評估，直接把新指紋寫進鎖檔（未評估）")
+    acc = sub.add_parser("accept", parents=[common], help="不跑評估，直接把新指紋寫進鎖檔（未評估）")
     acc.add_argument("name")
     acc.add_argument("--approved-by", help="誰同意、原話；一起記進鎖檔")
     acc.set_defaults(func=cmd_accept)

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Protocol
 
 from dev.prompts.lock import LockEntry, parse_lock
-from dev.prompts.promptfile import SUFFIX, fingerprint
+from dev.prompts.promptfile import SUFFIX, fingerprint, normalize
 
 CONFIG_NAME = "dev-prompts.toml"
 _KEYS = frozenset({"directories", "lock", "main_branch", "eval"})
@@ -114,7 +114,9 @@ class GitRefSource:
 
     def list_prompts(self, directory: str) -> dict[str, str]:
         base = f"{self.prefix}{directory.strip('/')}/"
-        listed = self._git("ls-tree", "--name-only", self.ref, base).splitlines()
+        # --full-tree：路徑從 repo 根算、輸出完整路徑。不加的話 ls-tree 的路徑相對於 cwd
+        # （設定檔所在的子目錄），前綴會加兩次，結果一律是空的
+        listed = self._git("ls-tree", "--full-tree", "--name-only", self.ref, base).splitlines()
         out: dict[str, str] = {}
         for full in sorted(listed):
             filename = full.rsplit("/", 1)[-1]
@@ -151,7 +153,7 @@ def collect(settings: Settings, source: Source) -> dict[str, str]:
         for name, text in source.list_prompts(directory).items():
             if name in found:
                 raise SettingsError(f"提示詞 {name} 在 {where[name]} 與 {directory} 都有")
-            found[name] = fingerprint(text.replace("\r\n", "\n"))
+            found[name] = fingerprint(normalize(text))
             where[name] = directory
     return found
 

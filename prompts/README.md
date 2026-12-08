@@ -93,11 +93,11 @@ repos:
       - id: dev-prompts-check
 ```
 
-hook 的指令是 `uv run dev-prompts check --pre-push`，只在推到主幹時檢查：
+hook 的指令是 `uv run --no-sync dev-prompts check --pre-push`，只在推到主幹時檢查。設定檔不在 git 根目錄時，hook 加 `args: [--config, 子目錄/dev-prompts.toml]`；鎖檔改了名字的，`files:` 也要跟著改。
 
 - 分支看 pre-commit 給的遠端 ref（`PRE_COMMIT_REMOTE_BRANCH`），不看本地分支名。`git push origin HEAD:main` 從別的分支推，一樣會檢查
 - 比對的是要推上去的那個 commit（`PRE_COMMIT_TO_REF`），不是工作目錄。`accept` 寫了鎖檔卻沒提交，會在這裡紅，並提示把鎖檔提交
-- 只有 `.prompt`、`prompts.lock.json`、`dev-prompts.toml` 有變才觸發；只改程式不觸發
+- 只有 `.prompt`、`prompts.lock.json`、`dev-prompts.toml` 有變才觸發；只改程式不觸發。只刪一支 `.prompt`、沒動鎖檔時 pre-commit 不觸發（它濾掉已不存在的檔案），靠 CI 的 `check` 補
 - 本機提交、推其他分支都不檢查；非互動，不問問題
 - 一次推多個 ref 時，pre-commit 只拿第一個 ref 跑 hook。推主幹請單獨推
 
