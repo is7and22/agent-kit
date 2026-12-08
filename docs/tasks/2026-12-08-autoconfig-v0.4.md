@@ -61,3 +61,31 @@ authorized: 「llm 應該是 infra 注入的, 應該是類似 spring 那樣,約�
 - 不打 tag；發現非破壞既有介面不可就停下來回報協調
 
 ## 進度
+
+14:45 backend-ak-autoconfig：做完，3.11 與 3.14 各 430 passed、lint-imports 7 條守住、mypy 與 pre-commit 綠。
+
+新增模組：
+
+- `dev.infra.autoconfig`：`autoconfigure()`（async context manager，回 `Infra(llm, mcp, checkpointer, jwt, log)`）與 `resolve_settings()`（只讀設定、不組物件）。環境變數名表寫在 `infra/README.md`
+- `dev.infra.mcp_protocol`：`McpProtocolClient`，失敗一律丟 `McpCallFailed`。trace context 有兩條路：行程有 OpenTelemetry span 時由 SDK 寫進 `_meta`；沒有的引用端傳 `trace_meta`
+- `dev.infra.log`：`configure_logging()`
+- `dev.infra.llm_fake`：`FakeToolCallingModel`
+- `dev.infra.llm_errors`：`LlmFailure` 與 `classify_failure()`
+
+跟參考實作 `llm.py` 比，kit 原本缺的有三項，這次都收進來：
+
+1. 假模型：開關是 `LLM_FAKE=1`
+2. 錯誤分類：429 改叫 `RATE_LIMITED`，參考實作叫 `BUDGET_EXCEEDED`，那是閘道預算的業務說法
+3. `LLM_*` 讀法：`LLM_BASE_URL` 改成選填，因為直連 provider 時不需要
+
+參考實作寫死 `temperature=0`、`max_retries=0`。kit 沿用 `LlmSpec` 的預設值（0.3、provider 預設），要不同就設 `LLM_TEMPERATURE` 和 `LLM_MAX_RETRIES`。
+
+請協調知道的決定：`mcp` SDK 硬相依 `opentelemetry-api`，既有的 `tests/test_dependency_tree.py` 只准它經 `fastapi` 進來。這支測試沒改，改成把 `mcp` 與 `httpx2` 放進選用安裝 `dev-infra[mcp]`，做法跟 `[google]` 一樣。沒裝 `[mcp]` 時，自動配置層照樣 import 得起來；MCP 開著卻沒裝 SDK 的話，跟缺值一起列在 `InfraConfigError` 裡。faninsights 升 v0.4.0 時，相依要寫 `dev-infra[mcp]`。
+
+diff 審查：開了唯讀子代理。`python-expert` 在本機任何 skill 目錄（`~/.claude/skills`、dave 與本 repo 的 `.claude/skills`、plugins）都找不到，主 session 和子代理都沒載到，所以照一般 Python 實務審。結果必修 1、可修 4，都已修：
+
+- 必修：生效設定表原本沒遮 `MCP_URL`、`LLM_BASE_URL` 裡的 userinfo 與 query 密鑰。現在三個 URL 都經 `mask_conninfo`，query 名字含 password、token、secret、key 的值都遮掉
+- 可修：密碼裡有沒編碼的 `#`、`/` 時，`urlsplit` 會切錯而整段漏出。改成用最後一個 `@` 切 userinfo
+- 可修：驗收 1 原本要人跑 grep，現在有 `test_only_autoconfig_reads_env` 自動檢查
+- 可修：沒裝 `[mcp]` 時原本拖到組裝才丟 `ModuleNotFoundError`，改成在 `resolve_settings` 就併進錯誤清單
+- 可修：`.importlinter` 的 `autoconfig-is-top` 註明新增模組要加進 `source_modules`

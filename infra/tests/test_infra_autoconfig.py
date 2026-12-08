@@ -22,8 +22,8 @@ ENV_PREFIXES = ("LLM_", "MCP_", "CHECKPOINT_", "JWT_", "LOG_")
 FULL_ENV = {
     "LLM_MODEL": "model-test",
     "LLM_API_KEY": "sk-test-llm-key-123",
-    "LLM_BASE_URL": "https://llm.example.org/v1",
-    "MCP_URL": "http://mcp.example.org/mcp",
+    "LLM_BASE_URL": "https://gw:llm-url-pw-321@llm.example.org/v1?api_key=llm-query-key-654",
+    "MCP_URL": "http://bot:mcp-url-tok-987@mcp.example.org/mcp?token=mcp-query-tok-210",
     "CHECKPOINT_DB_URL": "postgresql://agent:pw-test-456@db.example.org:5432/agent",
     "JWT_SECRET": "jwt-test-secret-789",
     "LOG_NAME": "test_service",
@@ -119,7 +119,15 @@ def test_disable_rejects_unknown_part() -> None:
 def test_table_masks_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
     _set(monkeypatch, FULL_ENV)
     table = resolve_settings().table()
-    for secret in ("sk-test-llm-key-123", "pw-test-456", "jwt-test-secret-789"):
+    for secret in (
+        "sk-test-llm-key-123",
+        "pw-test-456",
+        "jwt-test-secret-789",
+        "llm-url-pw-321",
+        "llm-query-key-654",
+        "mcp-url-tok-987",
+        "mcp-query-tok-210",
+    ):
         assert secret not in table
     assert "agent:***@db.example.org" in table
     assert "api_key=***" in table and "secret=***" in table
@@ -134,6 +142,9 @@ def test_table_masks_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
         ("postgresql://u@h/db?password=p4ss", "p4ss", "postgresql://u@h/db?password=***"),
         ("host=h user=u password=p4ss dbname=db", "p4ss", "host=h user=u password=*** dbname=db"),
         ("host=h password='p 4ss' dbname=db", "p 4ss", "host=h password=*** dbname=db"),
+        ("postgresql://u:p#ss@h/db", "p#ss", "postgresql://u:***@h/db"),
+        ("postgresql://u:p/s?s@h:5432/db", "p/s?s", "postgresql://u:***@h:5432/db"),
+        ("https://h/mcp?access_token=t0k&x=1", "t0k", "https://h/mcp?access_token=***&x=1"),
     ],
 )
 def test_mask_conninfo(conninfo: str, secret: str, expected: str) -> None:
@@ -202,3 +213,22 @@ def test_autoconfig_does_not_import_mcp_sdk() -> None:
 
     code = "import sys, dev.infra.autoconfig; assert 'mcp' not in sys.modules, 'imported mcp'"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_missing_mcp_sdk_reported_with_other_problems(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ac, "_mcp_sdk_missing", lambda: True)
+    with pytest.raises(InfraConfigError) as e:
+        resolve_settings(disable={"llm", "checkpointer", "log"})
+    assert "dev-infra[mcp]" in str(e.value)
+    assert e.value.missing == ["MCP_URL", "JWT_SECRET"]
+
+
+def test_only_autoconfig_reads_env() -> None:
+    # 驗收 1：dev.infra 底下只有 autoconfig.py 讀環境變數
+    import re
+    from pathlib import Path
+
+    src = Path(ac.__file__).parent
+    pattern = re.compile(r"os\.environ|getenv")
+    hits = sorted(p.name for p in src.glob("*.py") if pattern.search(p.read_text(encoding="utf-8")))
+    assert hits == ["autoconfig.py"]

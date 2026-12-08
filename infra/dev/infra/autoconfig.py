@@ -126,22 +126,39 @@ def mask_secret(value: str) -> str:
     return MASK if value else "(空)"
 
 
+_SECRET_QUERY_KEY = re.compile(r"password|passwd|token|secret|key", re.IGNORECASE)
+
+
 def mask_conninfo(conninfo: str) -> str:
-    """遮連線字串裡的密碼：URL 的 `user:pw@`、query 的 `password=`，以及 `key=value` 形式的 `password=`。"""
+    """遮連線字串與 URL 裡的密鑰：`user:pw@`、query 裡名字含 password/token/secret/key 的值，
+    以及 `key=value` 形式的 `password=`。
+
+    userinfo 用 `://` 之後最後一個 `@` 切，不靠 `urlsplit`：密碼裡沒編碼的 `#`、`/`、`?`
+    會讓 `urlsplit` 切錯，整段密碼落進 path 或 fragment 原文印出。
+    """
     if "://" not in conninfo:
         return _KV_PASSWORD.sub(lambda m: m.group(1) + MASK, conninfo)
-    parts = urlsplit(conninfo)
-    netloc = parts.netloc
-    if "@" in netloc:
-        userinfo, _, hostport = netloc.rpartition("@")
-        if ":" in userinfo:
-            user = userinfo.split(":", 1)[0]
-            netloc = f"{user}:{MASK}@{hostport}"
+    scheme, _, rest = conninfo.partition("://")
+    if "@" in rest:
+        userinfo, _, rest = rest.rpartition("@")
+        user = userinfo.split(":", 1)[0]
+        prefix = f"{scheme}://{user}:{MASK}@" if ":" in userinfo else f"{scheme}://{userinfo}@"
+    else:
+        prefix = f"{scheme}://"
+    parts = urlsplit("x://" + rest)
     query = parts.query
     if query:
-        pairs = [(k, MASK if k.lower() == "password" else v) for k, v in parse_qsl(query, keep_blank_values=True)]
+        pairs = [
+            (k, MASK if _SECRET_QUERY_KEY.search(k) else v) for k, v in parse_qsl(query, keep_blank_values=True)
+        ]
         query = urlencode(pairs, safe="*")
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+    return prefix + urlunsplit(("x", parts.netloc, parts.path, query, parts.fragment))[len("x://") :]
+
+
+def _mcp_sdk_missing() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("mcp") is None
 
 
 # ── 讀環境變數 ───────────────────────────────────────────────────────
@@ -226,7 +243,7 @@ def _read_llm(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
     shown = {
         "provider": provider.value,
         "model": model,
-        "base_url": base_url or "(provider 預設)",
+        "base_url": mask_conninfo(base_url) if base_url else "(provider 預設)",
         "api_key": mask_secret(api_key),
         "temperature": str(temperature),
         "timeout": str(timeout),
@@ -241,7 +258,9 @@ def _read_mcp(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
     if timeout == 0:
         r.invalid.append("MCP_TIMEOUT 要大於 0")
         timeout = MCP_DEFAULT_TIMEOUT_S
-    return {"url": url, "timeout": timeout}, {"url": url, "timeout": str(timeout)}
+    if _mcp_sdk_missing():
+        r.invalid.append("MCP 開著但沒裝 mcp SDK：裝 dev-infra[mcp]，或關掉 MCP（MCP_ENABLED=0）")
+    return {"url": url, "timeout": timeout}, {"url": mask_conninfo(url) if url else url, "timeout": str(timeout)}
 
 
 def _read_checkpointer(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
