@@ -1,0 +1,76 @@
+# dev-graphdoc
+
+agent 說明文件產生器。只讀宣告與圖，產出一份給人讀的 markdown 與一份給機器讀的 facts JSON；`--check` 重產後與版控中的兩份逐位元比對，文件與程式分岔就紅。
+
+沒宣告的地方寫「未宣告」，不從程式碼推導。kit 不認得任何項目：項目特有的段落與不變量檢查由項目註冊進來。
+
+## 注入什麼
+
+| 東西 | 由誰給 |
+|---|---|
+| 建圖的 hook（含假 LLM、checkpointer 等替身） | 項目的 `GraphDocProject.build_agent` |
+| tool 目錄 | `GraphDocProject.tools` |
+| LLM 角色（`LlmRoles` 或形狀相同的物件） | `GraphDocProject.llm_roles` |
+| 護欄政策登記表 | `GraphDocProject.guardrail_policies` |
+| 項目的不變量檢查、擴充段落 | `GraphDocProject.invariant_checks`、`sections` |
+
+產生器本身不取任何外部資源，也不 import `dev.infra`。
+
+## 最小用法
+
+```python
+# my_agent/docs.py
+from pathlib import Path
+
+from dev.graphdoc import GraphDocProject
+
+PROJECT = GraphDocProject(
+    slug="sample_agent",
+    config_path=Path(__file__).parent / "graphdoc.toml",
+    build_agent=lambda: build_agent(llm=FakeLlm(), checkpointer=InMemorySaver()),
+    tools=lambda: ALL_TOOLS,
+)
+```
+
+```toml
+# my_agent/graphdoc.toml
+title = "範例助手"
+invariants = "invariants.toml"
+prompts = [{ module = "my_agent.prompts", name = "SYSTEM_PROMPT" }]
+non_node_checkpoints = [{ checkpoint = "evaluation", where = "部署前跑 eval 案例" }]
+not_applicable_checkpoints = [
+    { checkpoint = "planning", reason = "下一步由路由函式決定，不讓 LLM 規劃" },
+]
+```
+
+```sh
+graphdoc --project my_agent.docs:PROJECT --out docs/graph            # 產生
+graphdoc --project my_agent.docs:PROJECT --out docs/graph --check --require-declared   # CI
+```
+
+## 產出的段落
+
+人工宣告來源、System Prompt 指紋（不印原文）、節點 × 檢查點矩陣（含無法判定的原因、非節點層級的檢查點、沒有宣告的檢查點）、不變量（已知違反、報告、需求覆蓋率）、Slot、Tool 語意與契約、錯誤處理（tool 的錯誤宣告與 graph 外層）、LLM 角色、護欄政策、元件圖、Intent 設定與 Flow 清單、擴充段落、原始 LangGraph 圖。
+
+## 「未宣告」與「無法判定」
+
+| 狀態 | 意思 | `--require-declared` |
+|---|---|---|
+| 未宣告 | 沒寫宣告：項目自有節點缺 `@node_io`／`mark_node`、tool 缺 `@domain_tool(effect=)`、檢查點沒有任何落點 | 擋 |
+| 無法判定 | 宣告了，靜態看不出有沒有兌現（例：`interrupt()`、只宣告護欄而沒有 `enforces` 指到政策） | 不擋 |
+
+kit 自己的框架節點（`IntentRouter` 的入口節點、ReAct 子圖的 agent 節點）不算在項目頭上；ReAct 子圖的 `ToolNode` 綁的是項目的 tool，歸項目，它本身就算工具呼叫的宣告。巢狀子圖（`add_node("x", compiled)`）在已編譯圖上 `mark_node` 就算宣告。
+
+## 不變量
+
+不變量檔（TOML）每條標 `check = "auto"` 或 `"manual"`。auto 要在 `invariant_checks` 登記檢查；kit 只內建 `conditional-edge-naming`（項目自有節點的條件邊不得用目標節點名當條件）。VIOLATED 本身不擋 CI，同一條上次 PASS、這次 VIOLATED 時 `--check` 紅。回歸讀上一份 facts JSON，不解析 markdown。
+
+## 擴充段落
+
+```python
+ExtraSection(key="downstream", title="下游追蹤",
+             collect=lambda agent: {...},          # 進 facts JSON 的 extensions.downstream
+             render=lambda data: ["...markdown 行..."])
+```
+
+擴充的資料與輸出都在 `--check` 比對範圍內。

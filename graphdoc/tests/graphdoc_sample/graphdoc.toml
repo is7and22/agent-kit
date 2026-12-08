@@ -1,0 +1,42 @@
+# 範例 agent 的產生器設定（測試用，內容都是假的）
+title = "範例助手"
+invariants = "invariants.toml"
+requirement_doc = "requirements.md"
+
+[[prompts]]
+module = "graphdoc_sample.agent"
+name = "SAMPLE_PROMPT"
+
+[[slots]]
+flow = "request"
+module = "graphdoc_sample.agent"
+name = "SAMPLE_SLOTS"
+
+[[non_node_checkpoints]]
+checkpoint = "state_management"
+where = "dev.chat.state.ChatState"
+
+[[non_node_checkpoints]]
+checkpoint = "short_term_memory"
+where = "IntentRouter 的 checkpointer"
+
+[[non_node_checkpoints]]
+checkpoint = "evaluation"
+where = "範例的 eval 案例"
+standard = "EXAMPLE-EVAL-STD"
+
+[[not_applicable_checkpoints]]
+checkpoint = "planning"
+reason = "下一步由路由函式決定"
+
+[[not_applicable_checkpoints]]
+checkpoint = "long_term_memory"
+reason = "範例不跨對話保存"
+
+[[not_applicable_checkpoints]]
+checkpoint = "hallucination"
+reason = "範例只回固定文字"
+
+[[non_node_checkpoints]]
+checkpoint = "observability"
+where = "IntentRouter 組 config 時帶入呼叫端注入的 callbacks"

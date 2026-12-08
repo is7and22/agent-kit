@@ -1,0 +1,28 @@
+[project]
+name = "dev-graphdoc"
+version = "0.1.0"
+description = "agent 說明文件產生器：只讀宣告與圖，產出 markdown 與 facts JSON，--check 比對分岔"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "dev-chat",
+    "dev-contracts",
+    "langchain-core>=1.0.0",
+    "langgraph>=1.0.0",
+]
+
+[project.scripts]
+graphdoc = "dev.graphdoc.cli:main"
+
+[tool.uv.sources]
+dev-chat = { workspace = true }
+dev-contracts = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# PEP 420 命名空間套件：dev/ 沒有 __init__.py，hatchling 的自動偵測找不到，要明確指定
+only-include = ["dev"]

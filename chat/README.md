@@ -90,6 +90,10 @@ build_copilot_router(..., error_message=error_message)
 
 回字串就用它，回 `None` 用固定文字；這個函式自己丟例外時也退回固定文字。flow 裡丟的例外會先被 `IntentRouter` 接住，只剩訊息字串，所以這裡收到的是包了那個字串的 `RuntimeError`，原本的例外型別拿不到。要給使用者看特定文字，請在 flow 裡就把例外訊息寫成那段文字，再在這裡判斷要不要放行。`ResumeRejected` 從 `dev.chat.agui` import。
 
+## 圖的描述介面
+
+`dev.chat.declare` 有兩個結構性介面：`GraphIntrospectable`（中立的節點、邊、flow 名，與 `dev.contracts.graph` 同一個物件）與 `FlowGraphs`（各 flow 與整張的已編譯 LangGraph 圖）。v0.5.0 起只實作後者那三個成員的類別不再算 `GraphIntrospectable`，見根目錄 README 的「相容性變更」。`IntentRouter` 兩個都滿足。
+
 ## 相依
 
 `uv tree` 裡會看到 `opentelemetry-api`：它是 FastAPI 0.143 起的硬相依，只有 API、沒有 SDK。本套件不 import 它，也不帶 `opentelemetry-sdk` 或 `langfuse`（`tests/test_dependency_tree.py` 守）。

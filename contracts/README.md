@@ -2,6 +2,9 @@
 
 節點與工具的宣告詞彙。對話引擎與其他執行引擎共用的宣告放這裡：圖的中立描述、
 節點讀寫的 state key、tool 的副作用類別、設計檢查點、能力宣告、執行期設定的鍵。
+v0.5.0 起另有：節點要哪些 tool（`tool_access`）、護欄政策（`guardrail`）、標準出處
+（`standard_ref`）、表單欄位（`slot`），以及文件產生器的設定與不變量檔 schema
+（`doc_config`、`invariant`）。產生器本身在 `dev-graphdoc`。
 
 只放宣告，不放執行機制；不依賴其他 `dev-*` 子套件（葉節點）。
 

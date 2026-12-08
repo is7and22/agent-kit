@@ -1,0 +1,164 @@
+"""文件產生器的設定檔 schema：項目登記哪些 prompt、slot、需求文件、非節點檢查點。
+
+設定檔是人寫的宣告。這裡只定形狀與驗證，不讀檔：讀檔（TOML）是產生器的事。驗證
+在載入當下做，登記錯（模組名、檢查點 id 打錯、理由空白）直接 raise，不讓它變成
+文件上一格看似正常的空白。
+
+## 三種非節點檢查點
+
+有些檢查點不掛在任何節點上（例如評估在部署閘門裡）。「不在節點上」不等於「沒有」，
+所以分三種宣告，各有必填欄位：
+
+| 鍵 | 必填 | 意思 |
+|---|---|---|
+| `non_node_checkpoints` | `where` | 有做，實作在節點以外的這個位置 |
+| `not_applicable_checkpoints` | `reason` | 刻意不做 |
+| `partial_checkpoints` | `pending` | 只做了一半，缺的是這一半 |
+
+沒有理由的「不適用」跟「忘了宣告」在文件上長得一樣，而兩者該採取的行動相反。
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from dev.contracts.checkpoint import CHECKPOINT_IDS
+from dev.contracts.standard_ref import StandardRef
+
+
+@dataclass(frozen=True)
+class PromptRef:
+    """一個 system prompt 常數：`module` 裡名為 `name` 的字串。文件只印指紋。"""
+
+    module: str
+    name: str
+
+
+@dataclass(frozen=True)
+class SlotRef:
+    """一組 slot 宣告：`flow` 用的是 `module` 裡名為 `name` 的 `SlotSpec` tuple。"""
+
+    flow: str
+    module: str
+    name: str
+
+
+@dataclass(frozen=True)
+class NonNodeCheckpoint:
+    """`standard`：選填，這個檢查點的做法依據的外部標準。"""
+
+    checkpoint: str
+    where: str
+    standard: StandardRef | None = None
+
+
+@dataclass(frozen=True)
+class NotApplicableCheckpoint:
+    checkpoint: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class PartialCheckpoint:
+    checkpoint: str
+    pending: str
+
+
+_TOP_KEYS = frozenset({
+    "title", "prompts", "slots", "requirement_doc", "requirement_pattern", "invariants",
+    "non_node_checkpoints", "not_applicable_checkpoints", "partial_checkpoints",
+})
+
+
+@dataclass(frozen=True)
+class GeneratorConfig:
+    """一個 agent 的產生器設定。"""
+
+    title: str
+    prompts: tuple[PromptRef, ...] = ()
+    slots: tuple[SlotRef, ...] = ()
+    requirement_doc: str | None = None
+    requirement_pattern: str = r"R-\d{3}"
+    invariants: str | None = None
+    non_node_checkpoints: tuple[NonNodeCheckpoint, ...] = ()
+    not_applicable_checkpoints: tuple[NotApplicableCheckpoint, ...] = ()
+    partial_checkpoints: tuple[PartialCheckpoint, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.title.strip():
+            raise ValueError("設定的 title 不可為空白")
+        seen: dict[str, str] = {}
+        groups: tuple[tuple[str, Sequence[object]], ...] = (
+            ("non_node_checkpoints", self.non_node_checkpoints),
+            ("not_applicable_checkpoints", self.not_applicable_checkpoints),
+            ("partial_checkpoints", self.partial_checkpoints),
+        )
+        for key, items in groups:
+            for item in items:
+                cp = getattr(item, "checkpoint")  # 動態取值：三種宣告共用 checkpoint 欄位
+                if cp not in CHECKPOINT_IDS:
+                    raise ValueError(f"{key} 的 {cp!r} 不是檢查點 id；合法值：{list(CHECKPOINT_IDS)}")
+                if cp in seen:
+                    raise ValueError(f"檢查點 {cp!r} 同時出現在 {seen[cp]} 與 {key}")
+                seen[cp] = key
+        flows = [s.flow for s in self.slots]
+        dup = sorted({f for f in flows if flows.count(f) > 1})
+        if dup:
+            raise ValueError(f"slots 的 flow 重複登記：{dup}")
+        names = [p.name for p in self.prompts]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ValueError(f"prompts 的 name 重複登記：{dup}")
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, object]) -> GeneratorConfig:
+        """由解析後的設定檔內容建立。未知的鍵、缺必填欄位一律 raise。"""
+        unknown = sorted(set(data) - _TOP_KEYS)
+        if unknown:
+            raise ValueError(f"設定檔有不認得的鍵 {unknown}；合法鍵：{sorted(_TOP_KEYS)}")
+        return cls(
+            title=_text(data, "title", "設定"),
+            prompts=tuple(PromptRef(_text(d, "module", "prompts"), _text(d, "name", "prompts"))
+                          for d in _rows(data, "prompts")),
+            slots=tuple(SlotRef(_text(d, "flow", "slots"), _text(d, "module", "slots"),
+                                _text(d, "name", "slots")) for d in _rows(data, "slots")),
+            requirement_doc=_optional(data, "requirement_doc"),
+            requirement_pattern=_optional(data, "requirement_pattern") or r"R-\d{3}",
+            invariants=_optional(data, "invariants"),
+            non_node_checkpoints=tuple(
+                NonNodeCheckpoint(_text(d, "checkpoint", "non_node_checkpoints"),
+                                  _text(d, "where", "non_node_checkpoints"),
+                                  StandardRef(s) if (s := _optional(d, "standard")) else None)
+                for d in _rows(data, "non_node_checkpoints")),
+            not_applicable_checkpoints=tuple(
+                NotApplicableCheckpoint(_text(d, "checkpoint", "not_applicable_checkpoints"),
+                                        _text(d, "reason", "not_applicable_checkpoints"))
+                for d in _rows(data, "not_applicable_checkpoints")),
+            partial_checkpoints=tuple(
+                PartialCheckpoint(_text(d, "checkpoint", "partial_checkpoints"),
+                                  _text(d, "pending", "partial_checkpoints"))
+                for d in _rows(data, "partial_checkpoints")),
+        )
+
+
+def _rows(data: Mapping[str, object], key: str) -> list[Mapping[str, object]]:
+    raw = data.get(key, [])
+    if not isinstance(raw, list) or not all(isinstance(r, Mapping) for r in raw):
+        raise ValueError(f"設定檔的 {key} 必須是表格陣列")
+    return raw
+
+
+def _text(data: Mapping[str, object], key: str, where: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{where} 缺 {key}，或 {key} 是空白——空的宣告與沒有宣告在文件上長得一樣")
+    return value.strip()
+
+
+def _optional(data: Mapping[str, object], key: str) -> str | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"設定檔的 {key} 必須是非空字串")
+    return value.strip()

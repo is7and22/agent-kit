@@ -1,4 +1,4 @@
-# uv workspace 根。本身不發行，只放開發工具與四個子套件的整體設定
+# uv workspace 根。本身不發行，只放開發工具與五個子套件的整體設定
 [project]
 name = "agent-kit-workspace"
 version = "0.1.0"
@@ -7,6 +7,7 @@ dependencies = [
     "dev-chat",
     "dev-contracts",
     "dev-eval[langfuse]",
+    "dev-graphdoc",
     "dev-infra[google,mcp]",
 ]
 
@@ -23,26 +24,27 @@ dev = [
 package = false
 
 [tool.uv.workspace]
-members = ["chat", "contracts", "eval", "infra"]
+members = ["chat", "contracts", "eval", "graphdoc", "infra"]
 
 [tool.uv.sources]
 dev-chat = { workspace = true }
 dev-contracts = { workspace = true }
 dev-eval = { workspace = true }
+dev-graphdoc = { workspace = true }
 dev-infra = { workspace = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["chat/tests", "contracts/tests", "eval/tests", "infra/tests", "tests"]
+testpaths = ["chat/tests", "contracts/tests", "eval/tests", "graphdoc/tests", "infra/tests", "tests"]
 addopts = "--import-mode=importlib"
 
 [tool.mypy]
 python_version = "3.11"
 namespace_packages = true
 explicit_package_bases = true
-mypy_path = ["chat", "contracts", "eval", "infra"]
-files = ["chat/dev", "contracts/dev", "eval/dev", "infra/dev"]
+mypy_path = ["chat", "contracts", "eval", "graphdoc", "infra"]
+files = ["chat/dev", "contracts/dev", "eval/dev", "graphdoc/dev", "infra/dev"]
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_unused_ignores = false

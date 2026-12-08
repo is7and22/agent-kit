@@ -1,0 +1,19 @@
+# 範例 agent 的不變量（測試用）
+[[invariants]]
+id = "conditional-edge-naming"
+statement = "條件邊的鍵描述觸發條件，不等於目標節點名"
+check = "auto"
+
+[[invariants]]
+id = "write-tools-idempotent"
+statement = "寫入型 tool 都宣告 idempotent"
+check = "auto"
+requirements = ["R-001"]
+
+[[invariants]]
+id = "single-instance"
+statement = "範例只跑單一實例"
+check = "manual"
+manual_status = "PASS"
+requirements = ["R-002"]
+note = "人工確認"

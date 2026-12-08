@@ -48,6 +48,9 @@ FORBIDDEN_WORDS = frozenset(
 FORBIDDEN_PREFIXES = ("clin",)
 # 整個識別字（轉小寫、不拆詞）含這些子字串就算中：詞形變化與複合詞
 FORBIDDEN_SUBSTRINGS = ("consent", "crisis", "crises", "intake", "procurement", "agenc")
+# 含底線的整段識別字（轉小寫）含這些子字串就算中。拆詞後只剩通用詞（get、ctx、main、api）
+# 擋不了，所以照原樣比對。create_order、clin_observation 已由 order 與 clin 擋住，不重列
+FORBIDDEN_IDENTIFIERS = ("_get_ctx", "main_api")
 # 中文沒有詞界，直接比對子字串
 FORBIDDEN_ZH = (
     "訂單",
@@ -68,7 +71,7 @@ FORBIDDEN_ZH = (
 # 含禁用字、但本身不是業務名詞的詞，比對前先拿掉（「客戶端」是 client side）
 ALLOWED_ZH = ("客戶端",)
 
-SCANNED_DIRS = ("chat", "contracts", "eval", "infra", "tests", ".github")
+SCANNED_DIRS = ("chat", "contracts", "eval", "graphdoc", "infra", "tests", ".github")
 SCANNED_SUFFIXES = {
     ".py", ".md", ".toml", ".yml", ".yaml", ".json", ".cfg", ".ini", ".txt",
     ".sh", ".sql", ".html", ".js", ".j2", "",
@@ -77,6 +80,7 @@ SCANNED_ROOT_FILES = ("README.md", "pyproject.toml", ".importlinter")
 SELF = Path(__file__).resolve()
 
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+_IDENT = re.compile(r"[A-Za-z0-9_]+")
 _CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 
 
@@ -97,6 +101,9 @@ def find_terms(text: str) -> list[tuple[int, str]]:
         for token in _WORD.findall(line):
             lowered = token.lower()
             hits.extend((lineno, s) for s in FORBIDDEN_SUBSTRINGS if s in lowered)
+        for ident in _IDENT.findall(line):
+            lowered = ident.lower()
+            hits.extend((lineno, s) for s in FORBIDDEN_IDENTIFIERS if s in lowered)
         zh_line = line
         for allowed in ALLOWED_ZH:
             zh_line = zh_line.replace(allowed, "")
@@ -140,6 +147,11 @@ def test_source_has_no_business_terms() -> None:
         ("refreshed escalate declined", []),
         ("_runner_auto_reconsented", ["consent"]),
         ("crises intakes", ["crises", "intake"]),
+        ("def create_order():", ["order"]),
+        ("clin_observation = 1", ["clin"]),
+        ("ctx = self._get_ctx()", ["_get_ctx"]),
+        ("from app.main_api import x", ["main_api"]),
+        ("get_context main api", []),
     ],
 )
 def test_matcher(line: str, expected: list[str]) -> None:

@@ -98,13 +98,19 @@ class EdgeSpec:
 class GraphIntrospectable(Protocol):
     """稽核產生器眼中的「一張圖」。各引擎各自實作，產出的文件因此長得一樣。
 
+    kit 只有這一份定義；`dev.chat.declare.GraphIntrospectable` 是它的 re-export。
+    LangGraph 專屬的存取（取編譯後的圖）另見 `dev.chat.declare.FlowGraphs`。
+
     只是文件化契約，不擋建構。用途是產生器的能力檢查
     （`isinstance(obj, GraphIntrospectable)`），不符合時降級並在文件註明原因，
     而不是靜默省略章節。
 
-    成員必須是方法，不能是 property。`runtime_checkable` 的 `isinstance` 會逐一
-    `getattr` 成員：方法只取到函式物件，property 會實際呼叫 getter。這類存取點背後
-    常是第一次取用才建圖，改成 property 會讓能力檢查本身觸發建圖。
+    `graph_nodes`、`graph_edges` 必須是方法，不能是 property。`runtime_checkable` 的
+    `isinstance` 會逐一 `getattr` 成員：方法只取到函式物件，property 會實際呼叫
+    getter。這類存取點背後常是第一次取用才建圖，改成 property 會讓能力檢查本身觸發建圖。
+
+    `flow_names` 例外：對話引擎（`IntentRouter`）把它做成 property，只回讀既有欄位、
+    無副作用。讀取端一律用 `flow_names_of(obj)`，方法與 property 兩種都接受。
     """
 
     def graph_nodes(self) -> list[NodeSpec]:
@@ -118,3 +124,9 @@ class GraphIntrospectable(Protocol):
     def flow_names(self) -> list[str]:
         """具名的子流程；沒有這個概念的引擎回空 list（不是錯誤）。"""
         ...
+
+
+def flow_names_of(obj: object) -> list[str]:
+    """讀 `flow_names`，不論它實作成方法還是 property。"""
+    value = getattr(obj, "flow_names")  # 動態取值：兩種實作形態都要接受
+    return list(value() if callable(value) else value)

@@ -55,10 +55,12 @@ from dev.chat.declare import (
     implements,
     text_reply_node,
 )
+from dev.chat import introspection
 from dev.chat.form_escape import FormEscapeDetector
 from dev.chat.intent_classifier import IntentClassifier
 from dev.chat.state import ChatState
 from dev.chat.turn_interceptor import TurnInterceptor
+from dev.contracts.graph import EdgeSpec, NodeSpec
 from dev.contracts.llm import extract_text
 from dev.contracts.node_io import mark_node, route_labels
 from dev.contracts.run_config import RunContext, build_run_config
@@ -370,6 +372,20 @@ class IntentRouter:
     def get_flow_graph(self, name: str):
         """回傳指定 flow 的已編譯 subgraph（供內省工具畫出實際的節點與邊）。"""
         return self._flows[name]
+
+    def graph_nodes(self) -> list[NodeSpec]:
+        """整張圖（xray=1，含 flow 內部）的節點，翻成中立 `NodeSpec`（`GraphIntrospectable`）。
+
+        是方法不是 property：背後會編譯整張圖，見 `dev.contracts.graph.GraphIntrospectable`。
+        `interrupt()` 是執行期呼叫，從圖上看不出來，所以不標 `INTERRUPT`。
+        """
+        graph = self.get_compiled_graph().get_graph(xray=1)
+        routing = {e.source for e in graph.edges if e.conditional}
+        return introspection.graph_nodes(graph, set(), routing)
+
+    def graph_edges(self) -> list[EdgeSpec]:
+        """整張圖（xray=1）的邊，翻成中立 `EdgeSpec`（`GraphIntrospectable`）。"""
+        return introspection.graph_edges(self.get_compiled_graph().get_graph(xray=1))
 
     def get_compiled_graph(self):
         """回傳整體已編譯的 `CompiledStateGraph`（lazy build，第一次取用時才編譯）。

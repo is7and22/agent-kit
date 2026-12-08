@@ -4,6 +4,7 @@ root_packages =
     dev.chat
     dev.contracts
     dev.eval
+    dev.graphdoc
     dev.infra
 include_external_packages = True
 
@@ -15,6 +16,7 @@ source_modules =
     dev.chat
     dev.contracts
     dev.eval
+    dev.graphdoc
     dev.infra
 forbidden_modules =
     ts
@@ -29,17 +31,19 @@ source_modules =
 forbidden_modules =
     dev.chat
     dev.eval
+    dev.graphdoc
     dev.infra
 
 # 機制層不依賴轉接層：外部資源一律由組裝根注入
 [importlinter:contract:chat-not-infra]
-name = dev.chat 不依賴 dev.infra 與 dev.eval
+name = dev.chat 不依賴 dev.infra、dev.eval 與 dev.graphdoc
 type = forbidden
 source_modules =
     dev.chat
 forbidden_modules =
     dev.infra
     dev.eval
+    dev.graphdoc
 
 [importlinter:contract:eval-is-leaf]
 name = dev.eval 不依賴其他子套件
@@ -49,16 +53,18 @@ source_modules =
 forbidden_modules =
     dev.chat
     dev.contracts
+    dev.graphdoc
     dev.infra
 
 [importlinter:contract:infra-not-chat]
-name = dev.infra 不依賴 dev.chat 與 dev.eval
+name = dev.infra 不依賴 dev.chat、dev.eval 與 dev.graphdoc
 type = forbidden
 source_modules =
     dev.infra
 forbidden_modules =
     dev.chat
     dev.eval
+    dev.graphdoc
 
 # 追蹤由呼叫端注入 callbacks；子套件不得直接依賴追蹤套件。
 # dev.eval.langfuse_sync / langfuse_experiment 是選用安裝 [langfuse] 的模組，例外
@@ -68,6 +74,7 @@ type = forbidden
 source_modules =
     dev.chat
     dev.contracts
+    dev.graphdoc
     dev.infra
     dev.eval
 forbidden_modules =
@@ -96,3 +103,31 @@ source_modules =
     dev.infra.security
 forbidden_modules =
     dev.infra.autoconfig
+
+# 產生器只讀宣告與圖，不碰外部資源；LLM 角色以注入的物件讀，不 import dev.infra
+[importlinter:contract:graphdoc-not-infra]
+name = dev.graphdoc 不依賴 dev.infra 與 dev.eval
+type = forbidden
+source_modules =
+    dev.graphdoc
+forbidden_modules =
+    dev.infra
+    dev.eval
+
+# 產生器子套件內分層：上層可 import 下層，反之不行。同一行用 | 隔開的彼此獨立。
+# 新模組一定要排進來，graphdoc/tests/test_graphdoc_guards.py 會擋沒排的
+[importlinter:contract:graphdoc-layers]
+name = dev.graphdoc 內部分層
+type = layers
+containers =
+    dev.graphdoc
+layers =
+    __main__
+    cli
+    check
+    render
+    diagrams
+    facts
+    nodes | tools | invariants
+    graphread | project
+    text

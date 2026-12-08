@@ -16,6 +16,7 @@ members = [
     "dev-chat",
     "dev-contracts",
     "dev-eval",
+    "dev-graphdoc",
     "dev-infra",
 ]
 
@@ -39,6 +40,7 @@ dependencies = [
     { name = "dev-chat" },
     { name = "dev-contracts" },
     { name = "dev-eval", extra = ["langfuse"] },
+    { name = "dev-graphdoc" },
     { name = "dev-infra", extra = ["google", "mcp"] },
 ]
 
@@ -56,6 +58,7 @@ requires-dist = [
     { name = "dev-chat", editable = "chat" },
     { name = "dev-contracts", editable = "contracts" },
     { name = "dev-eval", extras = ["langfuse"], editable = "eval" },
+    { name = "dev-graphdoc", editable = "graphdoc" },
     { name = "dev-infra", extras = ["google", "mcp"], editable = "infra" },
 ]
 
@@ -766,6 +769,25 @@ requires-dist = [
     { name = "loguru", specifier = ">=0.7.3" },
 ]
 provides-extras = ["langfuse"]
+
+[[package]]
+name = "dev-graphdoc"
+version = "0.1.0"
+source = { editable = "graphdoc" }
+dependencies = [
+    { name = "dev-chat" },
+    { name = "dev-contracts" },
+    { name = "langchain-core" },
+    { name = "langgraph" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dev-chat", editable = "chat" },
+    { name = "dev-contracts", editable = "contracts" },
+    { name = "langchain-core", specifier = ">=1.0.0" },
+    { name = "langgraph", specifier = ">=1.0.0" },
+]
 
 [[package]]
 name = "dev-infra"
