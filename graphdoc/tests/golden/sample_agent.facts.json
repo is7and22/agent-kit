@@ -880,7 +880,15 @@
       "lines": 2,
       "module": "graphdoc_sample.agent",
       "name": "SAMPLE_PROMPT",
-      "sha256": "d077c09603adc175"
+      "sha256": "d077c09603adc175",
+      "status": "—"
+    },
+    {
+      "lines": 1,
+      "module": "prompts/sample.reply.prompt",
+      "name": "sample.reply",
+      "sha256": "43703303ef5ff82e",
+      "status": "評估過（3/3）"
     }
   ],
   "raw_graph": "---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tintercept_turn(intercept_turn)\n\tintercept_reply(intercept_reply)\n\tclassify_intent(classify_intent)\n\tconfirm_client_tool_calls(confirm_client_tool_calls)\n\t__end__([<p>__end__</p>]):::last\n\t__start__ --> intercept_turn;\n\tchat\\3areply -.-> __end__;\n\tchat\\3areply -.-> confirm_client_tool_calls;\n\tclassify_intent -.-> chat\\3areply;\n\tclassify_intent -.-> request\\3acollect;\n\tintercept_turn -. &nbsp;not_intercepted&nbsp; .-> classify_intent;\n\tintercept_turn -. &nbsp;intercepted&nbsp; .-> intercept_reply;\n\trequest\\3a__end__ -.-> __end__;\n\trequest\\3a__end__ -.-> confirm_client_tool_calls;\n\tconfirm_client_tool_calls --> __end__;\n\tintercept_reply --> __end__;\n\tsubgraph request\n\trequest\\3acollect(collect)\n\trequest\\3aask_missing(ask_missing)\n\trequest\\3aconfirm(confirm)\n\trequest\\3asubmit(submit)\n\trequest\\3a__end__(<p>__end__</p>)\n\trequest\\3acollect -. &nbsp;missing&nbsp; .-> request\\3aask_missing;\n\trequest\\3acollect -. &nbsp;ready&nbsp; .-> request\\3aconfirm;\n\trequest\\3aconfirm --> request\\3asubmit;\n\trequest\\3aask_missing --> request\\3a__end__;\n\trequest\\3asubmit --> request\\3a__end__;\n\tend\n\tsubgraph chat\n\tchat\\3areply(reply)\n\tend\n\tclassDef default fill:#f2f0ff,line-height:1.2\n\tclassDef first fill-opacity:0\n\tclassDef last fill:#bfb6fc\n",
@@ -934,6 +942,14 @@
     {
       "declares": "需求文件（規則編號的來源）",
       "path": "requirements.md"
+    },
+    {
+      "declares": "提示詞檔",
+      "path": "prompts/sample.reply.prompt"
+    },
+    {
+      "declares": "提示詞鎖檔（指紋與評估狀態）",
+      "path": "prompts.lock.json"
     }
   ],
   "title": "範例助手",

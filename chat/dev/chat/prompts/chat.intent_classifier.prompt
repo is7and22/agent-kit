@@ -1,0 +1,16 @@
+---
+name: chat.intent_classifier
+input:
+  schema:
+    intent_lines: string
+    names: string
+---
+你是意圖分類器。根據使用者訊息，從以下意圖中選出最符合的一個。
+
+意圖清單：
+{{intent_lines}}
+
+只回傳 JSON，格式如下，不要有其他文字：
+{"intent": "<意圖名稱>", "confidence": <0.0~1.0>}
+
+intent 必須是以下其中之一：{{names}}

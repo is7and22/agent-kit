@@ -28,20 +28,47 @@ from dev.graphdoc.invariants import (
 )
 from dev.graphdoc.nodes import declared_checkpoints, node_facts, undeclared_nodes
 from dev.graphdoc.project import GraphDocProject, import_ref, load_config, load_invariants
-from dev.graphdoc.text import fingerprint
+from dev.graphdoc.text import NONE, fingerprint
+from dev.prompts import LockEntry, parse_lock, parse_prompt
 from dev.graphdoc.tools import tool_facts, undeclared_tools
 
 SCHEMA_VERSION = 1
 
 
-def _prompts(config: GeneratorConfig) -> list[dict[str, Any]]:
+def _prompt_status(name: str, sha: str, lock: dict[str, LockEntry] | None) -> str:
+    """評估狀態欄。`未評估` 與鎖檔對不上要看得出來：前者是人選了不跑評估，後者是改了
+    提示詞還沒二選一。"""
+    if lock is None:
+        return NONE
+    entry = lock.get(name)
+    if entry is None:
+        return "鎖檔沒有"
+    if entry.sha != sha:
+        return f"鎖檔對不上（鎖檔 {entry.sha}）"
+    if entry.passed is not None and entry.total is not None:
+        return f"{entry.status}（{entry.passed}/{entry.total}）"
+    return entry.status
+
+
+def _prompts(config: GeneratorConfig, base_dir: Path) -> list[dict[str, Any]]:
+    lock: dict[str, LockEntry] | None = None
+    if config.prompt_lock:
+        lock_path = base_dir / config.prompt_lock
+        lock = parse_lock(lock_path.read_text(encoding="utf-8") if lock_path.is_file() else None)
     rows = []
     for ref in config.prompts:
         value = import_ref(ref.module, ref.name)
         if not isinstance(value, str):
             raise TypeError(f"prompt {ref.module}.{ref.name} 不是字串，是 {type(value).__name__}")
-        rows.append({"module": ref.module, "name": ref.name,
-                     "sha256": fingerprint(value), "lines": len(value.splitlines())})
+        # 模組常數不歸鎖檔管（dev-prompts 只認 .prompt 檔），狀態一律「—」
+        rows.append({"module": ref.module, "name": ref.name, "sha256": fingerprint(value),
+                     "lines": len(value.splitlines()), "status": NONE})
+    for file_ref in config.prompt_files:
+        path = base_dir / file_ref.path
+        prompt = parse_prompt(file_ref.name, path.read_text(encoding="utf-8"), source=str(path))
+        rows.append({"module": file_ref.path, "name": prompt.name, "sha256": prompt.sha,
+                     "lines": len(prompt.template.splitlines()),
+                     "status": _prompt_status(prompt.name, prompt.sha, lock)})
     return rows
 
 
@@ -138,6 +165,9 @@ def _sources(project: GraphDocProject, config: GeneratorConfig) -> list[dict[str
         rows.append({"path": config.invariants, "declares": "不變量（應該成立的事，含人工複核狀態）"})
     if config.requirement_doc:
         rows.append({"path": config.requirement_doc, "declares": "需求文件（規則編號的來源）"})
+    rows += [{"path": f.path, "declares": "提示詞檔"} for f in config.prompt_files]
+    if config.prompt_lock:
+        rows.append({"path": config.prompt_lock, "declares": "提示詞鎖檔（指紋與評估狀態）"})
     return rows
 
 
@@ -164,7 +194,7 @@ def collect(project: GraphDocProject) -> dict[str, Any]:
         "slug": project.slug,
         "title": config.title,
         "sources": _sources(project, config),
-        "prompts": _prompts(config),
+        "prompts": _prompts(config, base_dir),
         "nodes": nodes,
         "checkpoints": checkpoints,
         "invariants": evaluate(specs, registry, ctx),

@@ -6,6 +6,7 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
+    "dev-prompts",
     "dev-chat",
     "dev-contracts",
     "langchain-core>=1.0.0",
@@ -16,6 +17,7 @@ dependencies = [
 graphdoc = "dev.graphdoc.cli:main"
 
 [tool.uv.sources]
+dev-prompts = { workspace = true }
 dev-chat = { workspace = true }
 dev-contracts = { workspace = true }
 

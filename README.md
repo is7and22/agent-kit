@@ -6,7 +6,7 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 
 ## 收什麼
 
-整個 repo 一個版本號，底下是五個子套件，import 前綴都是 `dev`（命名空間套件）：
+整個 repo 一個版本號，底下是六個子套件，import 前綴都是 `dev`（命名空間套件）：
 
 | 子套件 | import | 內容 |
 |---|---|---|
@@ -14,6 +14,7 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 | `contracts/` | `dev.contracts` | 節點與工具的宣告詞彙 |
 | `eval/` | `dev.eval` | 評估機制；Langfuse 同步是選用安裝 `[langfuse]` |
 | `graphdoc/` | `dev.graphdoc` | 由宣告產生 agent 說明文件的命令列工具，`--check` 比對文件與程式有沒有分岔 |
+| `prompts/` | `dev.prompts` | 提示詞成檔、指紋、trace metadata、鎖檔，與推主幹前檢查的命令列 `dev-prompts`（含給項目用的 pre-push hook） |
 | `infra/` | `dev.infra` | JWT 驗證、checkpointer、LLM 建構、MCP client、log 接線，以及照環境變數組好這幾樣的自動配置層 |
 
 共用層不自己取外部資源，也不依賴任何追蹤套件：LLM、checkpointer、callbacks 都由項目的組裝根注入。整個 repo 只有 `dev.infra.autoconfig` 讀環境變數，它照約定的變數名替組裝根把五樣組好；不用它的項目照舊自己組。
@@ -28,10 +29,11 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 dependencies = [
     "dev-chat @ git+https://github.com/is7and22/agent-kit@v0.1.0#subdirectory=chat",
     "dev-contracts @ git+https://github.com/is7and22/agent-kit@v0.1.0#subdirectory=contracts",
+    "dev-prompts @ git+https://github.com/is7and22/agent-kit@v0.1.0#subdirectory=prompts",
 ]
 ```
 
-子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`；`dev-graphdoc` → `dev-chat`、`dev-contracts`；`dev-contracts`、`dev-eval`、`dev-infra` 不依賴其他子套件。
+子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-prompts`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-prompts`；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-prompts` 不依賴其他子套件。
 
 連不到 GitHub 的環境先在能連的地方打成 wheel 帶進去。
 
@@ -43,7 +45,7 @@ dependencies = [
 
 ## 開發
 
-uv workspace，五個子套件各自是一個發行套件。
+uv workspace，六個子套件各自是一個發行套件。
 
 ```sh
 uv sync
@@ -55,7 +57,24 @@ pre-commit run --all-files
 
 各子套件的用法見各自的 README。
 
+## 提示詞管理（v0.6.0）
+
+項目的提示詞放成 `<名稱>.prompt`，跟程式一起進 git。接法：
+
+1. 放檔：一支一個 `.prompt`，程式用 `dev.prompts.PromptLibrary(目錄).load("aide.system")` 載入
+2. trace：交給 `build_react_subgraph(system_prompt=…)` 的自動帶 `prompt.name`、`prompt.sha`；**直接呼叫模型要用 `traced()`，不然 trace 不帶指紋**
+3. 登記：根目錄放 `dev-prompts.toml`（提示詞目錄、鎖檔、每支提示詞的評估指令），跑一次 `dev-prompts accept <名稱>` 建鎖檔
+4. 加 hook：`.pre-commit-config.yaml` 引用本 repo 的 `dev-prompts-check`，只在推主幹時檢查
+5. CI 在主幹加一步 `uv run --no-sync dev-prompts check`，補 `--no-verify` 的漏洞
+6. 文件：graphdoc 設定檔的 `prompt_files` 表格陣列登記提示詞檔、`prompt_lock` 指到鎖檔，提示詞段多一欄評估狀態
+
+改了提示詞要推主幹時二選一：`dev-prompts eval <名稱>` 跑評估，或 `dev-prompts accept <名稱>` 直接更新成新版（記為「未評估」）。直接更新由人決定：執行 session 在 `DEV_PROMPTS_ACCEPT=deny` 下跑，要帶 `--approved-by` 才放行。細節見 `prompts/README.md`。
+
 ## 相容性變更
+
+### v0.6.0：`dev-chat`、`dev-graphdoc` 多依賴 `dev-prompts`
+
+從 git 引用時，`dev-prompts` 也要寫進 dependencies、指同一個 tag。`LLMIntentClassifier` 的提示詞改從套件內的 `chat.intent_classifier.prompt` 載入，送給模型的文字逐字不變；注入的 `llm` 要是有 `with_config` 的 LangChain Runnable（trace 靠它帶指紋）。graphdoc 的提示詞段多一欄「評估狀態」、「模組」欄改名「來源」，既有的產出文件要重產一次，`--check` 才會綠。
 
 ### v0.5.0：`GraphIntrospectable` 只剩一份定義
 

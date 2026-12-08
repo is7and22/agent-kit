@@ -1,5 +1,7 @@
 """最底層：各層共用的字詞、表格與序列化。不 import 本套件的任何模組。
 
+`fingerprint` 從 `dev.prompts` 轉出，舊的 import 路徑照用。
+
 ## 「未宣告」與「無法判定」是兩件事
 
 | 狀態 | 意思 | `--require-declared` |
@@ -12,9 +14,11 @@
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Iterable, Sequence
+
+# 指紋只有一份定義，在 dev.prompts：提示詞檔、鎖檔、trace 與本文件同一個值
+from dev.prompts import fingerprint as fingerprint
 
 UNDECLARED = "未宣告"
 UNDECIDABLE = "無法判定"
@@ -24,11 +28,6 @@ NONE = "—"
 DECLARED = "宣告"
 DECLARED_WIRED = "宣告，接線一致"
 WIRED_UNDECLARED = "做了沒宣告"
-
-
-def fingerprint(text: str) -> str:
-    """sha256 的前 16 碼。文件只放指紋，不放原文。"""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def dump_json(data: object) -> str:

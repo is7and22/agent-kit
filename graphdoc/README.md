@@ -33,10 +33,12 @@ PROJECT = GraphDocProject(
 ```
 
 ```toml
-# my_agent/graphdoc.toml
+# my_agent/graphdoc.toml（路徑相對於本檔）
 title = "範例助手"
 invariants = "invariants.toml"
-prompts = [{ module = "my_agent.prompts", name = "SYSTEM_PROMPT" }]
+prompts = [{ module = "my_agent.prompts", name = "SYSTEM_PROMPT" }]   # 模組裡的字串常數
+prompt_files = [{ path = "prompts/aide.system.prompt" }]             # dev-prompts 的提示詞檔
+prompt_lock = "../prompts.lock.json"                                  # 選填，文件多印評估狀態
 non_node_checkpoints = [{ checkpoint = "evaluation", where = "部署前跑 eval 案例" }]
 not_applicable_checkpoints = [
     { checkpoint = "planning", reason = "下一步由路由函式決定，不讓 LLM 規劃" },
@@ -50,7 +52,7 @@ graphdoc --project my_agent.docs:PROJECT --out docs/graph --check --require-decl
 
 ## 產出的段落
 
-人工宣告來源、System Prompt 指紋（不印原文）、節點 × 檢查點矩陣（含無法判定的原因、非節點層級的檢查點、沒有宣告的檢查點）、不變量（已知違反、報告、需求覆蓋率）、Slot、Tool 語意與契約、錯誤處理（tool 的錯誤宣告與 graph 外層）、LLM 角色、護欄政策、元件圖、Intent 設定與 Flow 清單、擴充段落、原始 LangGraph 圖。
+人工宣告來源、System Prompt 指紋（不印原文；登記了 `prompt_lock` 時，提示詞檔多印評估狀態，`未評估` 與鎖檔對不上照實寫出）、節點 × 檢查點矩陣（含無法判定的原因、非節點層級的檢查點、沒有宣告的檢查點）、不變量（已知違反、報告、需求覆蓋率）、Slot、Tool 語意與契約、錯誤處理（tool 的錯誤宣告與 graph 外層）、LLM 角色、護欄政策、元件圖、Intent 設定與 Flow 清單、擴充段落、原始 LangGraph 圖。
 
 ## 「未宣告」與「無法判定」
 

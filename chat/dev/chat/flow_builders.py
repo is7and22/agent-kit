@@ -25,19 +25,28 @@ from dev.contracts.node_io import mark_node
 from dev.chat.client_tools import parse_client_tools
 from dev.chat.state import ChatState  # 共用 state schema（見下）
 from dev.chat.declare import llm_reply_node, assert_collectable, text_reply_node
+from dev.prompts import Prompt, RenderedPrompt
 
 
 def build_react_subgraph(
     *,
     llm: BaseChatModel,
     tools: Sequence[BaseTool],
-    system_prompt: str,
+    system_prompt: str | Prompt | RenderedPrompt,
     name_for_log: str = "flow",
 ):
     """建構標準 ReAct subgraph：agent ↔ tools 迴圈。
 
     子圖與父圖共用 ChatState schema（messages / intent / ... 由 add_messages reducer 合併）。
+
+    `system_prompt` 給 `load_prompt()` 拿到的物件（沒有變數的 `Prompt`，或代入過的
+    `RenderedPrompt`）時，每次模型呼叫的 trace metadata 帶 `prompt.name`、`prompt.sha`。
+    給字串照舊可用，trace 不帶指紋。
     """
+    if isinstance(system_prompt, Prompt):
+        system_prompt = system_prompt.render()   # 有變數沒代入就在建構時 raise，不等到第一輪
+    trace_prompt = system_prompt if isinstance(system_prompt, RenderedPrompt) else None
+    prompt_text: str = system_prompt.text if isinstance(system_prompt, RenderedPrompt) else system_prompt
     server_tools = list(tools)
     server_tool_names = {t.name for t in server_tools}
     llm_with_tools = llm.bind_tools(server_tools)
@@ -56,7 +65,7 @@ def build_react_subgraph(
             #
             # 它是不可信輸入，渲染器刻意是純函式，見 `dev.chat.client_context`。
             extra = render_client_context(state.get("client_context"))
-            prompt = f"{system_prompt}\n\n{extra}" if extra else system_prompt
+            prompt = f"{prompt_text}\n\n{extra}" if extra else prompt_text
             msgs = [SystemMessage(content=prompt)] + msgs
 
         # 用戶端宣告的工具**每一輪重新綁**，不是建構時綁死：嵌入點會掛載與卸載，
@@ -67,6 +76,8 @@ def build_react_subgraph(
         client_decls = parse_client_tools(state.get("client_tools"))
         turn_tools: list[BaseTool | dict] = [*server_tools, *client_decls]
         model = llm.bind_tools(turn_tools) if client_decls else llm_with_tools
+        if trace_prompt is not None:
+            model = trace_prompt.traced(model)
 
         response = await model.ainvoke(msgs)
         calls = getattr(response, "tool_calls", []) or []  # 動態取值：LangChain 的 message／tool_call 可能是 dict 或物件

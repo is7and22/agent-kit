@@ -6,6 +6,7 @@ root_packages =
     dev.eval
     dev.graphdoc
     dev.infra
+    dev.prompts
 include_external_packages = True
 
 # 共用層不得依賴任何項目的程式碼。新項目的前綴出現時加進 forbidden_modules
@@ -18,6 +19,7 @@ source_modules =
     dev.eval
     dev.graphdoc
     dev.infra
+    dev.prompts
 forbidden_modules =
     ts
     fi
@@ -33,6 +35,7 @@ forbidden_modules =
     dev.eval
     dev.graphdoc
     dev.infra
+    dev.prompts
 
 # 機制層不依賴轉接層：外部資源一律由組裝根注入
 [importlinter:contract:chat-not-infra]
@@ -45,6 +48,19 @@ forbidden_modules =
     dev.eval
     dev.graphdoc
 
+# 提示詞管理是葉節點：chat 與 graphdoc 依賴它，它不依賴任何子套件
+[importlinter:contract:prompts-is-leaf]
+name = dev.prompts 不依賴其他子套件
+type = forbidden
+source_modules =
+    dev.prompts
+forbidden_modules =
+    dev.chat
+    dev.contracts
+    dev.eval
+    dev.graphdoc
+    dev.infra
+
 [importlinter:contract:eval-is-leaf]
 name = dev.eval 不依賴其他子套件
 type = forbidden
@@ -55,6 +71,7 @@ forbidden_modules =
     dev.contracts
     dev.graphdoc
     dev.infra
+    dev.prompts
 
 [importlinter:contract:infra-not-chat]
 name = dev.infra 不依賴 dev.chat、dev.eval 與 dev.graphdoc
@@ -77,6 +94,7 @@ source_modules =
     dev.graphdoc
     dev.infra
     dev.eval
+    dev.prompts
 forbidden_modules =
     langfuse
     opentelemetry

@@ -11,7 +11,8 @@ LangGraph 對話 agent 的共用機制層：AG-UI 端點與事件轉換、interr
 |---|---|
 | `IntentRouter(...)` | `flows`、`default_flow`、`checkpointer`（必填）、`intent_classifier`、`callbacks` |
 | `build_copilot_router(...)` | `get_agent`、`verify_token`、`agent_id`、`get_checkpointer`、`callbacks` |
-| `LLMIntentClassifier(...)` | `llm` |
+| `LLMIntentClassifier(...)` | `llm`（要有 `with_config`：trace 靠它帶 kit 提示詞 `chat.intent_classifier` 的指紋） |
+| `build_react_subgraph(...)` | `llm`、`tools`、`system_prompt`（字串，或 `dev.prompts` 載入的提示詞；後者 trace 帶 `prompt.name`、`prompt.sha`） |
 
 - `verify_token(request)` 驗不過自己丟 `HTTPException(401)`，驗過回 `{"tenant_id", "user_id", "user_token"}`。`dev.infra.security.JwtVerifier.verify_bearer` 是現成的一種
 - `callbacks` 是 LangChain callback handler 的序列，原樣放進每一輪 graph 的 config。建構時給的在前，單次請求給的在後

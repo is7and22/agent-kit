@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ("dev-chat", "dev-contracts", "dev-eval", "dev-graphdoc", "dev-infra")
+PACKAGES = ("dev-chat", "dev-contracts", "dev-eval", "dev-graphdoc", "dev-infra", "dev-prompts")
 NEVER = {"langfuse", "opentelemetry-sdk"}
 ONLY_VIA = {"opentelemetry-api": {"fastapi"}}
 

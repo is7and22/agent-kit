@@ -25,10 +25,23 @@ def git_short_sha(*, cwd: Path | None = None) -> str:
         return "nogit"
 
 
-def build_run_tag(*, cases_version: str, extractor_tag: str, git_sha: str, now: datetime) -> str:
+def build_run_tag(
+    *,
+    cases_version: str,
+    extractor_tag: str,
+    git_sha: str,
+    now: datetime,
+    prompt_sha: str | None = None,
+) -> str:
     """時間戳到秒，加 short sha，理由見模組 docstring。
 
     `now` 由呼叫端傳入，不在這裡呼叫 `datetime.now()`：純函式才好測，也讓呼叫端
-    決定要不要統一用 UTC。"""
+    決定要不要統一用 UTC。
+
+    `prompt_sha`：選填，評估的提示詞指紋（`dev-prompts eval` 經環境變數
+    `DEV_PROMPTS_SHA` 傳給評估指令）。給了就在結尾加 `_p<指紋>`，結果檔與
+    experiment 名稱看得出是哪一版提示詞。git sha 不夠：提示詞改了還沒提交時，
+    兩次評估的 git sha 相同。"""
     run_ts = now.strftime("%Y-%m-%dT%H%M%SZ")
-    return f"{cases_version}_{run_ts}_{extractor_tag}_{git_sha}"
+    tag = f"{cases_version}_{run_ts}_{extractor_tag}_{git_sha}"
+    return f"{tag}_p{prompt_sha}" if prompt_sha else tag

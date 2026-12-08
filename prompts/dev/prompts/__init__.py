@@ -1,0 +1,46 @@
+"""提示詞管理：提示詞成檔、指紋、trace metadata、鎖檔。用法見套件 README。"""
+from dev.prompts.lock import (
+    STATUS_FAILED,
+    STATUS_PASSED,
+    STATUS_UNEVALUATED,
+    LockEntry,
+    LockFileError,
+    dump_lock,
+    parse_lock,
+)
+from dev.prompts.promptfile import (
+    META_NAME,
+    META_SHA,
+    SUFFIX,
+    MissingVariablesError,
+    Prompt,
+    PromptFileError,
+    PromptLibrary,
+    RenderedPrompt,
+    fingerprint,
+    load_prompt,
+    parse_prompt,
+    prompt_names,
+)
+
+__all__ = [
+    "META_NAME",
+    "META_SHA",
+    "STATUS_FAILED",
+    "STATUS_PASSED",
+    "STATUS_UNEVALUATED",
+    "SUFFIX",
+    "LockEntry",
+    "LockFileError",
+    "MissingVariablesError",
+    "Prompt",
+    "PromptFileError",
+    "PromptLibrary",
+    "RenderedPrompt",
+    "dump_lock",
+    "fingerprint",
+    "load_prompt",
+    "parse_prompt",
+    "parse_lock",
+    "prompt_names",
+]

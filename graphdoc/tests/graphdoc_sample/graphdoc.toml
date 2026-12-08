@@ -2,6 +2,7 @@
 title = "範例助手"
 invariants = "invariants.toml"
 requirement_doc = "requirements.md"
+prompt_lock = "prompts.lock.json"
 
 [[prompts]]
 module = "graphdoc_sample.agent"
@@ -40,3 +41,8 @@ reason = "範例只回固定文字"
 [[non_node_checkpoints]]
 checkpoint = "observability"
 where = "IntentRouter 組 config 時帶入呼叫端注入的 callbacks"
+
+# 提示詞檔（dev-prompts）。舊的 [[prompts]] 模組＋常數名登記照舊可用
+
+[[prompt_files]]
+path = "prompts/sample.reply.prompt"

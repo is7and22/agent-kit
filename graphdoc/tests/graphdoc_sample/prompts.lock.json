@@ -1,0 +1,14 @@
+{
+  "prompts": {
+    "sample.reply": {
+      "approved_by": null,
+      "passed": 3,
+      "run_tag": "sample.reply_2026-01-01T000000Z_0000000_p43703303ef5ff82e",
+      "sha": "43703303ef5ff82e",
+      "status": "評估過",
+      "total": 3,
+      "updated_at": "2026-01-01T00:00:00Z"
+    }
+  },
+  "version": 1
+}

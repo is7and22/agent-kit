@@ -9,14 +9,18 @@
 | `graphdoc.toml` | 產生器設定：prompt、slot、非節點檢查點 |
 | `invariants.toml` | 不變量（應該成立的事，含人工複核狀態） |
 | `requirements.md` | 需求文件（規則編號的來源） |
+| `prompts/sample.reply.prompt` | 提示詞檔 |
+| `prompts.lock.json` | 提示詞鎖檔（指紋與評估狀態） |
 
 ## 二、System Prompt 指紋
 
 只列 sha256 前 16 碼與行數，不印原文。這是登記數，不是掃描數：沒登記的 prompt 不會出現。
+評估狀態讀提示詞鎖檔，只有提示詞檔有；模組常數與沒有登記鎖檔時是「—」。
 
-| Prompt | 模組 | SHA256（前 16 碼） | 行數 |
-|---|---|---|---|
-| `SAMPLE_PROMPT` | `graphdoc_sample.agent` | `d077c09603adc175` | 2 |
+| Prompt | 來源 | SHA256（前 16 碼） | 行數 | 評估狀態 |
+|---|---|---|---|---|
+| `SAMPLE_PROMPT` | `graphdoc_sample.agent` | `d077c09603adc175` | 2 | — |
+| `sample.reply` | `prompts/sample.reply.prompt` | `43703303ef5ff82e` | 1 | 評估過（3/3） |
 
 ## 三、節點 × 檢查點
 

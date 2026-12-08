@@ -1,0 +1,5 @@
+---
+name: sample.reply
+model: fake-model
+---
+你是範例助手（假資料）。今天是 {{today}}，照使用者的問題回一句話。

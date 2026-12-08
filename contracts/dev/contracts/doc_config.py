@@ -1,5 +1,8 @@
 """文件產生器的設定檔 schema：項目登記哪些 prompt、slot、需求文件、非節點檢查點。
 
+prompt 有兩種登記法，可以混用：`[[prompts]]` 指到模組裡的字串常數；`[[prompt_files]]`
+指到提示詞檔（`dev-prompts` 的 `.prompt`），配 `prompt_lock` 時文件多印評估狀態。
+
 設定檔是人寫的宣告。這裡只定形狀與驗證，不讀檔：讀檔（TOML）是產生器的事。驗證
 在載入當下做，登記錯（模組名、檢查點 id 打錯、理由空白）直接 raise，不讓它變成
 文件上一格看似正常的空白。
@@ -35,6 +38,19 @@ class PromptRef:
 
 
 @dataclass(frozen=True)
+class PromptFileRef:
+    """一支提示詞檔（`<名稱>.prompt`），`path` 相對於設定檔所在目錄。文件只印指紋。"""
+
+    path: str
+
+    @property
+    def name(self) -> str:
+        """檔名去掉 `.prompt`，跟 `dev.prompts.load_prompt` 的名稱同一個。"""
+        filename = self.path.replace("\\", "/").rsplit("/", 1)[-1]
+        return filename.removesuffix(".prompt")
+
+
+@dataclass(frozen=True)
 class SlotRef:
     """一組 slot 宣告：`flow` 用的是 `module` 裡名為 `name` 的 `SlotSpec` tuple。"""
 
@@ -65,7 +81,8 @@ class PartialCheckpoint:
 
 
 _TOP_KEYS = frozenset({
-    "title", "prompts", "slots", "requirement_doc", "requirement_pattern", "invariants",
+    "title", "prompts", "prompt_files", "prompt_lock", "slots",
+    "requirement_doc", "requirement_pattern", "invariants",
     "non_node_checkpoints", "not_applicable_checkpoints", "partial_checkpoints",
 })
 
@@ -83,6 +100,9 @@ class GeneratorConfig:
     non_node_checkpoints: tuple[NonNodeCheckpoint, ...] = ()
     not_applicable_checkpoints: tuple[NotApplicableCheckpoint, ...] = ()
     partial_checkpoints: tuple[PartialCheckpoint, ...] = ()
+    # 新欄位接在最後：照位置傳參數的既有呼叫不受影響
+    prompt_files: tuple[PromptFileRef, ...] = ()
+    prompt_lock: str | None = None
 
     def __post_init__(self) -> None:
         if not self.title.strip():
@@ -105,10 +125,13 @@ class GeneratorConfig:
         dup = sorted({f for f in flows if flows.count(f) > 1})
         if dup:
             raise ValueError(f"slots 的 flow 重複登記：{dup}")
-        names = [p.name for p in self.prompts]
+        names = [p.name for p in self.prompts] + [f.name for f in self.prompt_files]
         dup = sorted({n for n in names if names.count(n) > 1})
         if dup:
-            raise ValueError(f"prompts 的 name 重複登記：{dup}")
+            raise ValueError(f"prompts 與 prompt_files 的名稱重複登記：{dup}")
+        for ref in self.prompt_files:
+            if not ref.path.endswith(".prompt"):
+                raise ValueError(f"prompt_files 的 {ref.path!r} 不是 .prompt 檔")
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, object]) -> GeneratorConfig:
@@ -120,6 +143,9 @@ class GeneratorConfig:
             title=_text(data, "title", "設定"),
             prompts=tuple(PromptRef(_text(d, "module", "prompts"), _text(d, "name", "prompts"))
                           for d in _rows(data, "prompts")),
+            prompt_files=tuple(PromptFileRef(_text(d, "path", "prompt_files"))
+                               for d in _rows(data, "prompt_files")),
+            prompt_lock=_optional(data, "prompt_lock"),
             slots=tuple(SlotRef(_text(d, "flow", "slots"), _text(d, "module", "slots"),
                                 _text(d, "name", "slots")) for d in _rows(data, "slots")),
             requirement_doc=_optional(data, "requirement_doc"),

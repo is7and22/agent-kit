@@ -26,16 +26,20 @@ import json
 import queue
 import threading
 from dataclasses import dataclass, field
+from importlib.resources import files
 from pathlib import Path
 from typing import Protocol
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage
 from loguru import logger
 
 from dev.contracts.external_call import ExternalDataFlow
 from dev.contracts.llm import extract_text
+from dev.prompts import RenderedPrompt, load_prompt
 
-
+#: 隨套件發行的提示詞目錄。用套件資源載入：從 wheel 安裝後也找得到
+PROMPTS_DIR = files("dev.chat") / "prompts"
+INTENT_CLASSIFIER_PROMPT = load_prompt("chat.intent_classifier", PROMPTS_DIR)
 
 # 分類失敗（LLM 沒回出可解析的 JSON）時的 name。刻意不是任何一個真 intent：回一個
 # 真名字會讓「分類失敗」在 log 與 state 裡偽裝成一次正常分類。confidence=0.0 必定
@@ -89,25 +93,19 @@ class LLMIntentClassifier:
         self._llm = llm
         self._system_prompt = self._build_system_prompt()
 
-    def _build_system_prompt(self) -> str:
+    def _build_system_prompt(self) -> RenderedPrompt:
+        """固定的部分在 `prompts/chat.intent_classifier.prompt`，意圖清單是執行時代入的變數。
+        指紋算在代入前的原檔上，換一份意圖清單不會換指紋。"""
         intent_lines = "\n".join(
             f"- {i['name']}: {i['description']}（例如：{', '.join(i['examples'][:3])}）"
             for i in self._intents
         )
         names = ", ".join(i["name"] for i in self._intents)
-        return f"""你是意圖分類器。根據使用者訊息，從以下意圖中選出最符合的一個。
-
-意圖清單：
-{intent_lines}
-
-只回傳 JSON，格式如下，不要有其他文字：
-{{"intent": "<意圖名稱>", "confidence": <0.0~1.0>}}
-
-intent 必須是以下其中之一：{names}"""
+        return INTENT_CLASSIFIER_PROMPT.render(intent_lines=intent_lines, names=names)
 
     async def classify(self, message: str) -> IntentResult:
-        response = await self._llm.ainvoke([
-            SystemMessage(content=self._system_prompt),
+        response = await self._system_prompt.traced(self._llm).ainvoke([
+            self._system_prompt.message(),
             HumanMessage(content=message),
         ])
         # `response.content` 不保證是字串：有些 provider 回 content block 清單，

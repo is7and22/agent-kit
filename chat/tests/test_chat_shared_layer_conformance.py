@@ -72,7 +72,10 @@ async def test_echo_agent_runs_standalone():
 
 
 def test_running_echo_agent_loads_only_chat_and_contracts():
-    """組出並跑完一個 echo agent，`dev.*` 底下只能載入 chat 與 contracts。
+    """組出並跑完一個 echo agent，`dev.*` 底下只能載入 chat、contracts 與 prompts。
+
+    prompts 是 v0.6.0 起 chat 的相依：kit 自己的提示詞從提示詞檔載入。它是葉節點
+    （import-linter 的 prompts-is-leaf），這條要擋的 infra、eval、graphdoc 照擋。
 
     用 `sys.modules` 而不是 grep：grep 看不到透過 re-export、動態 import 或第三方
     轉手進來的依賴，這裡驗的是實際載入結果。
@@ -89,7 +92,7 @@ def test_running_echo_agent_loads_only_chat_and_contracts():
         import asyncio
         agent = _build_echo_agent(checkpointer=MemorySaver())
         asyncio.run(agent.chat(thread_id="isolation", message="x"))
-        allowed = ("dev.chat", "dev.contracts")
+        allowed = ("dev.chat", "dev.contracts", "dev.prompts")
         leaked = sorted(
             m for m in sys.modules
             if m.startswith("dev.") and not m.startswith(allowed)

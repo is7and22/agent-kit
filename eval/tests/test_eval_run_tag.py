@@ -44,3 +44,12 @@ def test_git_short_sha_returns_short_hex_inside_this_repo():
     assert sha != "nogit"
     assert 4 <= len(sha) <= 12
     assert all(c in "0123456789abcdef" for c in sha)
+
+
+def test_prompt_sha_is_appended_so_results_show_which_prompt_version():
+    common = dict(cases_version="v9", extractor_tag="model-a", git_sha="86f38139",
+                  now=datetime(2026, 9, 3, 8, 27, 5, tzinfo=UTC))
+    assert build_run_tag(**common, prompt_sha="0123456789abcdef") == (
+        "v9_2026-09-03T082705Z_model-a_86f38139_p0123456789abcdef")
+    # 不給就跟以前一樣：既有的結果檔名不變
+    assert build_run_tag(**common, prompt_sha=None) == build_run_tag(**common)

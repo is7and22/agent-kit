@@ -25,12 +25,13 @@ def _sources(f: dict[str, Any]) -> list[str]:
 
 def _prompts(f: dict[str, Any]) -> list[str]:
     out = ["## 二、System Prompt 指紋", "",
-           "只列 sha256 前 16 碼與行數，不印原文。這是登記數，不是掃描數：沒登記的 prompt 不會出現。", ""]
+           "只列 sha256 前 16 碼與行數，不印原文。這是登記數，不是掃描數：沒登記的 prompt 不會出現。",
+           "評估狀態讀提示詞鎖檔，只有提示詞檔有；模組常數與沒有登記鎖檔時是「—」。", ""]
     if not f["prompts"]:
         return out + ["無登記。"]
-    return out + table(["Prompt", "模組", "SHA256（前 16 碼）", "行數"],
-                       [(f"`{p['name']}`", f"`{p['module']}`", f"`{p['sha256']}`", p["lines"])
-                        for p in f["prompts"]])
+    return out + table(["Prompt", "來源", "SHA256（前 16 碼）", "行數", "評估狀態"],
+                       [(f"`{p['name']}`", f"`{p['module']}`", f"`{p['sha256']}`", p["lines"],
+                         p["status"]) for p in f["prompts"]])
 
 
 def _node_cell(node: dict[str, Any], key: str) -> object:
