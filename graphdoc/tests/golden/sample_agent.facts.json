@@ -305,6 +305,7 @@
     "labels": {},
     "labels_file": null,
     "required": false,
+    "route_labels": {},
     "undeclared": [
       "intercept_turn",
       "intercept_reply",
@@ -317,6 +318,12 @@
       "request:submit",
       "chat",
       "chat:reply"
+    ],
+    "undeclared_routes": [
+      "route_after_intercept",
+      "route",
+      "route_after_flow",
+      "route_after_collect"
     ]
   },
   "flows": [

@@ -316,8 +316,16 @@
     },
     "labels_file": "node_labels.toml",
     "required": true,
+    "route_labels": {
+      "route": "使用者要做什麼",
+      "route_after_collect": "欄位齊了嗎？",
+      "route_after_intercept": "要攔截嗎"
+    },
     "undeclared": [
       "request:ask_missing"
+    ],
+    "undeclared_routes": [
+      "route_after_flow"
     ]
   },
   "flows": [
@@ -1020,7 +1028,7 @@
       "path": "graphdoc.toml"
     },
     {
-      "declares": "節點標籤（流程圖上的名稱與設計節點代號）",
+      "declares": "節點標籤（流程圖上的節點名稱、設計節點代號、菱形的判斷）",
       "path": "node_labels.toml"
     }
   ],

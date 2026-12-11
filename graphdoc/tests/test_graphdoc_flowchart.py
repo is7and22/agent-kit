@@ -1,4 +1,4 @@
-"""流程圖段：節點標籤宣告、菱形分支、跳脫、既有設定不受影響。
+"""流程圖段：節點標籤與路由判斷的宣告、菱形分支、跳脫、既有設定不受影響。
 
 帶標籤的 golden 是 `golden/sample_agent_labeled.*`，改了產生器或範例要重產：
 
@@ -52,7 +52,9 @@ def test_flowchart_uses_labels_and_diamonds() -> None:
     section = _section((GOLDEN / "sample_agent_labeled.md").read_text(encoding="utf-8"))
     assert '["N1 收集欄位"]' in section          # domain 前置代號
     assert '["request:ask_missing"]' in section   # 沒宣告照舊用 id
-    assert '{"route_after_collect"}' in section   # 條件邊是菱形
+    assert '{"欄位齊了嗎？"}' in section          # 條件邊是菱形，裡面寫宣告的判斷
+    assert '{"route_after_flow"}' in section      # 沒宣告判斷照舊用路由函式名
+    assert "未宣告判斷的路由函式：`route_after_flow`" in section
     assert '-->|"欄位齊了"|' in section           # 分支線上是 @route_labels 的宣告
     assert "未宣告標籤的節點：`request:ask_missing`" in section
     for bad in ("classDef", "&nbsp;", "-.->", ":::"):
@@ -68,11 +70,14 @@ def test_labels_change_turns_check_red(tmp_path: Path) -> None:
     assert any("sample_agent_labeled.facts.json" in e for e in errors)
 
 
-def test_unknown_node_id_fails_with_the_id(tmp_path: Path) -> None:
-    """宣告了圖上沒有的 id：命令列結束碼非零，stderr 指出是哪個 id。"""
+@pytest.mark.parametrize(("labels", "bogus"), [
+    ('[nodes."request:no_such_node"]\nlabel = "假"\n', "request:no_such_node"),
+    ('[routes.no_such_route]\nlabel = "假"\n', "no_such_route"),
+])
+def test_unknown_id_or_route_fails_with_the_name(tmp_path: Path, labels: str, bogus: str) -> None:
+    """宣告了圖上沒有的節點 id 或路由函式：命令列結束碼非零，stderr 指出是哪一個。"""
     shutil.copytree(SAMPLE / "labeled", tmp_path / "labeled")
-    (tmp_path / "labeled" / "node_labels.toml").write_text(
-        '[nodes."request:no_such_node"]\nlabel = "假"\n', encoding="utf-8")
+    (tmp_path / "labeled" / "node_labels.toml").write_text(labels, encoding="utf-8")
     (tmp_path / "tmp_project.py").write_text(
         "import dataclasses\nfrom pathlib import Path\nfrom graphdoc_sample.project import LABELED\n"
         "PROJECT = dataclasses.replace(LABELED, config_path=Path(__file__).parent / 'labeled' / 'graphdoc.toml')\n",
@@ -82,14 +87,16 @@ def test_unknown_node_id_fails_with_the_id(tmp_path: Path) -> None:
         [sys.executable, "-m", "dev.graphdoc", "--project", "tmp_project:PROJECT", "--out", str(tmp_path / "out")],
         capture_output=True, text=True, env=env, check=False)
     assert result.returncode != 0
-    assert "request:no_such_node" in result.stderr
+    assert bogus in result.stderr
 
 
 def test_require_declared_counts_labels_only_when_configured() -> None:
     _, _, labeled = generate(LABELED)
-    assert "節點標籤未宣告（node_labels.toml 沒有這一節）：request:ask_missing" in undeclared_errors(labeled)
+    errors = undeclared_errors(labeled)
+    assert "節點標籤未宣告（node_labels.toml 沒有這一節）：request:ask_missing" in errors
+    assert "路由判斷未宣告（node_labels.toml 沒有 [routes.route_after_flow]）：route_after_flow" in errors
     _, _, plain = generate(PROJECT)
-    assert not any("節點標籤" in e for e in undeclared_errors(plain))
+    assert not any("節點標籤" in e or "路由判斷" in e for e in undeclared_errors(plain))
 
 
 def test_config_without_node_labels_matches_v060_outside_new_section() -> None:
@@ -146,6 +153,8 @@ def test_mermaid_text_escapes_what_breaks_the_chart() -> None:
     ({"nodes": {"a": {"label": "x", "color": "red"}}}, "color"),
     ({"nodes": {"a": {"label": "x", "domain": ""}}}, "domain"),
     ({"edges": {}}, "edges"),
+    ({"routes": {"r": {}}}, "label"),
+    ({"routes": {"r": {"label": "x", "domain": "N1"}}}, "domain"),
 ])
 def test_labels_file_shape_errors(data: dict[str, Any], match: str) -> None:
     with pytest.raises(ValueError, match=match):

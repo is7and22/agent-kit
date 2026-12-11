@@ -7,7 +7,7 @@
 | 檔案 | 宣告什麼 |
 |---|---|
 | `graphdoc.toml` | 產生器設定：prompt、slot、非節點檢查點 |
-| `node_labels.toml` | 節點標籤（流程圖上的名稱與設計節點代號） |
+| `node_labels.toml` | 節點標籤（流程圖上的節點名稱、設計節點代號、菱形的判斷） |
 
 ## 二、System Prompt 指紋
 
@@ -161,7 +161,7 @@ flowchart TB
 
 ## 流程圖
 
-節點名稱來自 `node_labels.toml`；沒宣告的節點顯示節點 id。菱形是路由函式，線上的字是 `@route_labels` 的宣告。
+節點名稱與菱形的判斷來自 `node_labels.toml`；沒宣告的節點顯示節點 id，沒宣告的菱形顯示路由函式名。線上的字是 `@route_labels` 的宣告。
 
 ```mermaid
 flowchart TB
@@ -181,7 +181,7 @@ flowchart TB
         n8 --> n11
         n9 --> n10
         n10 --> n11
-        d0{"route_after_collect"}
+        d0{"欄位齊了嗎？"}
         n7 --> d0
         d0 -->|"欄位齊了"| n9
         d0 -->|"還缺欄位"| n8
@@ -197,11 +197,11 @@ flowchart TB
     n0 --> n1
     n2 --> n16
     n4 --> n16
-    d1{"route_after_intercept"}
+    d1{"要攔截嗎"}
     n1 --> d1
     d1 -->|"這句被攔截（例：高風險訊息）"| n2
     d1 -->|"沒有攔截"| n3
-    d2{"route"}
+    d2{"使用者要做什麼"}
     n3 --> d2
     d2 --> n5
     d2 --> n12
@@ -216,6 +216,8 @@ flowchart TB
 ```
 
 未宣告標籤的節點：`request:ask_missing`
+
+未宣告判斷的路由函式：`route_after_flow`
 
 ## 附錄：原始 LangGraph 圖（xray=1）
 

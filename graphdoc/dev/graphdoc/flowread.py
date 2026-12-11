@@ -97,3 +97,12 @@ def node_ids(level: dict[str, Any]) -> list[str]:
         if "graph" in node:
             out += node_ids(node["graph"])
     return out
+
+
+def route_names(level: dict[str, Any]) -> list[str]:
+    """結構裡每個路由函式名（分支名），依出現順序、不重複：同一個函式接在兩處只宣告一次。"""
+    out = [b["route"] for b in level["branches"]]
+    for node in level["nodes"]:
+        if "graph" in node:
+            out += route_names(node["graph"])
+    return list(dict.fromkeys(out))

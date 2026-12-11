@@ -48,4 +48,6 @@ def undeclared_errors(facts: dict[str, Any]) -> list[str]:
     flow = facts["flowchart"]
     if flow["required"]:   # 只在設定了 node_labels 時算：沒設定的既有項目升級後不會因此變紅
         errors += [f"節點標籤未宣告（{flow['labels_file']} 沒有這一節）：{n}" for n in flow["undeclared"]]
+        errors += [f"路由判斷未宣告（{flow['labels_file']} 沒有 [routes.{r}]）：{r}"
+                   for r in flow["undeclared_routes"]]
     return errors

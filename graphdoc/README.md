@@ -57,17 +57,20 @@ graphdoc --project my_agent.docs:PROJECT --out docs/graph --check --require-decl
 
 ## 流程圖
 
-給人讀的那張圖。節點顯示標籤檔宣告的名稱，條件邊畫成菱形：一個路由函式一個菱形，菱形裡是路由函式名，分支線上是 `@route_labels` 的說明（沒宣告就寫路由鍵，鍵等於目標名時省略）。開始與結束畫成圓角，不帶 LangGraph 的預設樣式。版面交給 Mermaid 自動排。原始 LangGraph 圖照舊留在附錄，除錯用。
+給人讀的那張圖。節點顯示標籤檔宣告的名稱，條件邊畫成菱形：一組條件邊一個菱形，菱形裡是標籤檔宣告的判斷（沒宣告寫路由函式名），分支線上是 `@route_labels` 的說明（沒宣告就寫路由鍵，鍵等於目標名時省略）。開始與結束畫成圓角，不帶 LangGraph 的預設樣式。版面交給 Mermaid 自動排。原始 LangGraph 圖照舊留在附錄，除錯用。
 
 ```toml
 # my_agent/node_labels.toml：每個圖節點一節，id 用圖上的寫法（flow 內是 flow:node）
 [nodes."request:collect"]
 label = "收集欄位"   # 必填
 domain = "N1"        # 選填：設計節點代號，圖上前置，也原樣進 facts JSON 的 flowchart.labels
+
+[routes.route_after_collect]   # 路由函式名（add_conditional_edges 的分支名）
+label = "欄位齊了嗎"           # 必填：菱形裡寫要判斷什麼
 ```
 
-- 宣告了圖上沒有的 id：產生器直接報錯並列出那些 id
-- 圖上有而沒宣告的節點顯示 id，列在圖下的「未宣告標籤的節點」；設定了 `node_labels` 時 `--require-declared` 會擋
+- 宣告了圖上沒有的節點 id 或路由函式：產生器直接報錯並列出是哪些
+- 圖上有而沒宣告的節點顯示 id、路由函式顯示函式名，列在圖下的「未宣告」；設定了 `node_labels` 時 `--require-declared` 會擋
 - 沒有 `node_labels` 的設定檔照舊可用：流程圖顯示 id，其他段落不變，`--require-declared` 不因標籤擋
 
 ## 「未宣告」與「無法判定」

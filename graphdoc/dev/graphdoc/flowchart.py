@@ -3,7 +3,7 @@
 | 圖上 | 來源 |
 |---|---|
 | 節點文字 | 標籤檔的 `label`（有 `domain` 時前置代號）；沒宣告用節點 id |
-| 菱形 | 一個路由函式一個，文字是路由函式名；同一節點兩組條件邊就兩個菱形 |
+| 菱形 | 一個條件邊一個，文字是標籤檔 `[routes.*]` 宣告的判斷，沒宣告用路由函式名；同一節點兩組條件邊就兩個菱形 |
 | 分支線上的字 | 路由函式的 `@route_labels`；沒宣告用路由鍵，鍵等於目標名時省略 |
 | 開始、結束 | 每一層各一組圓角節點，有邊接到才畫 |
 
@@ -58,8 +58,8 @@ def _arrow(label: str | None) -> str:
     return f'-->|"{mermaid_text(label)}"|' if label else "-->"
 
 
-def _level(level: dict[str, Any], labels: dict[str, dict[str, str | None]], ids: _Ids,
-           indent: str) -> list[str]:
+def _level(level: dict[str, Any], flow: dict[str, Any], ids: _Ids, indent: str) -> list[str]:
+    labels = flow["labels"]
     used = _referenced(level)
     lines: list[str] = []
     if level["start"] in used:
@@ -69,7 +69,7 @@ def _level(level: dict[str, Any], labels: dict[str, dict[str, str | None]], ids:
         text = mermaid_text(_display(node["id"], labels))
         if "graph" in node:
             lines.append(f'{indent}subgraph {mid}["{text}"]')
-            lines += _level(node["graph"], labels, ids, indent + "    ")
+            lines += _level(node["graph"], flow, ids, indent + "    ")
             lines.append(f"{indent}end")
         else:
             lines.append(f'{indent}{mid}["{text}"]')
@@ -79,7 +79,8 @@ def _level(level: dict[str, Any], labels: dict[str, dict[str, str | None]], ids:
         lines.append(f'{indent}{ids.node(edge["source"])} {_arrow(edge["label"])} {ids.node(edge["target"])}')
     for branch in level["branches"]:
         did = ids.diamond()
-        lines.append(f'{indent}{did}{{"{mermaid_text(branch["route"])}"}}')
+        question = flow["route_labels"].get(branch["route"], branch["route"])
+        lines.append(f'{indent}{did}{{"{mermaid_text(question)}"}}')
         lines.append(f'{indent}{ids.node(branch["source"])} --> {did}')
         lines += [f'{indent}{did} {_arrow(t["label"])} {ids.node(t["target"])}' for t in branch["targets"]]
     return lines
@@ -88,15 +89,16 @@ def _level(level: dict[str, Any], labels: dict[str, dict[str, str | None]], ids:
 def flowchart_section(flowchart: dict[str, Any]) -> list[str]:
     out = ["## 流程圖", ""]
     if flowchart["labels_file"]:
-        out.append(f"節點名稱來自 `{flowchart['labels_file']}`；沒宣告的節點顯示節點 id。"
-                   "菱形是路由函式，線上的字是 `@route_labels` 的宣告。")
+        out.append(f"節點名稱與菱形的判斷來自 `{flowchart['labels_file']}`；沒宣告的節點顯示節點 id，"
+                   "沒宣告的菱形顯示路由函式名。線上的字是 `@route_labels` 的宣告。")
     else:
-        out.append("設定檔沒有 `node_labels`，節點顯示節點 id。菱形是路由函式，線上的字是 `@route_labels` 的宣告。")
+        out.append("設定檔沒有 `node_labels`，節點顯示節點 id，菱形顯示路由函式名。線上的字是 `@route_labels` 的宣告。")
     if flowchart["graph"] is None:
         return out + ["", "圖不是 `StateGraph` 編出來的，讀不到路由函式，沒有流程圖。"]
-    body = _level(flowchart["graph"], flowchart["labels"], _Ids(), "    ")
+    body = _level(flowchart["graph"], flowchart, _Ids(), "    ")
     out += ["", "```mermaid", "flowchart TB", *body, "```"]
     if flowchart["labels_file"]:
         undeclared = "、".join(f"`{i}`" for i in flowchart["undeclared"]) or "無"
-        out += ["", f"未宣告標籤的節點：{undeclared}"]
+        routes = "、".join(f"`{r}`" for r in flowchart["undeclared_routes"]) or "無"
+        out += ["", f"未宣告標籤的節點：{undeclared}", "", f"未宣告判斷的路由函式：{routes}"]
     return out

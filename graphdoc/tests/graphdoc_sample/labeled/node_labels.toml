@@ -33,3 +33,14 @@ label = "閒聊"
 
 [nodes."chat:reply"]
 label = "固定回覆"
+
+# 路由函式的判斷。route_after_flow 刻意不宣告：驗菱形照舊用函式名
+
+[routes.route_after_intercept]
+label = "要攔截嗎"
+
+[routes.route]
+label = "使用者要做什麼"
+
+[routes.route_after_collect]
+label = "欄位齊了嗎？"

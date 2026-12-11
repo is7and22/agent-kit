@@ -77,3 +77,9 @@ authorized: 「生成的圖可以像（設計圖頁面）這樣工整嗎？是�
   - 驗收 4 未做：`npx @mermaid-js/mermaid-cli` 渲染被本機權限分類器擋下，等使用者同意
   - 技術 skill：`python-expert` 在這台載不到（skill 清單與 `~/.claude/skills` 都沒有），照既有程式風格寫
   - diff 審查：低風險單，不開審查子代理
+- 14:02 backend-ak-graphdoc-tidy：協調裁定暫定 (2)(3)(4) 照做；(1) 改為本單一起做菱形的判斷宣告，已完成
+  - 標籤檔加 `[routes.<路由函式名>] label = "…"`：菱形用宣告的判斷，沒宣告用函式名，列在圖下「未宣告判斷的路由函式」；設定了 `node_labels` 時 `--require-declared` 擋。同一個路由函式接在兩處（例：每個 flow 後的 `route_after_flow`）宣告一次兩處都用
+  - 宣告了圖上沒有的路由函式：報錯並列出名稱，`test_unknown_id_or_route_fails_with_the_name` 用子行程驗結束碼與 stderr
+  - golden：`sample_agent_labeled` 宣告三個路由判斷，`route_after_flow` 刻意不宣告
+  - Python 3.11、3.14 各 540 passed、4 skipped；lint-imports、mypy、`pre-commit run --all-files` 綠
+  - 驗收 4 仍待使用者放行渲染

@@ -199,7 +199,7 @@ flowchart TB
 
 ## 流程圖
 
-設定檔沒有 `node_labels`，節點顯示節點 id。菱形是路由函式，線上的字是 `@route_labels` 的宣告。
+設定檔沒有 `node_labels`，節點顯示節點 id，菱形顯示路由函式名。線上的字是 `@route_labels` 的宣告。
 
 ```mermaid
 flowchart TB
