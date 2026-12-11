@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-trace-summary
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-11T16:51:30
+closed_at: 2026-12-11T17:03:15
+closed_sha: "8941e88"
 ---
 # 新增 dev 工具：問 agent 一句之後，從 OpenObserve 印一份固定格式的摘要
 
@@ -71,3 +73,4 @@ authorized: 「要」（2026-12-11 16:51，使用者對 mini-16，回「要把�
   - 驗收：1–6 各有測試；夾具兩份去識別化的真 trace，golden 文字與 JSON 各一；突變檢查（不排序、閘道重複計次、合計少算、錯誤不列、時間單位換錯、標籤不套、最新一筆取錯）各自轉紅
   - 檢查：Python 3.11 與 3.14 的 pytest（585 passed）、mypy、lint-imports、`pre-commit run --all-files` 綠
   - diff 審查：本單風險低，第四章只要求中、高級，未開審查子代理。`python-expert` skill 在本機找不到，沒載到
+- 17:03 session-window：結案 backend-ak-trace-summary @ 8941e88
