@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-langfuse-v5
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-11T16:41:07
 ---
 # eval 的 langfuse_experiment：SDK 下限升到 5、改讀新欄位，沒拿到結果就警告不再回報成功
 
@@ -53,3 +54,4 @@ authorized: 「要」（2026-12-11 16:40，使用者對 mini-16，回「要開�
 - 發現非改公開介面不可，停下來回報
 
 ## 進度
+- 16:41 session-window：派出 backend-ak-langfuse-v5
