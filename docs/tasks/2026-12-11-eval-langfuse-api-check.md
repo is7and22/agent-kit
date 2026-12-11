@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-langfuse-api
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-11T16:32:19
 ---
 # eval 的 Langfuse 兩個模組在 Cloud 上還能不能用：查清楚、寫測試釘住現況
 
@@ -53,3 +54,4 @@ authorized: 「agent-kit 查 Langfuse API 這個也派」（2026-12-11 16:33，�
 - 發現非改不可才能查下去，停下來回報
 
 ## 進度
+- 16:32 session-window：派出 backend-ak-langfuse-api
