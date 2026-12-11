@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-trace-summary
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-11T16:51:30
 ---
 # 新增 dev 工具：問 agent 一句之後，從 OpenObserve 印一份固定格式的摘要
 
@@ -61,3 +62,4 @@ authorized: 「要」（2026-12-11 16:51，使用者對 mini-16，回「要把�
 - 發現非改其他子套件的公開介面不可，停下來回報
 
 ## 進度
+- 16:51 session-window：派出 backend-ak-trace-summary
