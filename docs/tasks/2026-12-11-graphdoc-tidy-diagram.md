@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-graphdoc-tidy
 repo: agent-kit
-maps_to: []
+maps_to: [賦能]
+dispatched_at: 2026-12-11T13:51:49
 ---
 # 圖文件產生器：流程圖用宣告的節點名稱，條件分支畫成菱形
 
@@ -60,3 +61,4 @@ authorized: 「生成的圖可以像（設計圖頁面）這樣工整嗎？是�
 - 不改其他子套件
 
 ## 進度
+- 13:51 session-window：派出 backend-ak-graphdoc-tidy
