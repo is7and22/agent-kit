@@ -7,6 +7,7 @@ root_packages =
     dev.graphdoc
     dev.infra
     dev.prompts
+    dev.trace
 include_external_packages = True
 
 # 共用層不得依賴任何項目的程式碼。新項目的前綴出現時加進 forbidden_modules
@@ -20,6 +21,7 @@ source_modules =
     dev.graphdoc
     dev.infra
     dev.prompts
+    dev.trace
 forbidden_modules =
     ts
     fi
@@ -83,6 +85,21 @@ forbidden_modules =
     dev.eval
     dev.graphdoc
 
+# trace 摘要是唯讀的開發工具：只查 OpenObserve 的 HTTP API，不依賴任何子套件
+# （graphdoc 的標籤檔只讀格式，不 import graphdoc，免得帶進 langgraph）
+[importlinter:contract:trace-is-leaf]
+name = dev.trace 不依賴其他子套件
+type = forbidden
+source_modules =
+    dev.trace
+forbidden_modules =
+    dev.chat
+    dev.contracts
+    dev.eval
+    dev.graphdoc
+    dev.infra
+    dev.prompts
+
 # 追蹤由呼叫端注入 callbacks；子套件不得直接依賴追蹤套件。
 # dev.eval.langfuse_sync / langfuse_experiment 是選用安裝 [langfuse] 的模組，例外
 [importlinter:contract:no-tracing-deps]
@@ -95,6 +112,7 @@ source_modules =
     dev.infra
     dev.eval
     dev.prompts
+    dev.trace
 forbidden_modules =
     langfuse
     opentelemetry

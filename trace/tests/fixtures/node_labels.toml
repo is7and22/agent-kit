@@ -1,0 +1,23 @@
+# 測試用的節點標籤，格式同 graphdoc 的 node_labels（名稱都是假的）。
+# ask:ask:model 這種兩層以下的 id graphdoc 不展開，刻意不宣告：驗沒宣告就顯示 id
+
+[nodes.intercept_turn]
+label = "攔截檢查"
+domain = "N0"
+
+[nodes.classify_intent]
+label = "判斷意圖"
+
+[nodes.ask]
+label = "問答流程"
+domain = "N2"
+
+[nodes."ask:prep"]
+label = "準備\n問題"
+
+[nodes.check_role]
+label = "檢查角色"
+domain = "N1"
+
+[routes.route_after_intercept]
+label = "要攔截嗎"

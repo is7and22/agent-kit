@@ -1,0 +1,30 @@
+時間      2026-12-11 08:50:56.238+00:00
+trace id  1153a230a641a905d77b7c9060a39822
+總耗時    20.2 ms（invoke_agent 根 1 個）；整條 trace 2134.0 ms、22 個 span
+
+節點（依開始時間）：1 個
+      +3.1 ms  check_role  16.2 ms
+     +18.1 ms    ↳ after_check_role  0.8 ms
+
+模型呼叫：0 次
+
+工具呼叫：0 次
+
+其他 MCP 請求：2 次
+  server/discover × 1  792.2 ms，1 次（子樹外）
+  tools/list × 1  1264.3 ms，1 次（子樹外）
+
+錯誤：1 個
+  +6.2 ms  demo-agent  GET：HTTP 401  於 check_role
+
+不在 invoke_agent 子樹的 span：16 個
+  demo-proxy  /agent/ × 1  2134.0 ms
+  demo-agent  POST /agent/demo/agui × 1  2131.4 ms
+  demo-agent  POST /agent/demo/agui http receive × 2  2121.4 ms
+  demo-agent  POST /agent/demo/agui http send × 8  0.1 ms
+  demo-agent  MCP send server/discover × 1  792.2 ms
+  demo-agent  POST × 2  1578.5 ms
+  demo-agent  MCP send tools/list × 1  1264.3 ms
+
+網址
+  OpenObserve  http://openobserve.invalid/web/traces/trace-details?stream=default&trace_id=1153a230a641a905d77b7c9060a39822&from=1796978994128000&to=1796979116262000&org_identifier=demo-org

@@ -1,0 +1,226 @@
+{
+  "trace_id": "3f69b3dcaa3383a383ae832716a94e5f",
+  "start_ns": 1796711206993214543,
+  "start_utc": "2026-12-08T06:26:46.993Z",
+  "agent_duration_us": 175410,
+  "trace_duration_us": 225280,
+  "span_count": 108,
+  "roots": [
+    {
+      "span_id": "d2a0d8bd0a132046",
+      "service": "demo-agent",
+      "offset_us": 0,
+      "duration_us": 175410
+    }
+  ],
+  "nodes": [
+    {
+      "kind": "node",
+      "id": "intercept_turn",
+      "label": "N0 攔截檢查",
+      "depth": 0,
+      "offset_us": 6738,
+      "duration_us": 2400,
+      "error": false
+    },
+    {
+      "kind": "route",
+      "id": "route_after_intercept",
+      "label": "要攔截嗎",
+      "depth": 1,
+      "offset_us": 7701,
+      "duration_us": 1024,
+      "error": false
+    },
+    {
+      "kind": "node",
+      "id": "classify_intent",
+      "label": "判斷意圖",
+      "depth": 0,
+      "offset_us": 10027,
+      "duration_us": 2370,
+      "error": false
+    },
+    {
+      "kind": "route",
+      "id": "route",
+      "label": null,
+      "depth": 1,
+      "offset_us": 10945,
+      "duration_us": 1130,
+      "error": false
+    },
+    {
+      "kind": "node",
+      "id": "ask",
+      "label": "N2 問答流程",
+      "depth": 0,
+      "offset_us": 12970,
+      "duration_us": 161343,
+      "error": false
+    },
+    {
+      "kind": "node",
+      "id": "ask:prep",
+      "label": "準備 問題",
+      "depth": 1,
+      "offset_us": 15241,
+      "duration_us": 706,
+      "error": false
+    },
+    {
+      "kind": "node",
+      "id": "ask:ask",
+      "label": null,
+      "depth": 1,
+      "offset_us": 16290,
+      "duration_us": 155380,
+      "error": false
+    },
+    {
+      "kind": "node",
+      "id": "ask:ask:model",
+      "label": null,
+      "depth": 2,
+      "offset_us": 17545,
+      "duration_us": 113369,
+      "error": false
+    },
+    {
+      "kind": "route",
+      "id": "_after_model",
+      "label": null,
+      "depth": 3,
+      "offset_us": 130280,
+      "duration_us": 398,
+      "error": false
+    },
+    {
+      "kind": "node",
+      "id": "ask:ask:tool",
+      "label": null,
+      "depth": 2,
+      "offset_us": 131324,
+      "duration_us": 38478,
+      "error": false
+    },
+    {
+      "kind": "node",
+      "id": "ask:ask:answer",
+      "label": null,
+      "depth": 2,
+      "offset_us": 170213,
+      "duration_us": 546,
+      "error": false
+    },
+    {
+      "kind": "route",
+      "id": "_after_ask",
+      "label": null,
+      "depth": 2,
+      "offset_us": 171235,
+      "duration_us": 309,
+      "error": false
+    },
+    {
+      "kind": "route",
+      "id": "route_after_flow",
+      "label": null,
+      "depth": 1,
+      "offset_us": 173950,
+      "duration_us": 237,
+      "error": false
+    }
+  ],
+  "model_calls": [
+    {
+      "node": "ask:ask:model",
+      "node_display": "ask:ask:model",
+      "model": "demo-model",
+      "input_tokens": 451,
+      "output_tokens": 9,
+      "total_tokens": 460,
+      "duration_us": 97086,
+      "gateway_duration_us": 92519,
+      "offset_us": 32878,
+      "in_subtree": true,
+      "error": false
+    }
+  ],
+  "model_totals": {
+    "count": 1,
+    "input_tokens": 451,
+    "output_tokens": 9,
+    "total_tokens": 460,
+    "duration_us": 97086
+  },
+  "tool_calls": [
+    {
+      "name": "count_items",
+      "node": "ask:ask:tool",
+      "node_display": "ask:ask:tool",
+      "duration_us": 27619,
+      "offset_us": 139553,
+      "in_subtree": true,
+      "error": false
+    }
+  ],
+  "tool_totals": {
+    "count": 1,
+    "duration_us": 27619
+  },
+  "mcp_requests": [
+    {
+      "method": "server/discover",
+      "count": 2,
+      "duration_us": 10008,
+      "outside_subtree": 0
+    },
+    {
+      "method": "tools/list",
+      "count": 2,
+      "duration_us": 2263,
+      "outside_subtree": 0
+    }
+  ],
+  "errors": [],
+  "outside_subtree": {
+    "count": 67,
+    "groups": [
+      {
+        "service": "demo-proxy",
+        "operation": "/chat/",
+        "count": 1,
+        "duration_us": 225000
+      },
+      {
+        "service": "demo-web",
+        "operation": "POST",
+        "count": 2,
+        "duration_us": 413078
+      },
+      {
+        "service": "demo-agent",
+        "operation": "POST /agent/agui",
+        "count": 1,
+        "duration_us": 188158
+      },
+      {
+        "service": "demo-agent",
+        "operation": "POST /agent/agui http receive",
+        "count": 54,
+        "duration_us": 203717
+      },
+      {
+        "service": "demo-agent",
+        "operation": "POST /agent/agui http send",
+        "count": 9,
+        "duration_us": 63
+      }
+    ]
+  },
+  "urls": {
+    "openobserve": "http://openobserve.invalid/web/traces/trace-details?stream=default&trace_id=3f69b3dcaa3383a383ae832716a94e5f&from=1796711146946000&to=1796711267171280&org_identifier=demo-org",
+    "langfuse": "https://langfuse.invalid/project/demo-project/traces/3f69b3dcaa3383a383ae832716a94e5f?timestamp=2026-12-08T06%3A26%3A46.993Z"
+  }
+}

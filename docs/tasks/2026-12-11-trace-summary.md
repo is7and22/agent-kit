@@ -63,3 +63,11 @@ authorized: 「要」（2026-12-11 16:51，使用者對 mini-16，回「要把�
 
 ## 進度
 - 16:51 session-window：派出 backend-ak-trace-summary
+- 17:02 backend-ak-trace-summary：完成。新增子套件 `trace/`（`dev-trace`，import `dev.trace`，命令列 `dev-trace`），只用標準函式庫、不依賴其他子套件（import-linter 加 `trace-is-leaf`）
+  - 屬性名照本機一筆真 trace 定：`start_time`/`end_time` 是奈秒、`duration` 是微秒；子圖也產 invoke_agent，根取「祖先裡沒有 invoke_agent」的那個；模型閘道的 SERVER span 跟 LLM span 是兄弟不是子孫，依時間與所屬節點配對，不重複計次
+  - 「最新一筆」：依 trace 分組取最早的 invoke_agent 當根，再取根最新的 trace；只取開始時間最大的 span 會被舊 trace 子圖裡較晚的 invoke_agent 騙走
+  - 不在子樹的 span 另列一段，模型、工具、錯誤、MCP 請求落在子樹外時標「（子樹外）」
+  - 暫定：節點 id 用外層節點名串成 `flow:node`（同 graphdoc），兩層以下的 id graphdoc 不展開、標籤檔查不到就顯示 id；Langfuse 網址帶 `?timestamp=`（UTC ISO），沒給 host 用 Langfuse Cloud（可回頭，都只影響顯示）
+  - 驗收：1–6 各有測試；夾具兩份去識別化的真 trace，golden 文字與 JSON 各一；突變檢查（不排序、閘道重複計次、合計少算、錯誤不列、時間單位換錯、標籤不套、最新一筆取錯）各自轉紅
+  - 檢查：Python 3.11 與 3.14 的 pytest（585 passed）、mypy、lint-imports、`pre-commit run --all-files` 綠
+  - diff 審查：本單風險低，第四章只要求中、高級，未開審查子代理。`python-expert` skill 在本機找不到，沒載到

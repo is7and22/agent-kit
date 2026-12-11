@@ -19,6 +19,7 @@ members = [
     "dev-graphdoc",
     "dev-infra",
     "dev-prompts",
+    "dev-trace",
 ]
 
 [[package]]
@@ -48,6 +49,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "dev-trace" },
     { name = "httpx" },
     { name = "import-linter" },
     { name = "mypy" },
@@ -68,6 +70,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "dev-trace", editable = "trace" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "import-linter", specifier = ">=2.1" },
     { name = "mypy", specifier = ">=1.13" },
@@ -867,6 +870,11 @@ requires-dist = [
     { name = "langchain-core", specifier = ">=1.0.0" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
+
+[[package]]
+name = "dev-trace"
+version = "0.1.0"
+source = { editable = "trace" }
 
 [[package]]
 name = "distlib"

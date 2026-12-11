@@ -1,0 +1,43 @@
+時間      2026-12-08 06:26:46.993+00:00
+trace id  3f69b3dcaa3383a383ae832716a94e5f
+總耗時    175.4 ms（invoke_agent 根 1 個）；整條 trace 225.3 ms、108 個 span
+
+節點（依開始時間）：8 個
+      +6.7 ms  N0 攔截檢查  2.4 ms
+      +7.7 ms    ↳ 要攔截嗎  1.0 ms
+     +10.0 ms  判斷意圖  2.4 ms
+     +10.9 ms    ↳ route  1.1 ms
+     +13.0 ms  N2 問答流程  161.3 ms
+     +15.2 ms    準備 問題  0.7 ms
+     +16.3 ms    ask:ask  155.4 ms
+     +17.5 ms      ask:ask:model  113.4 ms
+    +130.3 ms        ↳ _after_model  0.4 ms
+    +131.3 ms      ask:ask:tool  38.5 ms
+    +170.2 ms      ask:ask:answer  0.5 ms
+    +171.2 ms      ↳ _after_ask  0.3 ms
+    +173.9 ms    ↳ route_after_flow  0.2 ms
+
+模型呼叫：1 次
+  1. demo-model  輸入 451 / 輸出 9 / 合計 460 tokens  97.1 ms（閘道 92.5 ms）  於 ask:ask:model
+  合計  輸入 451 / 輸出 9 / 合計 460 tokens  97.1 ms
+
+工具呼叫：1 次
+  1. count_items  27.6 ms  於 ask:ask:tool
+  合計  27.6 ms
+
+其他 MCP 請求：4 次
+  server/discover × 2  10.0 ms
+  tools/list × 2  2.3 ms
+
+錯誤：無
+
+不在 invoke_agent 子樹的 span：67 個
+  demo-proxy  /chat/ × 1  225.0 ms
+  demo-web  POST × 2  413.1 ms
+  demo-agent  POST /agent/agui × 1  188.2 ms
+  demo-agent  POST /agent/agui http receive × 54  203.7 ms
+  demo-agent  POST /agent/agui http send × 9  0.1 ms
+
+網址
+  OpenObserve  http://openobserve.invalid/web/traces/trace-details?stream=default&trace_id=3f69b3dcaa3383a383ae832716a94e5f&from=1796711146946000&to=1796711267171280&org_identifier=demo-org
+  Langfuse     https://langfuse.invalid/project/demo-project/traces/3f69b3dcaa3383a383ae832716a94e5f?timestamp=2026-12-08T06%3A26%3A46.993Z

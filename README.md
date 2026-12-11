@@ -6,7 +6,7 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 
 ## 收什麼
 
-整個 repo 一個版本號，底下是六個子套件，import 前綴都是 `dev`（命名空間套件）：
+整個 repo 一個版本號，底下是七個子套件，import 前綴都是 `dev`（命名空間套件）：
 
 | 子套件 | import | 內容 |
 |---|---|---|
@@ -16,6 +16,7 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 | `graphdoc/` | `dev.graphdoc` | 由宣告產生 agent 說明文件的命令列工具，`--check` 比對文件與程式有沒有分岔 |
 | `prompts/` | `dev.prompts` | 提示詞成檔、指紋、trace metadata、鎖檔，與推主幹前檢查的命令列 `dev-prompts`（含給項目用的 pre-push hook） |
 | `infra/` | `dev.infra` | JWT 驗證、checkpointer、LLM 建構、MCP client、log 接線，以及照環境變數組好這幾樣的自動配置層 |
+| `trace/` | `dev.trace` | 開發用：問 agent 一句之後，從 OpenObserve 印一份固定格式的摘要（節點、模型呼叫與 token、工具、錯誤、耗時），命令列 `dev-trace`。唯讀、不呼叫 LLM |
 
 共用層不自己取外部資源，也不依賴任何追蹤套件：LLM、checkpointer、callbacks 都由項目的組裝根注入。整個 repo 只有 `dev.infra.autoconfig` 讀環境變數，它照約定的變數名替組裝根把五樣組好；不用它的項目照舊自己組。
 
@@ -33,7 +34,7 @@ dependencies = [
 ]
 ```
 
-子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-prompts`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-prompts`；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-prompts` 不依賴其他子套件。
+子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-prompts`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-prompts`；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-prompts`、`dev-trace` 不依賴其他子套件。
 
 連不到 GitHub 的環境先在能連的地方打成 wheel 帶進去。
 
@@ -45,7 +46,7 @@ dependencies = [
 
 ## 開發
 
-uv workspace，六個子套件各自是一個發行套件。
+uv workspace，七個子套件各自是一個發行套件。
 
 ```sh
 uv sync
