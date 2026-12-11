@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-langfuse-api
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-11T16:32:19
+closed_at: 2026-12-11T16:39:35
+closed_sha: 8d8251f
 ---
 # eval 的 Langfuse 兩個模組在 Cloud 上還能不能用：查清楚、寫測試釘住現況
 
@@ -101,3 +103,4 @@ SDK 版本會決定 `run_experiment` 打哪個端點，所以分兩欄：本 rep
 2. 不動下限，只讓失敗看得見：`dataset_run_id` 是 `None` 時記 warning 並回傳 `None`（跟「dataset 不存在」同一種略過語意）。改 `langfuse_experiment.py` 與測試。影響：引用項目在 4.x 下會從「假成功」變成「略過」，有檢查回傳值的呼叫端行為改變；新畫面仍看不到，只是不再誤報。可以跟選項 1 一起做，讓 1 之前的版本也不誤報
 3. 讓 experiment item 就是 agent 的 trace：跑評估時（`harness.run_all` 逐案呼叫 adapter 那一刻）就在 agent 的 span 上帶 `langfuse.experiment.*` 屬性，不再事後連。改 `harness.py`、`ports.EvalAdapter`（adapter 要能接收 experiment 的 OTel context），`langfuse_experiment.py` 改成只送分數或整個拿掉。影響：公開介面改動，要走契約；每個引用項目的 adapter 要改；`dev.eval` 會開始碰 OTel 屬性名，要決定是否仍守「不依賴 Langfuse」（屬性只是字串，可以不 import langfuse）。代價最高，但是唯一讓 experiment 畫面點進去看到 agent 實際執行過程的做法
 4. 不建議：改用 SDK `run_experiment` 讓 `task` 真的重跑 adapter。trace 會是真的，但每筆案例 LLM 多跑一次，結果也跟本地結果檔不是同一次執行，模組 docstring 已排除這條
+- 16:39 session-window：結案 backend-ak-langfuse-api @ 8d8251f
