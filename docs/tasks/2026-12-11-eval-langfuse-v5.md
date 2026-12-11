@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-langfuse-v5
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-11T16:41:07
+closed_at: 2026-12-11T16:44:25
+closed_sha: 2d3fa6f
 ---
 # eval 的 langfuse_experiment：SDK 下限升到 5、改讀新欄位，沒拿到結果就警告不再回報成功
 
@@ -58,3 +60,4 @@ authorized: 「要」（2026-12-11 16:40，使用者對 mini-16，回「要開�
 - 16:43 backend-ak-langfuse-v5：完成。`eval/pyproject.toml` 改 `langfuse>=5`、lockfile 重產（只動 specifier，鎖的仍是 5.3.0）；模組改讀 `experiment_id`、`experiment_url`，回傳鍵名不變；沒有 experiment id 時記 warning 回傳 `None`。單元測試替身只帶新屬性；新增 None 情境測試（`eval/tests/conftest.py` 把 loguru 接到 caplog）；上一張釘現況的兩支測試改斷言新行為（`test_experiment_reads_current_result_fields`、`test_missing_experiment_id_is_reported_as_skip_not_success`），沒刪。換回舊模組跑，4 支紅。README 加 v4→v5 升級說明與已知限制。3.11 與 3.14 各 547 passed、4 skipped；lint-imports、mypy、`pre-commit run --all-files` 綠
   - 暫定：v4→v5 破壞性變更的內容沿用上一張單 2026-12-11 讀官方升級頁的結論，本單沒有重讀
   - diff 審查：風險低，不開子代理；技術 skill `python-expert` 在這台的 skill 清單裡找不到，照 repo 既有寫法
+- 16:44 session-window：結案 backend-ak-langfuse-v5 @ 2d3fa6f
