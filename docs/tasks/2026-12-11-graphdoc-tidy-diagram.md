@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-graphdoc-tidy
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-11T13:51:49
+closed_at: 2026-12-11T14:30:06
+closed_sha: 92b88e7
 ---
 # 圖文件產生器：流程圖用宣告的節點名稱，條件分支畫成菱形
 
@@ -86,3 +88,4 @@ authorized: 「生成的圖可以像（設計圖頁面）這樣工整嗎？是�
 - 14:29 backend-ak-graphdoc-tidy：驗收 4 完成，使用者放行渲染
   - mermaid-cli 12.2.0 渲染 `golden/sample_agent_labeled.md` 的流程圖段：![流程圖渲染](2026-12-11-graphdoc-tidy-diagram.png)
   - 看得到：節點是宣告名稱與 domain 代號、菱形寫宣告的判斷、沒宣告的 `request:ask_missing` 與 `route_after_flow` 照舊顯示 id 與函式名；含引號、尖括號、換行的標籤正確顯示，整張圖沒壞
+- 14:30 session-window：結案 backend-ak-graphdoc-tidy @ 92b88e7
