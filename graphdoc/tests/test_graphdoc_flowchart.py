@@ -1,0 +1,152 @@
+"""流程圖段：節點標籤宣告、菱形分支、跳脫、既有設定不受影響。
+
+帶標籤的 golden 是 `golden/sample_agent_labeled.*`，改了產生器或範例要重產：
+
+    PYTHONPATH=graphdoc/tests uv run python -m dev.graphdoc \\
+        --project graphdoc_sample.project:LABELED --out graphdoc/tests/golden
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from langgraph.graph import END, START, StateGraph
+
+from dev.chat.state import ChatState
+from dev.contracts.node_io import route_labels
+from dev.graphdoc import cli
+from dev.graphdoc.check import check_files, generate, undeclared_errors
+from dev.graphdoc.facts import default_paths
+from dev.graphdoc.flowchart import mermaid_text
+from dev.graphdoc.labels import parse_labels
+from graphdoc_sample.project import LABELED, PROJECT
+
+GOLDEN = Path(__file__).parent / "golden"
+SAMPLE = Path(__file__).parent / "graphdoc_sample"
+
+
+def _section(md: str) -> str:
+    start = md.index("## 流程圖")
+    return md[start:md.index("## 附錄", start)]
+
+
+def _labeled_copy(tmp_path: Path, labels: str) -> Any:
+    """帶標籤範例的設定複製到 tmp，標籤檔換成 `labels`。slug 不變，可以拿 golden 比。"""
+    shutil.copytree(SAMPLE / "labeled", tmp_path / "labeled")
+    (tmp_path / "labeled" / "node_labels.toml").write_text(labels, encoding="utf-8")
+    return dataclasses.replace(LABELED, config_path=tmp_path / "labeled" / "graphdoc.toml")
+
+
+def test_labeled_golden_matches_byte_for_byte() -> None:
+    assert cli.run(["--project", "graphdoc_sample.project:LABELED", "--out", str(GOLDEN), "--check"]) == 0
+
+
+def test_flowchart_uses_labels_and_diamonds() -> None:
+    section = _section((GOLDEN / "sample_agent_labeled.md").read_text(encoding="utf-8"))
+    assert '["N1 收集欄位"]' in section          # domain 前置代號
+    assert '["request:ask_missing"]' in section   # 沒宣告照舊用 id
+    assert '{"route_after_collect"}' in section   # 條件邊是菱形
+    assert '-->|"欄位齊了"|' in section           # 分支線上是 @route_labels 的宣告
+    assert "未宣告標籤的節點：`request:ask_missing`" in section
+    for bad in ("classDef", "&nbsp;", "-.->", ":::"):
+        assert bad not in section, f"流程圖段不該有 {bad}"
+
+
+def test_labels_change_turns_check_red(tmp_path: Path) -> None:
+    original = (SAMPLE / "labeled" / "node_labels.toml").read_text(encoding="utf-8")
+    project = _labeled_copy(tmp_path, original.replace("收集欄位", "改過的名字"))
+    md, json_text, facts = generate(project)
+    errors = check_files(*default_paths(GOLDEN, project.slug), md, json_text, facts)
+    assert any("sample_agent_labeled.md" in e for e in errors)
+    assert any("sample_agent_labeled.facts.json" in e for e in errors)
+
+
+def test_unknown_node_id_fails_with_the_id(tmp_path: Path) -> None:
+    """宣告了圖上沒有的 id：命令列結束碼非零，stderr 指出是哪個 id。"""
+    shutil.copytree(SAMPLE / "labeled", tmp_path / "labeled")
+    (tmp_path / "labeled" / "node_labels.toml").write_text(
+        '[nodes."request:no_such_node"]\nlabel = "假"\n', encoding="utf-8")
+    (tmp_path / "tmp_project.py").write_text(
+        "import dataclasses\nfrom pathlib import Path\nfrom graphdoc_sample.project import LABELED\n"
+        "PROJECT = dataclasses.replace(LABELED, config_path=Path(__file__).parent / 'labeled' / 'graphdoc.toml')\n",
+        encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tmp_path), str(SAMPLE.parent)])}
+    result = subprocess.run(
+        [sys.executable, "-m", "dev.graphdoc", "--project", "tmp_project:PROJECT", "--out", str(tmp_path / "out")],
+        capture_output=True, text=True, env=env, check=False)
+    assert result.returncode != 0
+    assert "request:no_such_node" in result.stderr
+
+
+def test_require_declared_counts_labels_only_when_configured() -> None:
+    _, _, labeled = generate(LABELED)
+    assert "節點標籤未宣告（node_labels.toml 沒有這一節）：request:ask_missing" in undeclared_errors(labeled)
+    _, _, plain = generate(PROJECT)
+    assert not any("節點標籤" in e for e in undeclared_errors(plain))
+
+
+def test_config_without_node_labels_matches_v060_outside_new_section() -> None:
+    """既有設定（沒有 node_labels）升級後，流程圖段以外與 v0.6.0 逐位元相同。"""
+    md, json_text, _ = generate(PROJECT)
+    legacy = GOLDEN / "v0.6.0"
+    section = _section(md)
+    assert md.replace(section, "") == (legacy / "sample_agent.md").read_text(encoding="utf-8")
+    facts = json.loads(json_text)
+    assert facts.pop("flowchart")["labels_file"] is None
+    assert facts == json.loads((legacy / "sample_agent.facts.json").read_text(encoding="utf-8"))
+
+
+def _two_branch_agent() -> Any:
+    @route_labels({"a": "走 A"})
+    def route_one(state: ChatState) -> str:
+        return "a"
+
+    def route_two(state: ChatState) -> str:
+        return "x"
+
+    async def step(state: ChatState) -> dict:
+        return {}
+
+    builder = StateGraph(ChatState)
+    for name in ("src", "a", "b", "x"):
+        builder.add_node(name, step)
+    builder.add_edge(START, "src")
+    builder.add_conditional_edges("src", route_one, {"a": "a", "b": "b"})
+    builder.add_conditional_edges("src", route_two, {"x": "x", "done": END})
+    for name in ("a", "b", "x"):
+        builder.add_edge(name, END)
+    return builder.compile()
+
+
+def test_two_branch_groups_on_one_node_are_two_diamonds() -> None:
+    project = dataclasses.replace(PROJECT, slug="two", build_agent=_two_branch_agent, tools=lambda: [],
+                                  sections=())
+    section = _section(generate(project)[0])
+    assert section.count('{"route_one"}') == 1 and section.count('{"route_two"}') == 1
+    assert '-->|"走 A"|' in section       # 有 @route_labels 用宣告
+    assert '-->|"done"|' in section       # 沒宣告用鍵
+    assert '-->|"x"|' not in section      # 鍵等於目標名時省略
+
+
+def test_mermaid_text_escapes_what_breaks_the_chart() -> None:
+    assert mermaid_text('引號"<b>&#1|`') == "引號#quot;#lt;b#gt;#amp;#35;1#124;#96;"
+    assert mermaid_text("一\r\n二\n三") == "一<br/>二<br/>三"
+
+
+@pytest.mark.parametrize(("data", "match"), [
+    ({"nodes": {"a": {}}}, "label"),
+    ({"nodes": {"a": {"label": " "}}}, "label"),
+    ({"nodes": {"a": {"label": "x", "color": "red"}}}, "color"),
+    ({"nodes": {"a": {"label": "x", "domain": ""}}}, "domain"),
+    ({"edges": {}}, "edges"),
+])
+def test_labels_file_shape_errors(data: dict[str, Any], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        parse_labels(data, "node_labels.toml")

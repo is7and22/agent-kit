@@ -1,0 +1,244 @@
+<!-- 由 dev.graphdoc 產生，請勿手動編輯；改宣告後重跑產生器 -->
+
+# 範例助手：agent 說明文件
+
+## 一、人工宣告來源
+
+| 檔案 | 宣告什麼 |
+|---|---|
+| `graphdoc.toml` | 產生器設定：prompt、slot、非節點檢查點 |
+| `invariants.toml` | 不變量（應該成立的事，含人工複核狀態） |
+| `requirements.md` | 需求文件（規則編號的來源） |
+| `prompts/sample.reply.prompt` | 提示詞檔 |
+| `prompts.lock.json` | 提示詞鎖檔（指紋與評估狀態） |
+
+## 二、System Prompt 指紋
+
+只列 sha256 前 16 碼與行數，不印原文。這是登記數，不是掃描數：沒登記的 prompt 不會出現。
+評估狀態讀提示詞鎖檔，只有提示詞檔有；模組常數與沒有登記鎖檔時是「—」。
+
+| Prompt | 來源 | SHA256（前 16 碼） | 行數 | 評估狀態 |
+|---|---|---|---|---|
+| `SAMPLE_PROMPT` | `graphdoc_sample.agent` | `d077c09603adc175` | 2 | — |
+| `sample.reply` | `prompts/sample.reply.prompt` | `43703303ef5ff82e` | 1 | 評估過（3/3） |
+
+## 三、節點 × 檢查點
+
+### 3.1 矩陣
+
+| 節點 | 歸屬 | 說明 | 讀 | 寫 | 工具 | 1 意圖識別 | 2 實體抽取 | 3 工具呼叫 | 7 人機協作 | 8 護欄 | 9 信心分數／轉真人 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `intercept_turn` | kit | 攔截檢查 | — | — | — | — | — | — | — | 無法判定 | — |
+| `intercept_reply` | kit | 攔截回覆 | — | — | — | — | — | — | — | — | — |
+| `classify_intent` | kit | 判斷意圖 | — | — | — | 宣告 | — | — | — | — | 宣告 |
+| `confirm_client_tool_calls` | kit | 確認寫入動作 | — | — | — | — | — | — | — | — | — |
+| `request:collect` | 項目 | 從這一輪的話抽出品項 | `messages` | `form_slots`（dict） | `lookup_item` | — | 宣告 | 宣告，接線一致 | — | — | — |
+| `request:ask_missing` | 項目 | 問還缺的欄位 | — | `messages`（list） | — | — | — | — | — | — | — |
+| `request:confirm` | 項目 | 送出前請使用者確認 | `form_slots` | — | — | — | — | — | 無法判定 | 宣告，接線一致 | — |
+| `request:submit` | 項目 | 確認後送出申請 | `form_slots` | `messages`（list） | `submit_item` | — | — | 宣告，接線一致 | — | — | — |
+| `chat:reply` | kit | 閒聊 | — | — | — | — | — | — | — | — | — |
+
+稽核計數：做了沒宣告 0、無法判定 2。這兩個數字不擋 `--check`；未宣告的節點由 `--require-declared` 擋。
+
+#### 無法判定的原因
+
+| 節點 | 檢查點 | 原因 |
+|---|---|---|
+| `intercept_turn` | 8 護欄 | 宣告了護欄，但沒有 enforces 指到任何政策 |
+| `request:confirm` | 7 人機協作 | interrupt() 是執行期呼叫，圖上看不出 |
+
+「無法判定」是宣告了但靜態看不出有沒有兌現；「未宣告」是沒寫。兩者不同，前者不擋 CI。
+
+### 3.2 非節點層級的檢查點
+
+#### 有做，實作不在節點上
+
+| 檢查點 | 實作位置 | 標準出處 |
+|---|---|---|
+| 4 狀態管理 | dev.chat.state.ChatState | — |
+| 5 短期記憶 | IntentRouter 的 checkpointer | — |
+| 11 評估 | 範例的 eval 案例 | EXAMPLE-EVAL-STD |
+| 10 可觀測性 | IntentRouter 組 config 時帶入呼叫端注入的 callbacks | — |
+
+#### 刻意不做
+
+| 檢查點 | 理由 |
+|---|---|
+| 6 規劃 | 下一步由路由函式決定 |
+| 5b 長期記憶 | 範例不跨對話保存 |
+| 12 幻覺 | 範例只回固定文字 |
+
+#### 只做了一半
+
+無宣告。
+
+### 3.3 沒有宣告的檢查點
+
+數的是宣告，不是實作：沒有宣告不等於沒有做，是哪一種要人看過才知道。
+
+無。
+
+## 四、不變量
+
+### 4.1 已知違反的不變量
+
+VIOLATED 本身不擋 CI；同一條上次 PASS、這次 VIOLATED 才算回歸，`--check` 會紅。
+
+本次評估 3 條，無 VIOLATED。
+
+### 4.2 不變量報告
+
+| ID | 檢查方式 | 狀態 | 覆蓋層級 | 需求規則 | 斷言 |
+|---|---|---|---|---|---|
+| `conditional-edge-naming` | auto | PASS | static-structural | — | 條件邊的鍵描述觸發條件，不等於目標節點名 |
+| `single-instance` | manual | PASS | manual | `R-002` | 範例只跑單一實例 |
+| `write-tools-idempotent` | auto | PASS | static-proxy | `R-001` | 寫入型 tool 都宣告 idempotent |
+
+每條實際驗到什麼：
+
+- `conditional-edge-naming`（static-structural）：讀編譯後的圖（xray=1）：項目自有節點出發的條件邊，path_map 的鍵等於目標節點名（LangGraph 因此不留標籤）就算違反。kit 的框架節點（IntentRouter 依 intent 名路由、ReAct 子圖）不在範圍內。
+- `single-instance`（manual）：人工複核，非機器檢查。程式碼變了不會有東西提醒回來改這個狀態
+- `write-tools-idempotent`（static-proxy）：讀 tool 的 @domain_tool 宣告；宣告的 idempotent 是否真的成立看不到
+
+### 4.3 需求覆蓋率
+
+需求文件 `requirements.md` 有 3 條規則，不變量引用 2 條。
+
+- 沒有不變量引用：`R-003`
+- 不變量引用了、文件裡找不到：—
+
+## 五、Slot
+
+### `request`
+
+| Slot | 必填 | 解析方式 | 說明 |
+|---|---|---|---|
+| `item_name` | 必填 | `free_text` | 要申請的假品項 |
+| `note` | 可選 | `free_text` | 備註 |
+
+## 六、Tool
+
+### 6.1 語意（`@domain_tool(effect=)`）
+
+| Tool | 副作用 | 使用節點 |
+|---|---|---|
+| `lookup_item` | READ | `request:collect` |
+| `submit_item` | WRITE+idem | `request:submit` |
+
+### 6.2 契約（args schema）
+
+| Tool | Args | Required | 說明 |
+|---|---|---|---|
+| `lookup_item` | `name` | `name` | 依名稱查一筆假品項。 |
+| `submit_item` | `name`、`note` | `name` | 送出一筆假申請。 |
+
+## 七、錯誤處理
+
+只列宣告與圖讀得到的兩項，不掃 `except`。
+
+| 失敗點 | 例外 | 參數驗證失敗 |
+|---|---|---|
+| `lookup_item`（tool） | 不處理，例外往外拋 | 不處理，例外往外拋 |
+| `submit_item`（tool） | 不處理，例外往外拋 | 不處理，例外往外拋 |
+
+- graph 外層：IntentRouter：事件串流最外層捕捉例外，送出 error 事件收尾
+- 節點 retry（`add_node(retry_policy=)`）：無
+
+## 八、LLM 角色
+
+| 角色 | Provider | Model | Temp | Timeout |
+|---|---|---|---|---|
+| `reply` | openai_compatible | `fake-model` | 0.3 | 60s |
+
+## 九、護欄政策
+
+| 政策 | Rail | 指法 | 標準出處 |
+|---|---|---|---|
+| `confirm-before-write` | dialog | site | EXAMPLE-STD-1 |
+| `tool-scope` | tool_execution | rule | 自訂（LOCAL） |
+
+沒有任何政策的 rail：`input`、`output`
+
+## 十、元件圖
+
+### `request`
+
+```mermaid
+flowchart TB
+    N_request_collect["collect<br/>收集<br/>→ lookup_item（READ）"]
+    N_request_ask_missing["ask_missing<br/>追問"]
+    N_request_confirm["confirm<br/>確認"]
+    N_request_submit["submit<br/>送出<br/>→ submit_item（WRITE+idem）"]
+    N_request_collect -.->|"missing"| N_request_ask_missing
+    N_request_collect -.->|"ready"| N_request_confirm
+    N_request_confirm --> N_request_submit
+    N_request_ask_missing --> N_END
+    N_request_submit --> N_END
+    N_END(["離開 flow"])
+```
+
+### `chat`
+
+```mermaid
+flowchart TB
+    N_chat_reply["reply<br/>閒聊"]
+    N_chat_reply --> N_END
+    N_END(["離開 flow"])
+```
+
+## 十一、Intent 設定與 Flow 清單
+
+- Flows：`request`、`chat`
+- Default flow：`chat`
+- 信心門檻 0.5；後備 margin 門檻 0.05；表單內離開門檻 0.78（margin 0.1）
+- LLM 後備分類器：無
+
+## 擴充：flow 數
+
+這個範例有 2 個 flow。
+
+## 附錄：原始 LangGraph 圖（xray=1）
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	intercept_turn(intercept_turn)
+	intercept_reply(intercept_reply)
+	classify_intent(classify_intent)
+	confirm_client_tool_calls(confirm_client_tool_calls)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> intercept_turn;
+	chat\3areply -.-> __end__;
+	chat\3areply -.-> confirm_client_tool_calls;
+	classify_intent -.-> chat\3areply;
+	classify_intent -.-> request\3acollect;
+	intercept_turn -. &nbsp;not_intercepted&nbsp; .-> classify_intent;
+	intercept_turn -. &nbsp;intercepted&nbsp; .-> intercept_reply;
+	request\3a__end__ -.-> __end__;
+	request\3a__end__ -.-> confirm_client_tool_calls;
+	confirm_client_tool_calls --> __end__;
+	intercept_reply --> __end__;
+	subgraph request
+	request\3acollect(collect)
+	request\3aask_missing(ask_missing)
+	request\3aconfirm(confirm)
+	request\3asubmit(submit)
+	request\3a__end__(<p>__end__</p>)
+	request\3acollect -. &nbsp;missing&nbsp; .-> request\3aask_missing;
+	request\3acollect -. &nbsp;ready&nbsp; .-> request\3aconfirm;
+	request\3aconfirm --> request\3asubmit;
+	request\3aask_missing --> request\3a__end__;
+	request\3asubmit --> request\3a__end__;
+	end
+	subgraph chat
+	chat\3areply(reply)
+	end
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+```

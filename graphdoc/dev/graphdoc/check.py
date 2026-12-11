@@ -36,7 +36,7 @@ def check_files(md_path: Path, json_path: Path, md: str, json_text: str,
 
 
 def undeclared_errors(facts: dict[str, Any]) -> list[str]:
-    """任何節點、tool、檢查點是「未宣告」就回錯誤。「無法判定」不算。"""
+    """任何節點、tool、檢查點、節點標籤是「未宣告」就回錯誤。「無法判定」不算。"""
     und = facts["undeclared"]
     errors = [f"節點未宣告（缺 @node_io 或 mark_node）：{n}" for n in und["nodes"]]
     errors += [f"tool 未宣告（缺 @domain_tool(effect=)）：{t}" for t in und["tools"]]
@@ -45,4 +45,7 @@ def undeclared_errors(facts: dict[str, Any]) -> list[str]:
         f"{CHECKPOINT_LABELS[c][0]} {CHECKPOINT_LABELS[c][1]}"
         for c in und["checkpoints"]
     ]
+    flow = facts["flowchart"]
+    if flow["required"]:   # 只在設定了 node_labels 時算：沒設定的既有項目升級後不會因此變紅
+        errors += [f"節點標籤未宣告（{flow['labels_file']} 沒有這一節）：{n}" for n in flow["undeclared"]]
     return errors

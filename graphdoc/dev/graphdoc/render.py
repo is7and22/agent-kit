@@ -5,6 +5,7 @@ from typing import Any
 
 from dev.contracts.checkpoint import CHECKPOINT_LABELS
 from dev.graphdoc.diagrams import component_mermaid
+from dev.graphdoc.flowchart import flowchart_section
 from dev.graphdoc.project import GraphDocProject
 from dev.graphdoc.nodes import audit_counts, matrix_columns
 from dev.graphdoc.text import NONE, UNDECIDABLE, UNDECLARED, cell, code_list, table
@@ -208,5 +209,6 @@ def render(facts: dict[str, Any], project: GraphDocProject) -> str:
     ]
     for section in project.sections:
         parts.append([f"## 擴充：{section.title}", "", *section.render(facts["extensions"][section.key])])
+    parts.append(flowchart_section(facts["flowchart"]))
     parts.append(["## 附錄：原始 LangGraph 圖（xray=1）", "", "```mermaid", facts["raw_graph"].rstrip(), "```"])
     return "\n\n".join("\n".join(p) for p in parts) + "\n"

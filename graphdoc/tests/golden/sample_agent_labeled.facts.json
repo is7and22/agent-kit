@@ -1,0 +1,1076 @@
+{
+  "checkpoints": {
+    "non_node": [],
+    "not_applicable": [],
+    "partial": [],
+    "undeclared": [
+      "state_management",
+      "short_term_memory",
+      "long_term_memory",
+      "planning",
+      "observability",
+      "evaluation",
+      "hallucination"
+    ]
+  },
+  "components": [
+    {
+      "edges": [
+        {
+          "label": "missing",
+          "source": "request:collect",
+          "target": "request:ask_missing"
+        },
+        {
+          "label": "ready",
+          "source": "request:collect",
+          "target": "request:confirm"
+        },
+        {
+          "label": null,
+          "source": "request:confirm",
+          "target": "request:submit"
+        },
+        {
+          "label": null,
+          "source": "request:ask_missing",
+          "target": "request:__end__"
+        },
+        {
+          "label": null,
+          "source": "request:submit",
+          "target": "request:__end__"
+        }
+      ],
+      "flow": "request",
+      "nodes": [
+        {
+          "id": "request:collect",
+          "label": "收集",
+          "tools": [
+            "lookup_item"
+          ]
+        },
+        {
+          "id": "request:ask_missing",
+          "label": "追問",
+          "tools": []
+        },
+        {
+          "id": "request:confirm",
+          "label": "確認",
+          "tools": []
+        },
+        {
+          "id": "request:submit",
+          "label": "送出",
+          "tools": [
+            "submit_item"
+          ]
+        }
+      ]
+    },
+    {
+      "edges": [
+        {
+          "label": null,
+          "source": "chat:reply",
+          "target": "__end__"
+        },
+        {
+          "label": null,
+          "source": "chat:reply",
+          "target": "confirm_client_tool_calls"
+        }
+      ],
+      "flow": "chat",
+      "nodes": [
+        {
+          "id": "chat:reply",
+          "label": "閒聊",
+          "tools": []
+        }
+      ]
+    }
+  ],
+  "extensions": {},
+  "flowchart": {
+    "graph": {
+      "branches": [
+        {
+          "route": "route_after_intercept",
+          "source": "intercept_turn",
+          "targets": [
+            {
+              "label": "這句被攔截（例：高風險訊息）",
+              "target": "intercept_reply"
+            },
+            {
+              "label": "沒有攔截",
+              "target": "classify_intent"
+            }
+          ]
+        },
+        {
+          "route": "route",
+          "source": "classify_intent",
+          "targets": [
+            {
+              "label": null,
+              "target": "request"
+            },
+            {
+              "label": null,
+              "target": "chat"
+            }
+          ]
+        },
+        {
+          "route": "route_after_flow",
+          "source": "request",
+          "targets": [
+            {
+              "label": null,
+              "target": "confirm_client_tool_calls"
+            },
+            {
+              "label": null,
+              "target": "__end__"
+            }
+          ]
+        },
+        {
+          "route": "route_after_flow",
+          "source": "chat",
+          "targets": [
+            {
+              "label": null,
+              "target": "confirm_client_tool_calls"
+            },
+            {
+              "label": null,
+              "target": "__end__"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "label": null,
+          "source": "__start__",
+          "target": "intercept_turn"
+        },
+        {
+          "label": null,
+          "source": "intercept_reply",
+          "target": "__end__"
+        },
+        {
+          "label": null,
+          "source": "confirm_client_tool_calls",
+          "target": "__end__"
+        }
+      ],
+      "end": "__end__",
+      "nodes": [
+        {
+          "id": "intercept_turn"
+        },
+        {
+          "id": "intercept_reply"
+        },
+        {
+          "id": "classify_intent"
+        },
+        {
+          "id": "confirm_client_tool_calls"
+        },
+        {
+          "graph": {
+            "branches": [
+              {
+                "route": "route_after_collect",
+                "source": "request:collect",
+                "targets": [
+                  {
+                    "label": "欄位齊了",
+                    "target": "request:confirm"
+                  },
+                  {
+                    "label": "還缺欄位",
+                    "target": "request:ask_missing"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "label": null,
+                "source": "request:__start__",
+                "target": "request:collect"
+              },
+              {
+                "label": null,
+                "source": "request:ask_missing",
+                "target": "request:__end__"
+              },
+              {
+                "label": null,
+                "source": "request:confirm",
+                "target": "request:submit"
+              },
+              {
+                "label": null,
+                "source": "request:submit",
+                "target": "request:__end__"
+              }
+            ],
+            "end": "request:__end__",
+            "nodes": [
+              {
+                "id": "request:collect"
+              },
+              {
+                "id": "request:ask_missing"
+              },
+              {
+                "id": "request:confirm"
+              },
+              {
+                "id": "request:submit"
+              }
+            ],
+            "start": "request:__start__"
+          },
+          "id": "request"
+        },
+        {
+          "graph": {
+            "branches": [],
+            "edges": [
+              {
+                "label": null,
+                "source": "chat:__start__",
+                "target": "chat:reply"
+              },
+              {
+                "label": null,
+                "source": "chat:reply",
+                "target": "chat:__end__"
+              }
+            ],
+            "end": "chat:__end__",
+            "nodes": [
+              {
+                "id": "chat:reply"
+              }
+            ],
+            "start": "chat:__start__"
+          },
+          "id": "chat"
+        }
+      ],
+      "start": "__start__"
+    },
+    "labels": {
+      "chat": {
+        "domain": null,
+        "label": "閒聊"
+      },
+      "chat:reply": {
+        "domain": null,
+        "label": "固定回覆"
+      },
+      "classify_intent": {
+        "domain": null,
+        "label": "判斷意圖"
+      },
+      "confirm_client_tool_calls": {
+        "domain": null,
+        "label": "確認寫入動作"
+      },
+      "intercept_reply": {
+        "domain": "N0",
+        "label": "攔截回覆"
+      },
+      "intercept_turn": {
+        "domain": "N0",
+        "label": "攔截檢查"
+      },
+      "request": {
+        "domain": "N1",
+        "label": "申請流程"
+      },
+      "request:collect": {
+        "domain": "N1",
+        "label": "收集欄位"
+      },
+      "request:confirm": {
+        "domain": null,
+        "label": "確認 \"送出\" <假>"
+      },
+      "request:submit": {
+        "domain": null,
+        "label": "送出\n申請"
+      }
+    },
+    "labels_file": "node_labels.toml",
+    "required": true,
+    "undeclared": [
+      "request:ask_missing"
+    ]
+  },
+  "flows": [
+    "request",
+    "chat"
+  ],
+  "graph_errors": {
+    "outer": "IntentRouter：事件串流最外層捕捉例外，送出 error 事件收尾",
+    "retries": []
+  },
+  "guardrails": null,
+  "intents": {
+    "confidence_threshold": 0.5,
+    "default_flow": "chat",
+    "escape_confidence_threshold": 0.78,
+    "escape_margin_threshold": 0.1,
+    "fallback_margin_threshold": 0.05,
+    "flows": [
+      "request",
+      "chat"
+    ],
+    "has_llm_fallback": false
+  },
+  "invariants": [],
+  "llm_roles": null,
+  "nodes": [
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "宣告了護欄，但沒有 enforces 指到任何政策",
+          "state": "無法判定"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [
+        "guardrails"
+      ],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "intercept_turn",
+      "label": "攔截檢查",
+      "owner": "kit",
+      "phase": "入口",
+      "reads": [],
+      "retry_attempts": null,
+      "summary": null,
+      "tools": [],
+      "writes": {}
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "intercept_reply",
+      "label": "攔截回覆",
+      "owner": "kit",
+      "phase": "入口",
+      "reads": [],
+      "retry_attempts": null,
+      "summary": null,
+      "tools": [],
+      "writes": {}
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "宣告"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "宣告"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [
+        "intent_recognition",
+        "confidence_score"
+      ],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "classify_intent",
+      "label": "判斷意圖",
+      "owner": "kit",
+      "phase": "入口",
+      "reads": [],
+      "retry_attempts": null,
+      "summary": null,
+      "tools": [],
+      "writes": {}
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "confirm_client_tool_calls",
+      "label": "確認寫入動作",
+      "owner": "kit",
+      "phase": "入口",
+      "reads": [],
+      "retry_attempts": null,
+      "summary": null,
+      "tools": [],
+      "writes": {}
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "宣告"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "宣告，接線一致"
+        }
+      },
+      "checkpoints": [
+        "entity_extraction",
+        "tool_calling"
+      ],
+      "declared": true,
+      "flow": "request",
+      "guardrails": [],
+      "id": "request:collect",
+      "label": "收集",
+      "owner": "項目",
+      "phase": null,
+      "reads": [
+        "messages"
+      ],
+      "retry_attempts": null,
+      "summary": "從這一輪的話抽出品項",
+      "tools": [
+        "lookup_item"
+      ],
+      "writes": {
+        "form_slots": "dict"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": "request",
+      "guardrails": [],
+      "id": "request:ask_missing",
+      "label": "追問",
+      "owner": "項目",
+      "phase": null,
+      "reads": [],
+      "retry_attempts": null,
+      "summary": "問還缺的欄位",
+      "tools": [],
+      "writes": {
+        "messages": "list"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "宣告，接線一致"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "interrupt() 是執行期呼叫，圖上看不出",
+          "state": "無法判定"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [
+        "human_in_the_loop",
+        "guardrails"
+      ],
+      "declared": true,
+      "flow": "request",
+      "guardrails": [
+        "confirm-before-write"
+      ],
+      "id": "request:confirm",
+      "label": "確認",
+      "owner": "項目",
+      "phase": null,
+      "reads": [
+        "form_slots"
+      ],
+      "retry_attempts": null,
+      "summary": "送出前請使用者確認",
+      "tools": [],
+      "writes": {}
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "宣告，接線一致"
+        }
+      },
+      "checkpoints": [
+        "tool_calling"
+      ],
+      "declared": true,
+      "flow": "request",
+      "guardrails": [],
+      "id": "request:submit",
+      "label": "送出",
+      "owner": "項目",
+      "phase": null,
+      "reads": [
+        "form_slots"
+      ],
+      "retry_attempts": null,
+      "summary": "確認後送出申請",
+      "tools": [
+        "submit_item"
+      ],
+      "writes": {
+        "messages": "list"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": "chat",
+      "guardrails": [],
+      "id": "chat:reply",
+      "label": "閒聊",
+      "owner": "kit",
+      "phase": null,
+      "reads": [],
+      "retry_attempts": null,
+      "summary": null,
+      "tools": [],
+      "writes": {}
+    }
+  ],
+  "prompts": [],
+  "raw_graph": "---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tintercept_turn(intercept_turn)\n\tintercept_reply(intercept_reply)\n\tclassify_intent(classify_intent)\n\tconfirm_client_tool_calls(confirm_client_tool_calls)\n\t__end__([<p>__end__</p>]):::last\n\t__start__ --> intercept_turn;\n\tchat\\3areply -.-> __end__;\n\tchat\\3areply -.-> confirm_client_tool_calls;\n\tclassify_intent -.-> chat\\3areply;\n\tclassify_intent -.-> request\\3acollect;\n\tintercept_turn -. &nbsp;not_intercepted&nbsp; .-> classify_intent;\n\tintercept_turn -. &nbsp;intercepted&nbsp; .-> intercept_reply;\n\trequest\\3a__end__ -.-> __end__;\n\trequest\\3a__end__ -.-> confirm_client_tool_calls;\n\tconfirm_client_tool_calls --> __end__;\n\tintercept_reply --> __end__;\n\tsubgraph request\n\trequest\\3acollect(collect)\n\trequest\\3aask_missing(ask_missing)\n\trequest\\3aconfirm(confirm)\n\trequest\\3asubmit(submit)\n\trequest\\3a__end__(<p>__end__</p>)\n\trequest\\3acollect -. &nbsp;missing&nbsp; .-> request\\3aask_missing;\n\trequest\\3acollect -. &nbsp;ready&nbsp; .-> request\\3aconfirm;\n\trequest\\3aconfirm --> request\\3asubmit;\n\trequest\\3aask_missing --> request\\3a__end__;\n\trequest\\3asubmit --> request\\3a__end__;\n\tend\n\tsubgraph chat\n\tchat\\3areply(reply)\n\tend\n\tclassDef default fill:#f2f0ff,line-height:1.2\n\tclassDef first fill-opacity:0\n\tclassDef last fill:#bfb6fc\n",
+  "requirement_coverage": {
+    "declared": false
+  },
+  "schema": 1,
+  "slots": [],
+  "slug": "sample_agent_labeled",
+  "sources": [
+    {
+      "declares": "產生器設定：prompt、slot、非節點檢查點",
+      "path": "graphdoc.toml"
+    },
+    {
+      "declares": "節點標籤（流程圖上的名稱與設計節點代號）",
+      "path": "node_labels.toml"
+    }
+  ],
+  "title": "範例助手（帶標籤）",
+  "tools": [
+    {
+      "args": [],
+      "declared": false,
+      "description": null,
+      "effect": null,
+      "idempotent": null,
+      "missing": "tool 目錄裡沒有這個名稱，讀不到它的宣告",
+      "name": "lookup_item",
+      "on_error": null,
+      "on_validation_error": null,
+      "required": [],
+      "used_by": [
+        "request:collect"
+      ]
+    },
+    {
+      "args": [],
+      "declared": false,
+      "description": null,
+      "effect": null,
+      "idempotent": null,
+      "missing": "tool 目錄裡沒有這個名稱，讀不到它的宣告",
+      "name": "submit_item",
+      "on_error": null,
+      "on_validation_error": null,
+      "required": [],
+      "used_by": [
+        "request:submit"
+      ]
+    }
+  ],
+  "undeclared": {
+    "checkpoints": [
+      "state_management",
+      "short_term_memory",
+      "long_term_memory",
+      "planning",
+      "observability",
+      "evaluation",
+      "hallucination"
+    ],
+    "nodes": [],
+    "tools": [
+      "lookup_item",
+      "submit_item"
+    ]
+  }
+}

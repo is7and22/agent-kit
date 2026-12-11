@@ -63,3 +63,10 @@ def make_project(variant: Variant = Variant()) -> GraphDocProject:
 
 
 PROJECT = make_project()
+
+#: 同一張圖，設定換成帶節點標籤的那份：流程圖的 golden 看這一份
+LABELED = GraphDocProject(
+    slug="sample_agent_labeled",
+    config_path=HERE / "labeled" / "graphdoc.toml",
+    build_agent=lambda: build_agent(Variant()),
+)

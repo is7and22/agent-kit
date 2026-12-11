@@ -62,3 +62,18 @@ authorized: 「生成的圖可以像（設計圖頁面）這樣工整嗎？是�
 
 ## 進度
 - 13:51 session-window：派出 backend-ak-graphdoc-tidy
+- 13:59 backend-ak-graphdoc-tidy：實作與測試完成，待渲染截圖
+  - 做法：流程圖改讀 `StateGraph` 的 builder（`builder.branches` 留有路由函式與 path_map），不讀 `get_graph(xray=1)` 的邊：攤平後分不出哪幾條條件邊屬於同一個路由函式。節點 id 與展開深度跟 xray 相同。新模組 `flowread`（讀結構）、`labels`（標籤檔）、`flowchart`（畫圖），各自排進分層
+  - 暫定：菱形文字寫路由函式名。kit 沒有「路由函式判斷什麼」的宣告，只有 `@route_labels`（每個分支的說明），分支說明寫在菱形拉出的線上；鍵等於目標名時省略，同 LangGraph 的畫法（理由：單子寫「沒有就寫路由函式名」，不另造宣告）
+  - 暫定：設定了 `node_labels` 才讓 `--require-declared` 擋未宣告的標籤；沒設定的既有設定檔不擋（理由：驗收 3 要既有項目升級後不變，擋了會讓既有 CI 變紅）
+  - 暫定：子圖本身（例 `request`）也算可宣告的節點 id，標籤當子圖標題（理由：它是外層 builder 的節點；不給宣告的話子圖標題只能是 id）
+  - 暫定：設定檔 schema 在 `contracts/dev/contracts/doc_config.py`，加選填欄位 `node_labels`（接在最後）。單子範圍寫「設定檔 schema」但它不在 `graphdoc/`；v0.5.0、v0.6.0 也是這樣改
+  - 每一層畫自己的「開始」「結束」圓角節點；`Command(goto=)` 的去向（節點的 destinations）畫成一般箭頭，沒有路由函式所以不畫菱形
+  - 驗收 1：`golden/sample_agent_labeled.md`（範例圖，`request:ask_missing` 刻意不宣告）；測試查有宣告名稱、domain 前置、菱形、沒有 classDef／`&nbsp;`／虛線
+  - 驗收 2：`test_unknown_node_id_fails_with_the_id` 用子行程跑 `python -m dev.graphdoc`，結束碼非零、stderr 有那個 id
+  - 驗收 3：`golden/v0.6.0/` 凍結 v0.6.0 的兩份產出；`test_config_without_node_labels_matches_v060_outside_new_section` 拿掉流程圖段後 markdown 逐位元相同、facts JSON 拿掉 `flowchart` 鍵後相同。`git diff` 上 `golden/sample_agent.md` 也只多了流程圖段
+  - 一個節點兩組條件邊畫兩個菱形：`test_two_branch_groups_on_one_node_are_two_diamonds`；跳脫（引號、尖括號、`&`、`#`、`|`、反引號、換行）：`test_mermaid_text_escapes_what_breaks_the_chart`，golden 的範例標籤也含引號、尖括號與換行
+  - 驗收 5：Python 3.11、3.14 各 537 passed、4 skipped；lint-imports 10 kept；mypy 無錯；`pre-commit run --all-files` 綠
+  - 驗收 4 未做：`npx @mermaid-js/mermaid-cli` 渲染被本機權限分類器擋下，等使用者同意
+  - 技術 skill：`python-expert` 在這台載不到（skill 清單與 `~/.claude/skills` 都沒有），照既有程式風格寫
+  - diff 審查：低風險單，不開審查子代理

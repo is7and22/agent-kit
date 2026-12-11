@@ -39,6 +39,7 @@ invariants = "invariants.toml"
 prompts = [{ module = "my_agent.prompts", name = "SYSTEM_PROMPT" }]   # 模組裡的字串常數
 prompt_files = [{ path = "prompts/aide.system.prompt" }]             # dev-prompts 的提示詞檔
 prompt_lock = "../prompts.lock.json"                                  # 選填，文件多印評估狀態
+node_labels = "node_labels.toml"                                      # 選填，流程圖的節點名稱
 non_node_checkpoints = [{ checkpoint = "evaluation", where = "部署前跑 eval 案例" }]
 not_applicable_checkpoints = [
     { checkpoint = "planning", reason = "下一步由路由函式決定，不讓 LLM 規劃" },
@@ -52,7 +53,22 @@ graphdoc --project my_agent.docs:PROJECT --out docs/graph --check --require-decl
 
 ## 產出的段落
 
-人工宣告來源、System Prompt 指紋（不印原文；登記了 `prompt_lock` 時，提示詞檔多印評估狀態，`未評估` 與鎖檔對不上照實寫出）、節點 × 檢查點矩陣（含無法判定的原因、非節點層級的檢查點、沒有宣告的檢查點）、不變量（已知違反、報告、需求覆蓋率）、Slot、Tool 語意與契約、錯誤處理（tool 的錯誤宣告與 graph 外層）、LLM 角色、護欄政策、元件圖、Intent 設定與 Flow 清單、擴充段落、原始 LangGraph 圖。
+人工宣告來源、System Prompt 指紋（不印原文；登記了 `prompt_lock` 時，提示詞檔多印評估狀態，`未評估` 與鎖檔對不上照實寫出）、節點 × 檢查點矩陣（含無法判定的原因、非節點層級的檢查點、沒有宣告的檢查點）、不變量（已知違反、報告、需求覆蓋率）、Slot、Tool 語意與契約、錯誤處理（tool 的錯誤宣告與 graph 外層）、LLM 角色、護欄政策、元件圖、Intent 設定與 Flow 清單、擴充段落、流程圖、原始 LangGraph 圖。
+
+## 流程圖
+
+給人讀的那張圖。節點顯示標籤檔宣告的名稱，條件邊畫成菱形：一個路由函式一個菱形，菱形裡是路由函式名，分支線上是 `@route_labels` 的說明（沒宣告就寫路由鍵，鍵等於目標名時省略）。開始與結束畫成圓角，不帶 LangGraph 的預設樣式。版面交給 Mermaid 自動排。原始 LangGraph 圖照舊留在附錄，除錯用。
+
+```toml
+# my_agent/node_labels.toml：每個圖節點一節，id 用圖上的寫法（flow 內是 flow:node）
+[nodes."request:collect"]
+label = "收集欄位"   # 必填
+domain = "N1"        # 選填：設計節點代號，圖上前置，也原樣進 facts JSON 的 flowchart.labels
+```
+
+- 宣告了圖上沒有的 id：產生器直接報錯並列出那些 id
+- 圖上有而沒宣告的節點顯示 id，列在圖下的「未宣告標籤的節點」；設定了 `node_labels` 時 `--require-declared` 會擋
+- 沒有 `node_labels` 的設定檔照舊可用：流程圖顯示 id，其他段落不變，`--require-declared` 不因標籤擋
 
 ## 「未宣告」與「無法判定」
 

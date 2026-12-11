@@ -197,6 +197,62 @@ flowchart TB
 
 這個範例有 2 個 flow。
 
+## 流程圖
+
+設定檔沒有 `node_labels`，節點顯示節點 id。菱形是路由函式，線上的字是 `@route_labels` 的宣告。
+
+```mermaid
+flowchart TB
+    n0(["開始"])
+    n1["intercept_turn"]
+    n2["intercept_reply"]
+    n3["classify_intent"]
+    n4["confirm_client_tool_calls"]
+    subgraph n5["request"]
+        n6(["開始"])
+        n7["request:collect"]
+        n8["request:ask_missing"]
+        n9["request:confirm"]
+        n10["request:submit"]
+        n11(["結束"])
+        n6 --> n7
+        n8 --> n11
+        n9 --> n10
+        n10 --> n11
+        d0{"route_after_collect"}
+        n7 --> d0
+        d0 -->|"欄位齊了"| n9
+        d0 -->|"還缺欄位"| n8
+    end
+    subgraph n12["chat"]
+        n13(["開始"])
+        n14["chat:reply"]
+        n15(["結束"])
+        n13 --> n14
+        n14 --> n15
+    end
+    n16(["結束"])
+    n0 --> n1
+    n2 --> n16
+    n4 --> n16
+    d1{"route_after_intercept"}
+    n1 --> d1
+    d1 -->|"這句被攔截（例：高風險訊息）"| n2
+    d1 -->|"沒有攔截"| n3
+    d2{"route"}
+    n3 --> d2
+    d2 --> n5
+    d2 --> n12
+    d3{"route_after_flow"}
+    n5 --> d3
+    d3 --> n4
+    d3 --> n16
+    d4{"route_after_flow"}
+    n12 --> d4
+    d4 --> n4
+    d4 --> n16
+```
+
 ## 附錄：原始 LangGraph 圖（xray=1）
 
 ```mermaid

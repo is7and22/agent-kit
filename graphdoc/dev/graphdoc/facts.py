@@ -19,6 +19,7 @@ from dev.contracts.doc_config import GeneratorConfig
 from dev.contracts.graph import flow_names_of
 from dev.contracts.slot import validate_slots
 from dev.contracts.standard_ref import describe_standard
+from dev.graphdoc.flowread import flow_structure, node_ids
 from dev.graphdoc.graphread import bound_tool_objects, compiled_graph, raw_mermaid, read_graph
 from dev.graphdoc.invariants import (
     InvariantContext,
@@ -26,6 +27,7 @@ from dev.graphdoc.invariants import (
     evaluate,
     requirement_coverage,
 )
+from dev.graphdoc.labels import flowchart_facts, load_labels
 from dev.graphdoc.nodes import declared_checkpoints, node_facts, undeclared_nodes
 from dev.graphdoc.project import GraphDocProject, import_ref, load_config, load_invariants
 from dev.graphdoc.text import NONE, fingerprint
@@ -168,7 +170,16 @@ def _sources(project: GraphDocProject, config: GeneratorConfig) -> list[dict[str
     rows += [{"path": f.path, "declares": "提示詞檔"} for f in config.prompt_files]
     if config.prompt_lock:
         rows.append({"path": config.prompt_lock, "declares": "提示詞鎖檔（指紋與評估狀態）"})
+    if config.node_labels:
+        rows.append({"path": config.node_labels, "declares": "節點標籤（流程圖上的名稱與設計節點代號）"})
     return rows
+
+
+def _flowchart(config: GeneratorConfig, base_dir: Path, compiled: Any) -> dict[str, Any]:
+    structure = flow_structure(compiled)
+    ids = node_ids(structure) if structure is not None else []
+    labels = load_labels(base_dir / config.node_labels, ids) if config.node_labels else {}
+    return flowchart_facts(structure, ids, config.node_labels, labels)
 
 
 def collect(project: GraphDocProject) -> dict[str, Any]:
@@ -212,6 +223,7 @@ def collect(project: GraphDocProject) -> dict[str, Any]:
         "guardrails": _guardrails(project),
         "components": _components(agent, nodes, edges),
         "raw_graph": raw_mermaid(compiled),
+        "flowchart": _flowchart(config, base_dir, compiled),
         "intents": _intents(agent),
         "flows": flow_names_of(agent) if has_flows else [],
         "extensions": {s.key: s.collect(agent) for s in project.sections},

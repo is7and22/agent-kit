@@ -124,6 +124,201 @@
       "flows": 2
     }
   },
+  "flowchart": {
+    "graph": {
+      "branches": [
+        {
+          "route": "route_after_intercept",
+          "source": "intercept_turn",
+          "targets": [
+            {
+              "label": "這句被攔截（例：高風險訊息）",
+              "target": "intercept_reply"
+            },
+            {
+              "label": "沒有攔截",
+              "target": "classify_intent"
+            }
+          ]
+        },
+        {
+          "route": "route",
+          "source": "classify_intent",
+          "targets": [
+            {
+              "label": null,
+              "target": "request"
+            },
+            {
+              "label": null,
+              "target": "chat"
+            }
+          ]
+        },
+        {
+          "route": "route_after_flow",
+          "source": "request",
+          "targets": [
+            {
+              "label": null,
+              "target": "confirm_client_tool_calls"
+            },
+            {
+              "label": null,
+              "target": "__end__"
+            }
+          ]
+        },
+        {
+          "route": "route_after_flow",
+          "source": "chat",
+          "targets": [
+            {
+              "label": null,
+              "target": "confirm_client_tool_calls"
+            },
+            {
+              "label": null,
+              "target": "__end__"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "label": null,
+          "source": "__start__",
+          "target": "intercept_turn"
+        },
+        {
+          "label": null,
+          "source": "intercept_reply",
+          "target": "__end__"
+        },
+        {
+          "label": null,
+          "source": "confirm_client_tool_calls",
+          "target": "__end__"
+        }
+      ],
+      "end": "__end__",
+      "nodes": [
+        {
+          "id": "intercept_turn"
+        },
+        {
+          "id": "intercept_reply"
+        },
+        {
+          "id": "classify_intent"
+        },
+        {
+          "id": "confirm_client_tool_calls"
+        },
+        {
+          "graph": {
+            "branches": [
+              {
+                "route": "route_after_collect",
+                "source": "request:collect",
+                "targets": [
+                  {
+                    "label": "欄位齊了",
+                    "target": "request:confirm"
+                  },
+                  {
+                    "label": "還缺欄位",
+                    "target": "request:ask_missing"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "label": null,
+                "source": "request:__start__",
+                "target": "request:collect"
+              },
+              {
+                "label": null,
+                "source": "request:ask_missing",
+                "target": "request:__end__"
+              },
+              {
+                "label": null,
+                "source": "request:confirm",
+                "target": "request:submit"
+              },
+              {
+                "label": null,
+                "source": "request:submit",
+                "target": "request:__end__"
+              }
+            ],
+            "end": "request:__end__",
+            "nodes": [
+              {
+                "id": "request:collect"
+              },
+              {
+                "id": "request:ask_missing"
+              },
+              {
+                "id": "request:confirm"
+              },
+              {
+                "id": "request:submit"
+              }
+            ],
+            "start": "request:__start__"
+          },
+          "id": "request"
+        },
+        {
+          "graph": {
+            "branches": [],
+            "edges": [
+              {
+                "label": null,
+                "source": "chat:__start__",
+                "target": "chat:reply"
+              },
+              {
+                "label": null,
+                "source": "chat:reply",
+                "target": "chat:__end__"
+              }
+            ],
+            "end": "chat:__end__",
+            "nodes": [
+              {
+                "id": "chat:reply"
+              }
+            ],
+            "start": "chat:__start__"
+          },
+          "id": "chat"
+        }
+      ],
+      "start": "__start__"
+    },
+    "labels": {},
+    "labels_file": null,
+    "required": false,
+    "undeclared": [
+      "intercept_turn",
+      "intercept_reply",
+      "classify_intent",
+      "confirm_client_tool_calls",
+      "request",
+      "request:collect",
+      "request:ask_missing",
+      "request:confirm",
+      "request:submit",
+      "chat",
+      "chat:reply"
+    ]
+  },
   "flows": [
     "request",
     "chat"

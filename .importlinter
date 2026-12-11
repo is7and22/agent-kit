@@ -144,8 +144,8 @@ layers =
     cli
     check
     render
-    diagrams
+    diagrams | flowchart
     facts
     nodes | tools | invariants
-    graphread | project
+    graphread | project | flowread | labels
     text

@@ -3,6 +3,8 @@
 prompt 有兩種登記法，可以混用：`[[prompts]]` 指到模組裡的字串常數；`[[prompt_files]]`
 指到提示詞檔（`dev-prompts` 的 `.prompt`），配 `prompt_lock` 時文件多印評估狀態。
 
+`node_labels` 選填，指到節點標籤檔：流程圖的節點顯示宣告的名稱，沒有就顯示節點 id。
+
 設定檔是人寫的宣告。這裡只定形狀與驗證，不讀檔：讀檔（TOML）是產生器的事。驗證
 在載入當下做，登記錯（模組名、檢查點 id 打錯、理由空白）直接 raise，不讓它變成
 文件上一格看似正常的空白。
@@ -84,6 +86,7 @@ _TOP_KEYS = frozenset({
     "title", "prompts", "prompt_files", "prompt_lock", "slots",
     "requirement_doc", "requirement_pattern", "invariants",
     "non_node_checkpoints", "not_applicable_checkpoints", "partial_checkpoints",
+    "node_labels",
 })
 
 
@@ -103,6 +106,8 @@ class GeneratorConfig:
     # 新欄位接在最後：照位置傳參數的既有呼叫不受影響
     prompt_files: tuple[PromptFileRef, ...] = ()
     prompt_lock: str | None = None
+    #: 節點標籤檔（相對於設定檔），流程圖的節點名稱。格式見 `dev.graphdoc.labels`
+    node_labels: str | None = None
 
     def __post_init__(self) -> None:
         if not self.title.strip():
@@ -146,6 +151,7 @@ class GeneratorConfig:
             prompt_files=tuple(PromptFileRef(_text(d, "path", "prompt_files"))
                                for d in _rows(data, "prompt_files")),
             prompt_lock=_optional(data, "prompt_lock"),
+            node_labels=_optional(data, "node_labels"),
             slots=tuple(SlotRef(_text(d, "flow", "slots"), _text(d, "module", "slots"),
                                 _text(d, "name", "slots")) for d in _rows(data, "slots")),
             requirement_doc=_optional(data, "requirement_doc"),
