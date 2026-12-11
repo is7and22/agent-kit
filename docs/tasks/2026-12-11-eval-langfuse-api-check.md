@@ -55,3 +55,49 @@ authorized: 「agent-kit 查 Langfuse API 這個也派」（2026-12-11 16:33，�
 
 ## 進度
 - 16:32 session-window：派出 backend-ak-langfuse-api
+- 16:38 backend-ak-langfuse-api：查完、測試補完，結論如下。3.11 與 3.14 各 546 passed、4 skipped；`pre-commit run --all-files` 綠；lint-imports、mypy 綠
+- 16:38 backend-ak-langfuse-api：暫定：`python-expert` skill 在本機找不到（Skill 工具與 skill 目錄都沒有），照 CLAUDE.md 規則與既有程式風格寫
+- 16:38 backend-ak-langfuse-api：未實打：環境沒有 Langfuse key，單子規定不向人要。以下「Cloud 實際回應」以官方文件為準，沒有自己的回應紀錄
+- 16:38 backend-ak-langfuse-api：風險低，不開 diff 審查子代理（只限中、高級）
+
+### 結論表
+
+SDK 版本會決定 `run_experiment` 打哪個端點，所以分兩欄：本 repo lockfile 鎖的 langfuse 5.3.0，與 `eval/pyproject.toml` 下限允許的 3.4.0～4.18.0（下載 wheel 讀原始碼）。
+
+| 模組 | 呼叫點 | 實際端點 | 狀態 | 來源 |
+|---|---|---|---|---|
+| sync、experiment | `client.get_dataset(name)` | `GET /api/public/v2/datasets/{name}` | 仍可用 | 遷移 FAQ 指 v1 datasets 由 v2 取代，v2 不在移除清單：[deprecated-api-migration](https://langfuse.com/faq/all/deprecated-api-migration)（頁面無日期，2026-12-11 讀）；SDK 3.4.0～5.3.0 都打 v2 |
+| sync、experiment | `get_dataset` 內翻頁取 items、`dataset.items` | `GET /api/public/dataset-items` | 仍可用 | 同上頁：沒有 dataset-items 的棄用；[compatibility](https://langfuse.com/docs/compatibility) 移除清單沒有它（2026-12-11 讀） |
+| sync | `client.create_dataset(...)`（含寫 metadata） | `POST /api/public/v2/datasets` | 仍可用 | 同第一列 |
+| sync | `client.create_dataset_item(id=...)` | `POST /api/public/dataset-items` | 仍可用 | 同第二列 |
+| sync | `dataset.updated_at`、`dataset.metadata` | 上面 GET 的欄位 | 仍可用 | SDK 5.3.0 `DatasetClient` 仍有這兩個屬性 |
+| experiment | `langfuse.api.NotFoundError` | 不打端點 | 仍可用 | SDK 5.3.0 仍匯出 |
+| experiment | `dataset.run_experiment(...)`，SDK 5.x | OTel span 帶 `langfuse.experiment.*`，經 `/api/public/otel`；分數 `POST /api/public/scores`；`GET /api/public/projects` 取 project id | 仍可用，新畫面讀得到 | [Python v4→v5](https://langfuse.com/docs/observability/sdk/upgrade-path/python-v4-to-v5)：v5 runner 改送 span 屬性、不再呼叫 `POST /api/public/dataset-run-items`；SDK 5.3.0 `_client/client.py` `_process_experiment_item` |
+| experiment | `dataset.run_experiment(...)`，SDK 3.4～4.18 | 逐筆 `POST /api/public/dataset-run-items` | 已移除；回報的項目實測寫得進去但新畫面讀不到，文件寫的是移除，兩邊不一致，未實打無法裁定 | [deprecated-api-migration](https://langfuse.com/faq/all/deprecated-api-migration)：Cloud 於 2026-11-16 移除，含 `POST /dataset-run-items`；[experiment-runs-not-visible-v4](https://langfuse.com/faq/all/experiment-runs-not-visible-v4)：沒有 `langfuse.experiment.*` 屬性的 run 新畫面不顯示；SDK 4.18.0 該端點 docstring 寫明「will be removed on November 16, 2026」 |
+| experiment | `result.dataset_run_id`、`result.dataset_run_url` | 不打端點 | SDK 5.x：可用但已是 `experiment_id`、`experiment_url` 的過時別名，發 DeprecationWarning，SDK 下個大版可能拿掉；SDK 4.x：dataset-run-items 失敗時兩者為 `None` | SDK 5.3.0 `experiment.py` `ExperimentResult`；4.18.0 `client.py` 的 `except Exception` 只記 log |
+| （兩模組都沒用） | `GET /api/public/datasets/{name}/runs`、`get_dataset_run(s)`、`delete_dataset_run` | — | 已移除（回報的 410 在此） | [compatibility](https://langfuse.com/docs/compatibility)、v4→v5 升級頁 |
+
+「寫得進去」與「看得到」分開寫：
+- 寫得進去：SDK 4.x 下就算 Cloud 回錯（410 或其他），SDK 吞掉錯誤，模組照樣回 dict、記「建立完成」log，呼叫端看不出失敗。若 Cloud 真如回報收下寫入，回的 URL 指向舊的 `/datasets/{id}/runs/{run}` 頁
+- 看得到：只有 SDK 5.x 寫的 experiment 會出現在新畫面
+
+回報項目指出的 trace 問題，查證屬實：每個 experiment item 連到 SDK 在這次呼叫新建的 trace（根 span `experiment-item-run`，底下是 `experiment-item-task` 與 evaluator span），不是被評的 agent 那一筆。原因是 `task` 只拿 item id 查本地 report，report 裡沒有 agent 的 trace id；SDK 的 `run_experiment` 也沒有參數可以指定既有 trace。文件裡把既有 trace 掛進 experiment 只有一種做法：帶原 trace id、observation id 與精確起訖時間重送 span。取代要等 ClickHouse 合併，沒有時間保證。文件把它定位為補救舊資料，不是常規做法（[experiment-runs-not-visible-v4](https://langfuse.com/faq/all/experiment-runs-not-visible-v4)）。
+
+### 測試釘住的現況
+
+`eval/tests/test_eval_langfuse_cloud_api.py`，真的 SDK client 配 httpx 替身，已移除端點一律回 410：
+- experiment 在 SDK 5.x 不打已移除端點，回傳的 URL 是 `/experiments/results?baseline=`
+- span 帶 `langfuse.experiment.id`、`dataset.id`、`item.id`
+- 每個 item 的 trace 根是 SDK 建的 `experiment-item-run`，沒有 agent span
+- 模組讀的是過時別名，會發 DeprecationWarning
+- SDK 4.x 回傳形狀（`dataset_run_id=None`）下，模組回 dict、不拋錯、不回 `None`
+- sync 的 push、pull、check_drift 只打 v2 datasets 與 dataset-items
+
+`eval/README.md` 加一段「Langfuse Cloud 2026-11-16 之後」。
+
+### 修法選項（不實作，由協調定）
+
+1. 下限升到 langfuse 5，改讀 `experiment_id`、`experiment_url`。改 `eval/pyproject.toml`（`langfuse>=5`）、`langfuse_experiment.py`（回傳鍵名可保留舊名，只換讀的屬性）、對應測試。影響：還在 langfuse 4.x 的引用項目要升 SDK；v4→v5 有破壞性變更（要 Python 3.11 以上、伺服器 v4.59.0 以上、拿掉 dataset run 查詢函式），項目自己有呼叫那些函式的要一起改。回傳鍵名不變的話，呼叫端程式不用動。trace 連不到 agent 的問題不解決
+2. 不動下限，只讓失敗看得見：`dataset_run_id` 是 `None` 時記 warning 並回傳 `None`（跟「dataset 不存在」同一種略過語意）。改 `langfuse_experiment.py` 與測試。影響：引用項目在 4.x 下會從「假成功」變成「略過」，有檢查回傳值的呼叫端行為改變；新畫面仍看不到，只是不再誤報。可以跟選項 1 一起做，讓 1 之前的版本也不誤報
+3. 讓 experiment item 就是 agent 的 trace：跑評估時（`harness.run_all` 逐案呼叫 adapter 那一刻）就在 agent 的 span 上帶 `langfuse.experiment.*` 屬性，不再事後連。改 `harness.py`、`ports.EvalAdapter`（adapter 要能接收 experiment 的 OTel context），`langfuse_experiment.py` 改成只送分數或整個拿掉。影響：公開介面改動，要走契約；每個引用項目的 adapter 要改；`dev.eval` 會開始碰 OTel 屬性名，要決定是否仍守「不依賴 Langfuse」（屬性只是字串，可以不 import langfuse）。代價最高，但是唯一讓 experiment 畫面點進去看到 agent 實際執行過程的做法
+4. 不建議：改用 SDK `run_experiment` 讓 `task` 真的重跑 adapter。trace 會是真的，但每筆案例 LLM 多跑一次，結果也跟本地結果檔不是同一次執行，模組 docstring 已排除這條

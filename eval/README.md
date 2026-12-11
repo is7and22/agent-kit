@@ -15,6 +15,21 @@ Langfuse 相關模組是選用安裝 `dev-eval[langfuse]`。沒裝時 `import de
 模組照常可用，只有 import 那兩個模組會失敗並提示安裝方式。本套件不讀環境變數，
 不自己建 Langfuse client。
 
+### Langfuse Cloud 2026-11-16 之後
+
+Cloud 在這天移除 v3 的 dataset run API（`/api/public/datasets/{name}/runs`、
+`/api/public/dataset-run-items`），experiment 改由 OTel span 上的 `langfuse.experiment.*`
+屬性合成。對兩個模組的影響：
+
+- `langfuse_sync` 只用 v2 datasets 與 dataset-items，不受影響
+- `run_experiment_from_report` 透過 SDK 的 `run_experiment()` 建 experiment。langfuse 5
+  以上走 OTel，新的 experiment 畫面讀得到；4.x 以前寫 `dataset-run-items`，失敗時 SDK
+  只記 log，本函式仍回傳 dict（`dataset_run_id` 是 `None`），看起來像成功。要在
+  Cloud 上用，裝 langfuse 5 以上
+- experiment item 連到的是 SDK 這次新建的 trace，不是當初被評的 agent 那一筆 trace
+
+`eval/tests/test_eval_langfuse_cloud_api.py` 釘住上面幾點。
+
 ## 最小用法
 
 ```python
