@@ -83,3 +83,6 @@ authorized: 「生成的圖可以像（設計圖頁面）這樣工整嗎？是�
   - golden：`sample_agent_labeled` 宣告三個路由判斷，`route_after_flow` 刻意不宣告
   - Python 3.11、3.14 各 540 passed、4 skipped；lint-imports、mypy、`pre-commit run --all-files` 綠
   - 驗收 4 仍待使用者放行渲染
+- 14:29 backend-ak-graphdoc-tidy：驗收 4 完成，使用者放行渲染
+  - mermaid-cli 12.2.0 渲染 `golden/sample_agent_labeled.md` 的流程圖段：![流程圖渲染](2026-12-11-graphdoc-tidy-diagram.png)
+  - 看得到：節點是宣告名稱與 domain 代號、菱形寫宣告的判斷、沒宣告的 `request:ask_missing` 與 `route_after_flow` 照舊顯示 id 與函式名；含引號、尖括號、換行的標籤正確顯示，整張圖沒壞
