@@ -20,6 +20,15 @@ comparator 的結果是多重結構化斷言，這裡只送 `case_passed`（0/1�
 
 這裡不會自動 push。找不到 dataset、或沒有任何 item 對得上本地結果時，記 log 並
 回傳 `None`，不擋呼叫端：Langfuse 是選用的可觀測性層，評估本身不該因此跑不動。
+
+SDK 沒回傳 experiment id 時同樣記 warning 並回傳 `None`，不回傳 id 是 `None` 的 dict，
+免得呼叫端把失敗當成功。
+
+## 需要 langfuse 5 以上
+
+SDK 5 的 `ExperimentResult` 欄位是 `experiment_id`、`experiment_url`；舊名
+`dataset_run_id`、`dataset_run_url` 是會發 DeprecationWarning 的別名。回傳 dict 的
+鍵名維持舊名。
 """
 from __future__ import annotations
 
@@ -45,10 +54,12 @@ def run_experiment_from_report(
     description: str | None = None,
 ) -> dict | None:
     """把 `report["results"]`（`run_all()` 的輸出）連回 `dataset_name` 對應的
-    Langfuse dataset，回傳 `run_name`、`dataset_run_id`、`dataset_run_url`。
+    Langfuse dataset，回傳 `run_name`、`dataset_run_id`、`dataset_run_url`（值取自 SDK 的
+    `experiment_id`、`experiment_url`）。
 
     `client`：呼叫端建好的 Langfuse client；`None` 代表未啟用，直接回傳 `None`。
-    dataset 不存在、或一筆 item 都對不上本地結果時也回傳 `None`（記 log，不擋呼叫端）。
+    dataset 不存在、一筆 item 都對不上本地結果、或 SDK 沒回傳 experiment id 時也回傳
+    `None`（記 warning，不擋呼叫端）。
     """
     if client is None:
         logger.debug("[eval] 沒有注入 Langfuse client，跳過 Experiments 連線")
@@ -98,9 +109,16 @@ def run_experiment_from_report(
         task=task,
         evaluators=[case_passed_evaluator],
     )
-    logger.info(f"[eval] Langfuse Experiments run 建立完成 | {result.dataset_run_url}")
+    if result.experiment_id is None:
+        logger.warning(
+            f"[eval] Langfuse 沒有回傳 experiment id，dataset {dataset_name!r} 的 Experiments "
+            f"連線沒有建立（SDK 已記錄失敗原因），這次不會有 Experiments 紀錄"
+        )
+        return None
+    logger.info(f"[eval] Langfuse Experiments run 建立完成 | {result.experiment_url}")
+    # 鍵名沿用 SDK 4.x 的 dataset_run_*，呼叫端不必改
     return {
         "run_name": result.run_name,
-        "dataset_run_id": result.dataset_run_id,
-        "dataset_run_url": result.dataset_run_url,
+        "dataset_run_id": result.experiment_id,
+        "dataset_run_url": result.experiment_url,
     }

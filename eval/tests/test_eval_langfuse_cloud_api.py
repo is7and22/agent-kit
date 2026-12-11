@@ -167,29 +167,36 @@ def test_experiment_item_trace_is_new_sdk_trace_not_agent_trace(client, spans):
                      "case_passed_evaluator"}
 
 
-def test_experiment_reads_deprecated_result_aliases(client):
-    """模組讀的 `dataset_run_id`、`dataset_run_url` 在 SDK 5 是 `experiment_id`、
-    `experiment_url` 的過時別名，會發 DeprecationWarning；SDK 拿掉別名時這裡會壞。"""
-    with pytest.warns(DeprecationWarning, match="dataset_run_id is deprecated"):
-        run_experiment_from_report(client=client, dataset_name=_DATASET, report=_REPORT, run_name="r")
+def test_experiment_reads_current_result_fields(client):
+    """模組讀 SDK 5 的 `experiment_id`、`experiment_url`，不碰會發 DeprecationWarning 的
+    舊別名 `dataset_run_id`、`dataset_run_url`；SDK 拿掉別名時這裡不受影響。"""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", DeprecationWarning)
+        out = run_experiment_from_report(client=client, dataset_name=_DATASET, report=_REPORT, run_name="r")
+
+    assert out is not None
+    assert not [w for w in caught if "dataset_run_" in str(w.message)]
 
 
-def test_legacy_sdk_swallowed_410_is_reported_as_success():
-    """langfuse 4.x 以前的 `run_experiment()` 逐筆 `POST /api/public/dataset-run-items`；
-    那一步失敗（例如 Cloud 回 410）SDK 只記 error log，回傳的 `dataset_run_id`、
-    `dataset_run_url` 是 `None`。模組不檢查這兩個值，照樣回傳 dict（不是 `None`、
-    不拋錯），呼叫端看起來是成功。這支替身重現 4.x 的回傳形狀。"""
+def test_missing_experiment_id_is_reported_as_skip_not_success(caplog):
+    """上一版釘的現況：langfuse 4.x 的 `run_experiment()` 寫 `dataset-run-items` 失敗（例如
+    Cloud 回 410）時 SDK 只記 error log，回傳的 id、url 是 `None`，模組照樣回傳 dict，
+    呼叫端看起來是成功。現在依賴下限是 langfuse 5，4.x 裝不進來；模組另外檢查
+    `experiment_id`，沒有就記 warning 並回傳 `None`，與「dataset 不存在」同一種略過。"""
     dataset = SimpleNamespace(
         items=[SimpleNamespace(id=i) for i in _ITEM_IDS],
         run_experiment=lambda **kw: SimpleNamespace(
-            run_name=kw["run_name"], dataset_run_id=None, dataset_run_url=None,
+            run_name=kw["run_name"], experiment_id=None, experiment_url=None,
         ),
     )
     client: Any = SimpleNamespace(get_dataset=lambda name: dataset)
 
     out = run_experiment_from_report(client=client, dataset_name=_DATASET, report=_REPORT, run_name="r")
 
-    assert out == {"run_name": "r", "dataset_run_id": None, "dataset_run_url": None}
+    assert out is None
+    assert any(
+        r.levelname == "WARNING" and "沒有回傳 experiment id" in r.getMessage() for r in caplog.records
+    )
 
 
 # ── langfuse_sync ───────────────────────────────────────────────────────────

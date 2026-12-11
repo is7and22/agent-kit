@@ -23,12 +23,30 @@ Cloud 在這天移除 v3 的 dataset run API（`/api/public/datasets/{name}/runs
 
 - `langfuse_sync` 只用 v2 datasets 與 dataset-items，不受影響
 - `run_experiment_from_report` 透過 SDK 的 `run_experiment()` 建 experiment。langfuse 5
-  以上走 OTel，新的 experiment 畫面讀得到；4.x 以前寫 `dataset-run-items`，失敗時 SDK
-  只記 log，本函式仍回傳 dict（`dataset_run_id` 是 `None`），看起來像成功。要在
-  Cloud 上用，裝 langfuse 5 以上
-- experiment item 連到的是 SDK 這次新建的 trace，不是當初被評的 agent 那一筆 trace
+  以上走 OTel，新的 experiment 畫面讀得到；4.x 以前寫 `dataset-run-items`，Cloud 上會
+  失敗。所以 `dev-eval[langfuse]` 的下限是 `langfuse>=5`
+- SDK 沒回傳 experiment id 時，函式記 warning 並回傳 `None`，與「dataset 不存在」同一種
+  略過，不回傳 id 是 `None` 的 dict
+- 已知限制：experiment item 連到的是 SDK 這次新建的 trace，不是當初被評的 agent 那一筆
+  trace；SDK 的 `run_experiment()` 沒有參數可以指定既有 trace
 
 `eval/tests/test_eval_langfuse_cloud_api.py` 釘住上面幾點。
+
+### 從 langfuse 4.x 升上來
+
+`dev-eval[langfuse]` 要求 `langfuse>=5`，還鎖在 4.x 的引用項目要一起升 SDK。
+`run_experiment_from_report` 的參數與回傳鍵名（`run_name`、`dataset_run_id`、
+`dataset_run_url`）不變，呼叫它的程式不用改；值改取自 SDK 5 的 `experiment_id`、
+`experiment_url`。
+
+SDK v4→v5 本身的破壞性變更，項目自己有用到的要一起處理：
+
+- 要 Python 3.11 以上
+- 自架伺服器要 v4.59.0 以上
+- 拿掉 dataset run 的查詢函式（`get_dataset_run`、`get_dataset_runs`、`delete_dataset_run`）
+
+來源：[Langfuse Python SDK v4 → v5 升級說明](https://langfuse.com/docs/observability/sdk/upgrade-path/python-v4-to-v5)、
+[SDK releases](https://github.com/langfuse/langfuse-python/releases)
 
 ## 最小用法
 

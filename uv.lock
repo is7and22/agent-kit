@@ -781,7 +781,7 @@ langfuse = [
 
 [package.metadata]
 requires-dist = [
-    { name = "langfuse", marker = "extra == 'langfuse'", specifier = ">=3.4.0" },
+    { name = "langfuse", marker = "extra == 'langfuse'", specifier = ">=5" },
     { name = "loguru", specifier = ">=0.7.3" },
 ]
 provides-extras = ["langfuse"]

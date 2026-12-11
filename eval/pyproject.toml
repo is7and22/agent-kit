@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-langfuse = ["langfuse>=3.4.0"]
+langfuse = ["langfuse>=5"]
 
 [build-system]
 requires = ["hatchling"]
