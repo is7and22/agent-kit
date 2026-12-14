@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-conversation-record
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-14T08:41:09
 ---
 # 新增對話紀錄與訊號：每一輪的回答、使用者回饋與系統訊號存下來，可以轉成評估案例
 
@@ -82,3 +83,4 @@ authorized: 「存對話要改成通用設計.也要考慮數據飛輪和評估�
 6. Python 3.11 與 3.14 測試綠，`pre-commit run --all-files` 綠
 
 ## 進度
+- 08:41 session-window：派出 backend-ak-conversation-record
