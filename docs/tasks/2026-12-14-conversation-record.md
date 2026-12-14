@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-conversation-record
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-14T08:41:09
+closed_at: 2026-12-14T08:59:13
+closed_sha: 69052d3
 ---
 # 新增對話紀錄與訊號：每一輪的回答、使用者回饋與系統訊號存下來，可以轉成評估案例
 
@@ -97,3 +99,4 @@ authorized: 「存對話要改成通用設計.也要考慮數據飛輪和評估�
   - 暫定：CI 加 Postgres service 與 AGENT_KIT_TEST_PG_URL，否則要資料庫的驗收在 CI 會被跳過。不要就拿掉 ci.yml 那段
   - 沒做：`tests/test_no_business_terms.py` 不掃 `record/`（跟 `trace/`、`prompts/` 一樣沒列）。SQL 的 ORDER BY 會撞到禁用詞 order，要掃得先加例外
   - diff 審查：唯讀子代理（python-expert 本機沒有，照一般 Python 實務審）。修了：租戶或使用者含冒號時紀錄靜默不寫（改成照已知的租戶與使用者核對對話鍵，補測試）；串流被取消的那一輪改成也寫，outcome 記 cancelled；setup 加 advisory lock，避免多副本同時建表互撞；harness 的 import 順序與重複檢查。只寫進文件：verify_token 每輪多驗一次；AST 驗證的假綠情況
+- 08:59 session-window：結案 backend-ak-conversation-record @ 69052d3
