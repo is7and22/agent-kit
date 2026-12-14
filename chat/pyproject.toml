@@ -1,13 +1,14 @@
 [project]
 name = "dev-chat"
 version = "0.1.0"
-description = "LangGraph 對話層：AG-UI 端點、interrupt 與 resume、意圖路由、flow 建構器"
+description = "LangGraph 對話層：AG-UI 端點、interrupt 與 resume、意圖路由、flow 建構器、對話紀錄的掛點"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "dev-prompts",
     "dev-contracts",
+    "dev-record",
     "ag-ui-protocol>=1.0.0",
     "fastapi>=0.117.1",
     "langchain-core>=1.0.0",
@@ -21,6 +22,7 @@ dependencies = [
 [tool.uv.sources]
 dev-prompts = { workspace = true }
 dev-contracts = { workspace = true }
+dev-record = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

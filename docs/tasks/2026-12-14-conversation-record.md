@@ -84,3 +84,4 @@ authorized: 「存對話要改成通用設計.也要考慮數據飛輪和評估�
 
 ## 進度
 - 08:41 session-window：派出 backend-ak-conversation-record
+- 08:43 backend-ak-conversation-record：開工。技術 skill `python-expert` 在本機與 dave 都找不到（Skill 清單與 ~/.claude/skills 都沒有），照既有程式風格寫；測試用自起的 Postgres 容器（AGENT_KIT_TEST_PG_URL）

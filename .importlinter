@@ -7,6 +7,7 @@ root_packages =
     dev.graphdoc
     dev.infra
     dev.prompts
+    dev.record
     dev.trace
 include_external_packages = True
 
@@ -21,6 +22,7 @@ source_modules =
     dev.graphdoc
     dev.infra
     dev.prompts
+    dev.record
     dev.trace
 forbidden_modules =
     ts
@@ -38,6 +40,7 @@ forbidden_modules =
     dev.graphdoc
     dev.infra
     dev.prompts
+    dev.record
 
 # 機制層不依賴轉接層：外部資源一律由組裝根注入
 [importlinter:contract:chat-not-infra]
@@ -62,6 +65,7 @@ forbidden_modules =
     dev.eval
     dev.graphdoc
     dev.infra
+    dev.record
 
 [importlinter:contract:eval-is-leaf]
 name = dev.eval 不依賴其他子套件
@@ -74,6 +78,7 @@ forbidden_modules =
     dev.graphdoc
     dev.infra
     dev.prompts
+    dev.record
 
 [importlinter:contract:infra-not-chat]
 name = dev.infra 不依賴 dev.chat、dev.eval 與 dev.graphdoc
@@ -84,6 +89,22 @@ forbidden_modules =
     dev.chat
     dev.eval
     dev.graphdoc
+
+# 對話紀錄是資料層：型別、存取介面與 Postgres 實作。chat 依賴它（每一輪結束寫回答），
+# 它不依賴任何子套件；eval 讀已收案例時只認純 dict，也不 import 它
+[importlinter:contract:record-is-leaf]
+name = dev.record 不依賴其他子套件
+type = forbidden
+source_modules =
+    dev.record
+forbidden_modules =
+    dev.chat
+    dev.contracts
+    dev.eval
+    dev.graphdoc
+    dev.infra
+    dev.prompts
+    dev.trace
 
 # trace 摘要是唯讀的開發工具：只查 OpenObserve 的 HTTP API，不依賴任何子套件
 # （graphdoc 的標籤檔只讀格式，不 import graphdoc，免得帶進 langgraph）
@@ -99,6 +120,7 @@ forbidden_modules =
     dev.graphdoc
     dev.infra
     dev.prompts
+    dev.record
 
 # 追蹤由呼叫端注入 callbacks；子套件不得直接依賴追蹤套件。
 # dev.eval.langfuse_sync / langfuse_experiment 是選用安裝 [langfuse] 的模組，例外
@@ -112,6 +134,7 @@ source_modules =
     dev.infra
     dev.eval
     dev.prompts
+    dev.record
     dev.trace
 forbidden_modules =
     langfuse

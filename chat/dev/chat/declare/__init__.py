@@ -29,6 +29,7 @@
 | `@domain_tool(effect=…)` | 每個 tool | 這個 tool 的副作用類別 | `TypeError`，tool 定義直接失敗 |
 | `@text_reply_node` | 不呼叫 LLM 的樣板回覆節點 | 這個節點的 AIMessage 要由 SSE 層手動發 | 該節點回覆**靜默不送給使用者** |
 | `@llm_reply_node` | 呼叫 LLM 且輸出給使用者看的節點 | 這個節點的 token stream 要串給使用者 | 回覆不送出；**不貼才是安全的預設**，見該模組 |
+| `@flywheel_signal(子類…)` | 會送出系統訊號的節點 | 這個節點可能送出哪幾種系統訊號 | 送出的子類未宣告或宣告了沒送出：`check_flywheel_signals` 紅 |
 | `GraphIntrospectable` | agent 類別（結構性符合即可） | 圖的中立描述（節點、邊、flow 名） | 文件產生器降級 |
 | `FlowGraphs` | agent 類別（結構性符合即可） | 各 flow 與整張的已編譯 LangGraph 圖 | 文件產生器不畫元件圖；agent 本身是已編譯圖時仍畫原始圖 |
 
@@ -52,6 +53,12 @@ from dev.contracts import (
     implements,
 )
 from dev.contracts import Effect, domain_tool
+from dev.chat.declare.flywheel_signal import (
+    assert_flywheel_signals,
+    check_flywheel_signals,
+    emit_flywheel_signal,
+    flywheel_signal,
+)
 from dev.chat.declare.graph_introspection import FlowGraphs, GraphIntrospectable
 from dev.chat.declare.llm_reply import (
     collect_llm_reply_nodes,
@@ -79,6 +86,11 @@ __all__ = [
     # llm_reply —— 宣告 LLM token stream 要給使用者看的節點（白名單，fail closed）
     "collect_llm_reply_nodes",
     "llm_reply_node",
+    # flywheel_signal —— 宣告節點會送出的系統訊號子類，與「宣告了卻沒送出」的驗證
+    "assert_flywheel_signals",
+    "check_flywheel_signals",
+    "emit_flywheel_signal",
+    "flywheel_signal",
     # graph_introspection —— 宣告 agent 對稽核產生器的介面
     "FlowGraphs",
     "GraphIntrospectable",

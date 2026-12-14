@@ -1,0 +1,394 @@
+"""對話紀錄接到 AG-UI 端點：每一輪結束自動寫回答，收使用者回饋，查自己的過去對話。
+
+紀錄存在哪裡、表長什麼樣在 `dev.record`；這裡只負責「什麼時候寫、寫什麼」。
+
+## 接法
+
+不改 `build_copilot_router` 的參數：把 `get_agent` 包一層，再多掛一條 router。
+
+    store = app.state.record_store        # dev.record.postgres.open_postgres_record_store 開的
+    app.include_router(
+        build_copilot_router(
+            get_agent=record_turns(
+                lambda r: r.app.state.agent,
+                store=lambda r: r.app.state.record_store,
+                version=AgentVersion(graph=GIT_SHA, prompt=PROMPT_SHA),
+                verify_token=verify,
+                trace_id_of=current_trace_id,
+            ),
+            verify_token=verify,
+            agent_id="assistant",
+        ),
+        prefix="/agui",
+    )
+    app.include_router(
+        build_record_router(store=lambda r: r.app.state.record_store, verify_token=verify, agent_ids=["assistant"]),
+        prefix="/agui",
+    )
+
+## 每一輪結束寫一筆
+
+包過的 agent 照原樣把事件往下送，同時收集這一輪的文字與工具呼叫。看到終結事件
+（`done`、`interrupt`、`error`）時，先寫回答與這一輪節點送出的系統訊號，再多送一個
+`answer_recorded` 事件（AG-UI 的 `CUSTOM`，`value={"answerId": ...}`），最後才送終結事件。
+前端拿這個 id 送回饋。來源沒送終結事件就結束時，在結束處補寫一筆，`outcome` 記
+`incomplete`。
+
+寫入失敗不中斷對話：記 error log，這一輪照常結束，只是不送 `answer_recorded`。
+客戶端中途斷線（串流被取消）的那一輪不寫。
+
+## 角色與 trace id 在請求當下取
+
+`astream_events` 一被呼叫就取角色與 trace id，不等串流開始：那時還在請求的處理流程裡，
+追蹤套件的 context（例如目前的 span）還在。角色取不到（`role_of` 回空）這一輪就不寫，記
+error log：沒有角色的紀錄說不出行為者當時有沒有權限。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Callable, Collection, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from loguru import logger
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from dev.chat.agui import namespaced_thread_id
+from dev.chat.declare.flywheel_signal import PendingSignal, collect_pending_signals
+from dev.record import Actor, AgentVersion, Answer, NewAnswer, RecordStore, SignalKind, TurnKind
+
+if TYPE_CHECKING:
+    from dev.chat.agui import ChatAgent
+
+ANSWER_RECORDED_EVENT = "answer_recorded"
+SYSTEM_ROLE = "system"
+
+_TERMINAL = frozenset({"done", "interrupt", "error"})
+
+StoreGetter = Callable[[Request], RecordStore]
+VerifyToken = Callable[[Request], dict[str, Any]]
+RoleOf = Callable[[Mapping[str, Any]], str | None]
+
+
+def role_from_identity(identity: Mapping[str, Any]) -> str | None:
+    """預設的 `role_of`：取已驗身分的 `role`。"""
+    role = identity.get("role")
+    return str(role) if role else None
+
+
+def record_turns(
+    get_agent: Callable[[Request], ChatAgent],
+    *,
+    store: StoreGetter,
+    version: AgentVersion,
+    verify_token: VerifyToken,
+    trace_id_of: Callable[[Request], str | None],
+    role_of: RoleOf = role_from_identity,
+) -> Callable[[Request], ChatAgent]:
+    """包 `get_agent`：回傳的 agent 每一輪結束自動寫一筆回答。見模組 docstring。
+
+    - `store(request)`：回 `dev.record.RecordStore`
+    - `version`：這個 agent 目前的 graph 與提示詞版本
+    - `verify_token(request)`：與 `build_copilot_router` 同一支，用來取角色
+    - `trace_id_of(request)`：這一輪的 trace id，取不到回 `None`
+    - `role_of(identity)`：從已驗身分取角色，預設讀 `identity["role"]`
+    """
+
+    def wrapped(request: Request) -> ChatAgent:
+        return _RecordingAgent(
+            get_agent(request),
+            _TurnRecorder(
+                request=request,
+                store=store(request),
+                version=version,
+                verify_token=verify_token,
+                trace_id_of=trace_id_of,
+                role_of=role_of,
+            ),
+        )
+
+    return wrapped
+
+
+@dataclass
+class _Turn:
+    conversation_key: str
+    client_thread_id: str
+    actor: Actor
+    trace_id: str | None
+    turn_kind: TurnKind
+    question: str
+
+
+@dataclass
+class _TurnRecorder:
+    request: Request
+    store: RecordStore
+    version: AgentVersion
+    verify_token: VerifyToken
+    trace_id_of: Callable[[Request], str | None]
+    role_of: RoleOf
+
+    def start(self, kwargs: Mapping[str, Any], turn_kind: TurnKind, question: str) -> _Turn | None:
+        """請求當下取齊這一輪的身分欄位；取不到就回 `None`，這一輪不寫。"""
+        try:
+            role = self.role_of(self.verify_token(self.request))
+            trace_id = self.trace_id_of(self.request)
+        except Exception:  # noqa: BLE001 — 注入的函式失敗不能中斷對話
+            logger.exception("[record] 取角色或 trace id 失敗，這一輪不寫紀錄")
+            return None
+        user_id = kwargs.get("user_id")
+        conversation_key = kwargs.get("thread_id")
+        if not role or not user_id or not conversation_key:
+            logger.error(
+                "[record] 缺角色、使用者或對話鍵，這一輪不寫紀錄 | role={} | user={} | thread={}",
+                role,
+                user_id,
+                conversation_key,
+            )
+            return None
+        return _Turn(
+            conversation_key=str(conversation_key),
+            client_thread_id=str(kwargs.get("binding_ref") or ""),
+            actor=Actor(user_id=str(user_id), role=str(role)),
+            trace_id=trace_id,
+            turn_kind=turn_kind,
+            question=question,
+        )
+
+    async def run(self, source: AsyncIterator[dict[str, Any]], turn: _Turn | None) -> AsyncIterator[dict[str, Any]]:
+        if turn is None:
+            async for ev in source:
+                yield ev
+            return
+
+        texts: list[str] = []
+        tools: list[dict[str, Any]] = []
+        written = False
+        with collect_pending_signals() as pending:
+            try:
+                async for ev in source:
+                    name = ev.get("event")
+                    if name in _TERMINAL and not written:
+                        written = True
+                        answer_id = await self._write(turn, texts, tools, str(name), pending)
+                        if answer_id is not None:
+                            yield _recorded_event(answer_id)
+                    else:
+                        _observe(ev, texts, tools)
+                    yield ev
+            except Exception:
+                if not written:
+                    written = True
+                    await self._write(turn, texts, tools, "error", pending)
+                raise
+            if not written:
+                answer_id = await self._write(turn, texts, tools, "incomplete", pending)
+                if answer_id is not None:
+                    yield _recorded_event(answer_id)
+
+    async def _write(
+        self,
+        turn: _Turn,
+        texts: list[str],
+        tools: list[dict[str, Any]],
+        outcome: str,
+        pending: list[PendingSignal],
+    ) -> str | None:
+        try:
+            answer = await self.store.add_answer(
+                NewAnswer(
+                    conversation_key=turn.conversation_key,
+                    client_thread_id=turn.client_thread_id,
+                    actor=turn.actor,
+                    version=self.version,
+                    trace_id=turn.trace_id,
+                    turn_kind=turn.turn_kind,
+                    question=turn.question,
+                    answer="".join(texts),
+                    tool_calls=tuple(tools),
+                    outcome=outcome,
+                )
+            )
+        except Exception:  # noqa: BLE001 — 紀錄寫不進去不能讓使用者這一輪失敗
+            logger.exception("[record] 回答寫入失敗 | thread={}", turn.conversation_key)
+            return None
+        for signal in list(pending):
+            try:
+                await self.store.add_signal(
+                    answer.answer_id,
+                    SignalKind.SYSTEM,
+                    Actor(user_id=f"node:{signal.node}", role=SYSTEM_ROLE),
+                    subtype=signal.subtype,
+                    note=signal.note,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("[record] 系統訊號寫入失敗 | answer={} | subtype={}", answer.answer_id, signal.subtype)
+        pending.clear()
+        return answer.answer_id
+
+
+class _RecordingAgent:
+    """把事件原樣往下送、順便記錄的 agent。其他屬性（`pending_interrupts` 等）轉給原 agent。"""
+
+    def __init__(self, inner: ChatAgent, recorder: _TurnRecorder) -> None:
+        self._inner = inner
+        self._recorder = recorder
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def astream_events(self, message: str | None = None, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        if message:
+            kind = TurnKind.MESSAGE
+        elif kwargs.get("tool_results"):
+            kind = TurnKind.TOOL_RESULTS
+        else:
+            kind = TurnKind.AGENT_INITIATED
+        turn = self._recorder.start(kwargs, kind, message or "")
+        return self._recorder.run(self._inner.astream_events(message=message, **kwargs), turn)
+
+    def aresume_events(self, decision: object, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        question = json.dumps(decision, ensure_ascii=False, default=str)
+        turn = self._recorder.start(kwargs, TurnKind.RESUME, question)
+        return self._recorder.run(self._inner.aresume_events(decision=decision, **kwargs), turn)
+
+
+def _recorded_event(answer_id: str) -> dict[str, Any]:
+    return {"event": ANSWER_RECORDED_EVENT, "data": json.dumps({"answerId": answer_id})}
+
+
+def _observe(ev: Mapping[str, Any], texts: list[str], tools: list[dict[str, Any]]) -> None:
+    """收這一輪的文字與工具呼叫摘要（名稱與狀態，不收參數與結果）。"""
+    name = ev.get("event")
+    if name not in ("text", "tool", "client_tool_call"):
+        return
+    try:
+        data = json.loads(ev.get("data") or "{}")
+    except (TypeError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    if name == "text":
+        chunk = data.get("chunk")
+        if chunk:
+            texts.append(str(chunk))
+    elif name == "tool":
+        tool, status = str(data.get("name") or ""), str(data.get("status") or "")
+        for entry in reversed(tools):
+            if entry["name"] == tool and entry.get("status") == "running" and status == "done":
+                entry["status"] = "done"
+                return
+        tools.append({"name": tool, "status": status})
+    else:
+        tools.append({"name": str(data.get("name") or ""), "status": "client"})
+
+
+# ── 回饋與查詢端點 ──────────────────────────────────────────────────
+
+
+class FeedbackBody(BaseModel):
+    """`POST /agent/{id}/feedback` 的 body。系統訊號不走這裡，由節點送。"""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    answer_id: str = Field(alias="answerId", min_length=1)
+    kind: Literal["thumbs_down", "regenerate"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+def build_record_router(
+    *,
+    store: StoreGetter,
+    verify_token: VerifyToken,
+    agent_ids: Collection[str],
+    role_of: RoleOf = role_from_identity,
+    rate_limit: Callable[[Any], Any] | None = None,  # slowapi 的 limit 裝飾器沒有標型別
+) -> APIRouter:
+    """使用者自己的回饋與對話查詢。只碰呼叫者自己的資料。
+
+    - `POST /agent/{id}/feedback`：`{answerId, kind: "thumbs_down"|"regenerate", note?}`，
+      回 `{signalId}`。回答不是呼叫者的、或不屬於這個 agent，一律 404（不透露存不存在）
+    - `GET /agent/{id}/conversations`：呼叫者在這個 agent 的對話列表，給「過去的對話」
+    - `GET /agent/{id}/answers?threadId=`：呼叫者某段對話的回答（含 `answerId`），給接回
+      對話時替舊回答掛回饋按鈕。訊息原文仍由 `/history` 從 checkpointer 讀
+
+    看別人的對話、待確認佇列、轉評估案例是管理端的事，誰能做由項目決定，不在這裡開；
+    項目直接用 `RecordStore`，看別人的對話時呼叫 `record_access` 留紀錄。
+    """
+    known = frozenset(agent_ids)
+    if not known:
+        raise ValueError("agent_ids 不得空")
+    router = APIRouter()
+
+    def caller(request: Request, agent_id: str) -> tuple[str, str, Actor]:
+        identity = verify_token(request)
+        if agent_id not in known:
+            raise HTTPException(status_code=404, detail=f"Unknown agent: {agent_id}")
+        tenant, user = identity.get("tenant_id"), identity.get("user_id")
+        if not tenant or not user:
+            raise HTTPException(status_code=401, detail="identity lacks tenant or user")
+        role = role_of(identity)
+        if not role:
+            raise HTTPException(status_code=403, detail="identity lacks role")
+        return str(tenant), str(user), Actor(user_id=str(user), role=role)
+
+    async def feedback(request: Request, requested_agent_id: str) -> dict[str, Any]:
+        tenant, user, actor = caller(request, requested_agent_id)
+        # body 自己解析、不寫成參數標註：rate_limit 包過的 wrapper 讓 FastAPI 解析不到字串標註
+        try:
+            body = FeedbackBody.model_validate(await request.json())
+        except (ValueError, ValidationError) as e:
+            raise HTTPException(status_code=422, detail="invalid feedback body") from e
+        records = store(request)
+        answer = await records.get_answer(body.answer_id)
+        if answer is None or (answer.agent, answer.tenant_id, answer.user_id) != (requested_agent_id, tenant, user):
+            raise HTTPException(status_code=404, detail="answer not found")
+        signal = await records.add_signal(answer.answer_id, SignalKind(body.kind), actor, note=body.note)
+        return {"signalId": signal.signal_id}
+
+    async def conversations(request: Request, requested_agent_id: str, limit: int = 50) -> dict[str, Any]:
+        tenant, user, _ = caller(request, requested_agent_id)
+        rows = await store(request).conversations(
+            user, agent=requested_agent_id, tenant_id=tenant, limit=max(1, min(limit, 200))
+        )
+        return {
+            "conversations": [
+                {
+                    "threadId": c.client_thread_id,
+                    "firstQuestion": c.first_question,
+                    "answerCount": c.answer_count,
+                    "startedAt": c.started_at.isoformat(),
+                    "lastAt": c.last_at.isoformat(),
+                }
+                for c in rows
+            ]
+        }
+
+    async def answers(request: Request, requested_agent_id: str, threadId: str = "") -> dict[str, Any]:  # noqa: N803 — 查詢參數名是線材格式
+        tenant, user, _ = caller(request, requested_agent_id)
+        if not threadId:
+            raise HTTPException(status_code=422, detail="threadId is required")
+        key = namespaced_thread_id(requested_agent_id, tenant, user, threadId)
+        rows = await store(request).answers_of(key)
+        return {"threadId": threadId, "answers": [_answer_wire(a) for a in rows]}
+
+    feedback_endpoint: Callable[..., Any] = rate_limit(feedback) if rate_limit is not None else feedback
+    router.add_api_route(
+        "/agent/{requested_agent_id}/feedback", feedback_endpoint, methods=["POST"], response_model=None
+    )
+    router.add_api_route("/agent/{requested_agent_id}/conversations", conversations, methods=["GET"])
+    router.add_api_route("/agent/{requested_agent_id}/answers", answers, methods=["GET"])
+    return router
+
+
+def _answer_wire(a: Answer) -> dict[str, Any]:
+    return {
+        "answerId": a.answer_id,
+        "question": a.question,
+        "answer": a.answer,
+        "outcome": a.outcome,
+        "createdAt": a.created_at.isoformat(),
+    }

@@ -19,6 +19,7 @@ members = [
     "dev-graphdoc",
     "dev-infra",
     "dev-prompts",
+    "dev-record",
     "dev-trace",
 ]
 
@@ -45,6 +46,7 @@ dependencies = [
     { name = "dev-graphdoc" },
     { name = "dev-infra", extra = ["google", "mcp"] },
     { name = "dev-prompts" },
+    { name = "dev-record", extra = ["postgres"] },
 ]
 
 [package.dev-dependencies]
@@ -66,6 +68,7 @@ requires-dist = [
     { name = "dev-graphdoc", editable = "graphdoc" },
     { name = "dev-infra", extras = ["google", "mcp"], editable = "infra" },
     { name = "dev-prompts", editable = "prompts" },
+    { name = "dev-record", extras = ["postgres"], editable = "record" },
 ]
 
 [package.metadata.requires-dev]
@@ -735,6 +738,7 @@ dependencies = [
     { name = "ag-ui-protocol" },
     { name = "dev-contracts" },
     { name = "dev-prompts" },
+    { name = "dev-record" },
     { name = "fastapi" },
     { name = "langchain-core" },
     { name = "langgraph" },
@@ -749,6 +753,7 @@ requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=1.0.0" },
     { name = "dev-contracts", editable = "contracts" },
     { name = "dev-prompts", editable = "prompts" },
+    { name = "dev-record", editable = "record" },
     { name = "fastapi", specifier = ">=0.117.1" },
     { name = "langchain-core", specifier = ">=1.0.0" },
     { name = "langgraph", specifier = ">=1.0.0" },
@@ -870,6 +875,24 @@ requires-dist = [
     { name = "langchain-core", specifier = ">=1.0.0" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
+
+[[package]]
+name = "dev-record"
+version = "0.1.0"
+source = { editable = "record" }
+
+[package.optional-dependencies]
+postgres = [
+    { name = "psycopg", extra = ["binary"] },
+    { name = "psycopg-pool" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.1.0" },
+    { name = "psycopg-pool", marker = "extra == 'postgres'", specifier = ">=3.2.0" },
+]
+provides-extras = ["postgres"]
 
 [[package]]
 name = "dev-trace"

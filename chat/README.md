@@ -11,6 +11,7 @@ LangGraph 對話 agent 的共用機制層：AG-UI 端點與事件轉換、interr
 |---|---|
 | `IntentRouter(...)` | `flows`、`default_flow`、`checkpointer`（必填）、`intent_classifier`、`callbacks` |
 | `build_copilot_router(...)` | `get_agent`、`verify_token`、`agent_id`、`get_checkpointer`、`callbacks` |
+| `record_turns(...)`、`build_record_router(...)` | `dev.record.RecordStore`（`store(request)`）、`verify_token`、`version`、`trace_id_of`，見「對話紀錄與訊號」 |
 | `LLMIntentClassifier(...)` | `llm`（要有 `with_config`：trace 靠它帶 kit 提示詞 `chat.intent_classifier` 的指紋） |
 | `build_react_subgraph(...)` | `llm`、`tools`、`system_prompt`（字串，或 `dev.prompts` 載入的提示詞；後者 trace 帶 `prompt.name`、`prompt.sha`） |
 
@@ -90,6 +91,68 @@ build_copilot_router(..., error_message=error_message)
 ```
 
 回字串就用它，回 `None` 用固定文字；這個函式自己丟例外時也退回固定文字。flow 裡丟的例外會先被 `IntentRouter` 接住，只剩訊息字串，所以這裡收到的是包了那個字串的 `RuntimeError`，原本的例外型別拿不到。要給使用者看特定文字，請在 flow 裡就把例外訊息寫成那段文字，再在這裡判斷要不要放行。`ResumeRejected` 從 `dev.chat.agui` import。
+
+## 對話紀錄與訊號
+
+每一輪的回答、使用者回饋、系統訊號寫進 `dev-record`（表與查詢見 `record/README.md`）。`build_copilot_router` 的參數不變，接法是包 `get_agent`、多掛一條 router：
+
+```python
+from dev.chat.record import build_record_router, record_turns
+from dev.record import AgentVersion
+
+app.include_router(
+    build_copilot_router(
+        get_agent=record_turns(
+            lambda r: r.app.state.agent,
+            store=lambda r: r.app.state.record_store,
+            version=AgentVersion(graph=GRAPH_VERSION, prompt=PROMPT_SHA),
+            verify_token=verify,
+            trace_id_of=current_trace_id,   # 取不到回 None
+        ),
+        verify_token=verify,
+        agent_id="assistant",
+    ),
+    prefix="/agui",
+)
+app.include_router(
+    build_record_router(store=lambda r: r.app.state.record_store, verify_token=verify, agent_ids=["assistant"]),
+    prefix="/agui",
+)
+```
+
+- 角色預設讀已驗身分的 `role`，別的位置用 `role_of=` 換。取不到角色的那一輪不寫，記 error log
+- 每一輪看到終結事件（`done`、`interrupt`、`error`）時先寫回答，再送 `CUSTOM` 事件 `answer_recorded`（`value={"answerId": ...}`），最後才送 `RUN_FINISHED`。前端拿 `answerId` 送回饋
+- 寫入失敗不中斷對話，只記 error log、不送 `answer_recorded`。客戶端中途斷線的那一輪不寫
+
+`build_record_router` 的三條路徑都只碰呼叫者自己的資料：
+
+| 路徑 | 做什麼 |
+|---|---|
+| `POST /agent/{id}/feedback` | `{answerId, kind: "thumbs_down"\|"regenerate", note?}`，回 `{signalId}`。不是自己的回答一律 404 |
+| `GET /agent/{id}/conversations` | 自己在這個 agent 的對話列表，給「過去的對話」 |
+| `GET /agent/{id}/answers?threadId=` | 自己某段對話的回答與 `answerId`，給接回對話時替舊回答掛回饋按鈕。訊息原文照舊從 `/history` 讀 |
+
+待確認佇列、轉評估案例、看別人的對話是管理端的事，誰能做由項目決定，本套件不開路徑。項目直接用 `RecordStore`，看別人的對話前呼叫 `record_access` 留紀錄。
+
+### 系統訊號：`@flywheel_signal`
+
+節點判斷「這一輪可疑」時送系統訊號，跟倒讚一起進待確認佇列。子類由項目宣告在節點上：
+
+```python
+from dev.chat.declare import emit_flywheel_signal, flywheel_signal
+
+
+@flywheel_signal("empty_result")
+async def search(state):
+    rows = await run_query(state)
+    if not rows:
+        emit_flywheel_signal("empty_result", note="查無資料")
+    ...
+```
+
+`assert_flywheel_signals(graph)` 讀帶宣告的節點原始碼（AST），宣告了卻沒有對應的 `emit_flywheel_signal("<子類>")`、送了未宣告的子類、子類不是字串字面值，都會紅。放在組裝根或測試裡。選 AST 而不是執行時檢查，是因為系統訊號本來就有條件才送，執行時分不出「這次條件沒成立」與「根本沒接上」。所以送出呼叫要寫在節點本體、子類寫字面值。
+
+送出的訊號先放在這一輪的暫存裡，`record_turns` 寫完回答後才連到那筆回答寫入。沒接 `record_turns` 時送出不會出錯，訊號直接丟掉。
 
 ## 圖的描述介面
 

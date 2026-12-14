@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from typing import Any
 from datetime import datetime, UTC
 from pathlib import Path
 
@@ -60,7 +61,25 @@ async def run_all(
     """
     check_extra_events(extra_events)
     data = load_cases(cases_path)
+    return await run_cases(
+        data, adapter, cases_file=cases_path.name, verbose=verbose, extra_events=extra_events
+    )
 
+
+async def run_cases(
+    data: Mapping[str, Any],
+    adapter: EvalAdapter,
+    *,
+    cases_file: str,
+    verbose: bool = False,
+    extra_events: Mapping[str, str] | None = None,
+) -> dict:
+    """跑已經讀進來的案例集（`{"version", "items"}`），其餘同 `run_all`。
+
+    案例不在檔案裡時用這支，例如 `dev.eval.recorded.load_recorded_cases` 讀出來的
+    已收案例。`cases_file` 是報告裡記的來源名稱。
+    """
+    check_extra_events(extra_events)
     results = []
     for case in data["items"]:
         observations = await adapter.run_case(case, verbose=verbose)
@@ -98,7 +117,7 @@ async def run_all(
     n_pass = sum(1 for r in regression_results if r["passed"])
     return {
         "run_at": datetime.now(UTC).isoformat(),
-        "cases_file": cases_path.name,
+        "cases_file": cases_file,
         "cases_version": data.get("version"),
         "summary": {
             "total": len(regression_results),

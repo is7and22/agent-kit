@@ -6,16 +6,17 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 
 ## 收什麼
 
-整個 repo 一個版本號，底下是七個子套件，import 前綴都是 `dev`（命名空間套件）：
+整個 repo 一個版本號，底下是八個子套件，import 前綴都是 `dev`（命名空間套件）：
 
 | 子套件 | import | 內容 |
 |---|---|---|
-| `chat/` | `dev.chat` | AG-UI 端點、事件轉換、interrupt 與 resume、對話歷史、thread_id、狀態基底、意圖路由、flow 建構器 |
+| `chat/` | `dev.chat` | AG-UI 端點、事件轉換、interrupt 與 resume、對話歷史、thread_id、狀態基底、意圖路由、flow 建構器、對話紀錄的掛點與回饋端點 |
 | `contracts/` | `dev.contracts` | 節點與工具的宣告詞彙 |
 | `eval/` | `dev.eval` | 評估機制；Langfuse 同步是選用安裝 `[langfuse]` |
 | `graphdoc/` | `dev.graphdoc` | 由宣告產生 agent 說明文件的命令列工具，`--check` 比對文件與程式有沒有分岔 |
 | `prompts/` | `dev.prompts` | 提示詞成檔、指紋、trace metadata、鎖檔，與推主幹前檢查的命令列 `dev-prompts`（含給項目用的 pre-push hook） |
 | `infra/` | `dev.infra` | JWT 驗證、checkpointer、LLM 建構、MCP client、log 接線，以及照環境變數組好這幾樣的自動配置層 |
+| `record/` | `dev.record` | 對話紀錄與訊號：每一輪的回答、使用者回饋、系統訊號、評估案例，只增不改；Postgres 實作是選用安裝 `[postgres]` |
 | `trace/` | `dev.trace` | 開發用：問 agent 一句之後，從 OpenObserve 印一份固定格式的摘要（節點、模型呼叫與 token、工具、錯誤、耗時），命令列 `dev-trace`。唯讀、不呼叫 LLM |
 
 共用層不自己取外部資源，也不依賴任何追蹤套件：LLM、checkpointer、callbacks 都由項目的組裝根注入。整個 repo 只有 `dev.infra.autoconfig` 讀環境變數，它照約定的變數名替組裝根把五樣組好；不用它的項目照舊自己組。
@@ -34,7 +35,7 @@ dependencies = [
 ]
 ```
 
-子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-prompts`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-prompts`；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-prompts`、`dev-trace` 不依賴其他子套件。
+子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-prompts`、`dev-record`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-prompts`；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-prompts`、`dev-record`、`dev-trace` 不依賴其他子套件。
 
 連不到 GitHub 的環境先在能連的地方打成 wheel 帶進去。
 
@@ -46,7 +47,7 @@ dependencies = [
 
 ## 開發
 
-uv workspace，七個子套件各自是一個發行套件。
+uv workspace，八個子套件各自是一個發行套件。要 Postgres 的測試讀 `AGENT_KIT_TEST_PG_URL`（可建資料庫的帳號），沒設就跳過；CI 起一個 Postgres 跑它們。
 
 ```sh
 uv sync
@@ -72,6 +73,10 @@ pre-commit run --all-files
 改了提示詞要推主幹時二選一：`dev-prompts eval <名稱>` 跑評估，或 `dev-prompts accept <名稱>` 直接更新成新版（記為「未評估」）。直接更新由人決定：執行 session 在 `DEV_PROMPTS_ACCEPT=deny` 下跑，要帶 `--approved-by` 才放行。細節見 `prompts/README.md`。
 
 ## 相容性變更
+
+### 下一版：`dev-chat` 多依賴 `dev-record`
+
+從 git 引用 `dev-chat` 時，`dev-record` 也要寫進 dependencies、指同一個 tag。只用 `dev-chat`、不接對話紀錄的項目不必裝 `[postgres]`。既有公開介面的簽名不變；`dev.eval.harness.run_all` 改成讀檔後呼叫新的 `run_cases`，行為不變。
 
 ### v0.6.0：`dev-chat`、`dev-graphdoc` 多依賴 `dev-prompts`
 

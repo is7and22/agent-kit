@@ -7,7 +7,8 @@
 
 | 接縫 | 呼叫端給 |
 |---|---|
-| `harness.run_all(cases_path, adapter, extra_events=None)` | 實作 `ports.EvalAdapter` 的物件：把一筆案例跑過 agent，回傳觀察值；選填 `extra_events` 是項目自己的事件表，見下方事件段 |
+| `harness.run_all(cases_path, adapter, extra_events=None)`、`harness.run_cases(data, adapter, cases_file=)` | 實作 `ports.EvalAdapter` 的物件：把一筆案例跑過 agent，回傳觀察值；選填 `extra_events` 是項目自己的事件表，見下方事件段 |
+| `recorded.load_recorded_cases(source, agent=)` | 有 `accepted_cases(agent=)` 的物件（`dev.record` 的 `RecordStore` 就是），見最後一段 |
 | `langfuse_sync.push/pull/check_drift(..., client=)` | Langfuse client（選用安裝） |
 | `langfuse_experiment.run_experiment_from_report(client=...)` | Langfuse client；`None` 代表不同步 |
 
@@ -84,3 +85,19 @@ report = asyncio.run(
 
 `extra_events` 在跑第一筆案例前先檢查：名稱與 `KNOWN_EVENTS` 重複（共用事件直接用，
 不重登記）、名稱不是非空字串、說明空白，都會直接 raise。
+
+## 對話紀錄裡的已收案例
+
+對話紀錄（`dev-record`）裡被人轉成評估案例、狀態為「已收」的，可以直接拿來跑：
+
+```python
+from dev.eval.harness import run_cases
+from dev.eval.recorded import load_recorded_cases
+
+data = await load_recorded_cases(store, agent="assistant")   # store 有 accepted_cases() 就行
+report = await run_cases(data, Adapter(), cases_file="recorded")
+```
+
+`run_cases` 跟 `run_all` 一樣，只是吃已經讀進來的 `{"version", "items"}`，不讀檔。`load_recorded_cases` 不 import `dev-record`，`store` 只要有 `accepted_cases(agent=)`、回純 dict 就行。
+
+轉出來的案例只有當初問的那一輪，`expected_output` 是確認人寫的、格式同手寫案例。確認人寫的正解原文、當初 agent 的回答、來源回答 id、trace id、確認人與他當下的角色放在 `metadata`，比對不用。

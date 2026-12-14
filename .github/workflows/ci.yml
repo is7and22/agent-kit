@@ -15,9 +15,24 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.11", "3.14"]
+    # 要 Postgres 的測試（checkpointer、對話紀錄）讀 AGENT_KIT_TEST_PG_URL；沒有它這些測試會被跳過，
+    # 對話紀錄的「只增不改」與「每一輪結束寫一筆」就沒有人驗
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       # 用 setup-python 裝好的直譯器，不讓 uv 另外下載
       UV_PYTHON_PREFERENCE: only-system
+      AGENT_KIT_TEST_PG_URL: postgresql://postgres:ci-only-password@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

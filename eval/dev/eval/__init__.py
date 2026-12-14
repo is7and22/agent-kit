@@ -20,7 +20,8 @@
 | `events` | 事件名稱詞彙表，`EvalAdapter` 回報的事件名必須先登記 |
 | `cases` | 案例載入與版本解析（`cases.v{n}.json` 挑最大版本號） |
 | `canonicalize` | 案例集的決定性序列化與雜湊 |
-| `harness` | 通用編排：載入案例、呼叫 adapter、比對、組裝基礎報告 |
+| `harness` | 通用編排：載入案例、呼叫 adapter、比對、組裝基礎報告；`run_cases` 跑不在檔案裡的案例 |
+| `recorded` | 讀對話紀錄裡「已收」的評估案例，轉成上面的案例格式 |
 | `run_tag` | 結果檔名與 experiment 名稱共用的唯一 tag |
 | `langfuse_sync` | 與 Langfuse dataset 的同步（選用安裝 `dev-eval[langfuse]`） |
 | `langfuse_experiment` | 把既有結果連回 Langfuse Experiments（選用安裝） |

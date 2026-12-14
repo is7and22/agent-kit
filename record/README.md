@@ -1,0 +1,87 @@
+# dev-record
+
+對話紀錄與訊號。存的是每一輪的回答、使用者回饋（倒讚、重新產生）、程式碼宣告的系統訊號，以及由人確認的評估案例，寫了就不改不刪。
+
+| 層 | 存什麼 | 誰管 |
+|---|---|---|
+| 執行狀態 | LangGraph checkpoint | checkpointer，綁 graph 版本，可以清 |
+| 對話紀錄與訊號 | 回答、訊號、評估案例、存取紀錄 | 本套件 |
+| 追蹤 | span | 追蹤系統；回答只記 trace id |
+
+checkpoint 是 LangGraph 的內部格式，graph 改版就可能讀不回來，評估要的是穩定的紀錄，所以兩者分開。清掉執行狀態不會連帶清掉紀錄。
+
+## 安裝
+
+型別與存取介面（`dev.record`）只用標準函式庫。Postgres 實作要選用安裝：
+
+```toml
+"dev-record[postgres] @ git+https://github.com/is7and22/agent-kit@<tag>#subdirectory=record",
+```
+
+## 實際路徑
+
+1. agent 每一輪結束，`dev.chat.record.record_turns` 寫一筆回答
+2. 前端送回饋（`POST /agent/{id}/feedback`），或節點用 `emit_flywheel_signal` 送系統訊號，寫一筆訊號
+3. 管理端查待確認佇列（`review_queue`），挑出來用 `create_case` 轉成評估案例，確認後 `set_case_status(..., ACCEPTED)`
+4. `dev.eval.recorded.load_recorded_cases(store)` 讀已收的案例，交給 `run_cases` 跑
+
+chat 那側的接法見 `chat/README.md`。
+
+## 四張表
+
+| 表 | 一列是 | 誰寫 |
+|---|---|---|
+| `answers` | 一輪回答：對話鍵、前端 threadId、agent、租戶、使用者、角色、graph 與提示詞版本、trace id、這一輪怎麼開始、問題、回答、工具呼叫摘要、結局 | `record_turns`，每一輪結束 |
+| `signals` | 一個訊號：回答 id、種類、子類、來源、行為者、角色、備註 | 回饋端點、`record_turns`（系統訊號） |
+| `eval_cases` | 評估案例的一個版本：案例 id、來源回答、狀態、`expected_output`、正解原文、確認人與角色、取代哪一版 | 管理端，經 `create_case`、`set_case_status` |
+| `access_log` | 有人看了別人的對話：誰、什麼角色、哪段對話、理由 | 管理端，經 `record_access` |
+
+每一列都有 `created_at`（`timestamptz(3)`，毫秒，由資料庫給）。
+
+### 規則
+
+- 只增不改。每張表掛觸發器，`UPDATE`、`DELETE`、`TRUNCATE` 一律丟例外。觸發器擋不住表的擁有者拿掉觸發器或 `DROP TABLE`，正式環境讓 agent 的帳號只有 `INSERT`、`SELECT`，建表用另一個帳號（`setup=False`）
+- 評估案例改狀態是另寫一筆，`supersedes` 指向被取代的那筆。`supersedes` 唯一，兩個人同時改時後到的丟 `CaseConflict`。`case_history` 查得到每一版
+- 一筆回答只能轉成一個案例
+- 行為者一律帶當下的角色（`Actor(user_id, role)`），兩個都不得空。系統訊號的行為者是 `node:<節點名>`，角色 `system`
+- 訊號種類是封閉列舉：`thumbs_down`（可附一句備註，500 字以內）、`regenerate`、`system`。來源由種類決定。系統訊號的子類由項目用 `@flywheel_signal` 宣告，只收 `[a-z][a-z0-9_]*`
+- 對話鍵沿用 checkpointer 的 thread_id：`<agent>:<租戶>:<使用者>:<thread 雜湊>`。同一個前端 threadId 換了使用者，就是另一段對話
+
+## 查詢
+
+| 方法 | 給誰用 |
+|---|---|
+| `conversations(user_id, agent=, tenant_id=)` | 「過去的對話」列表 |
+| `answers_of(conversation_key)` | 接回一段對話 |
+| `review_queue(agent=)` | 待確認佇列：有倒讚或系統訊號、還沒轉成案例的回答。重新產生不進佇列 |
+| `case_history(case_id)`、`current_cases(agent=, status=)` | 管理評估案例 |
+| `accepted_cases(agent=)` | `dev.eval` 讀已收案例，回純 dict |
+| `accesses_of(conversation_key)` | 這段對話被誰看過 |
+
+誰看得到什麼由項目決定，本套件只提供依使用者與依 agent 篩選。項目讓某人看別人的對話之前，呼叫 `record_access` 留紀錄。
+
+## 最小用法
+
+```python
+from dev.record import Actor, CaseStatus, SignalKind
+from dev.record.postgres import open_postgres_record_store
+
+async with open_postgres_record_store(conninfo, schema="agent_record") as store:
+    for item in await store.review_queue(agent="assistant"):
+        print(item.answer.question, [s.kind for s in item.signals])
+
+    reviewer = Actor(user_id="reviewer-1", role="reviewer")
+    case = await store.create_case(
+        answer_id,
+        {"final_assert": ["reply.exists=true"]},
+        reviewer,
+        reference_answer="正解的原文",
+    )
+    await store.set_case_status(case.case_id, CaseStatus.ACCEPTED, reviewer)
+```
+
+`schema` 必填，由組裝根給。`open_postgres_record_store` 也收 `postgresql+asyncpg://` 這類 SQLAlchemy 格式的連線字串。
+
+## 測試
+
+要 Postgres 的測試讀 `AGENT_KIT_TEST_PG_URL`（指向可建資料庫的帳號），沒設就跳過。每個測試建一個不重複名字的資料庫，結束時刪掉。

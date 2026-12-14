@@ -1,0 +1,232 @@
+"""對話紀錄的資料型別：回答、訊號、評估案例、存取紀錄。
+
+## 三層分開
+
+| 層 | 存什麼 | 誰管 |
+|---|---|---|
+| 執行狀態 | LangGraph checkpoint | checkpointer，綁 graph 版本，可以清 |
+| 對話紀錄與訊號 | 回答、訊號、評估案例 | 本套件，只增不改 |
+| 追蹤 | span | 追蹤系統；回答只記 trace id |
+
+checkpoint 是 LangGraph 的內部格式，graph 改版就可能讀不回來；評估要的是穩定的紀錄。
+清掉執行狀態不能連帶清掉紀錄，所以紀錄另存。
+
+## 行為者一律帶當下的角色
+
+每筆異動都記「誰、什麼角色、什麼時候」。只記 id 的話，角色之後換了，紀錄就說不出
+他當時有沒有權限。所以行為者是 `Actor(user_id, role)` 一起傳，兩個都不得空。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+
+class SignalKind(StrEnum):
+    """訊號種類。封閉列舉：項目不能自己加種類，系統訊號的子類才由項目宣告。"""
+
+    THUMBS_DOWN = "thumbs_down"
+    REGENERATE = "regenerate"
+    SYSTEM = "system"
+
+
+class SignalSource(StrEnum):
+    USER = "user"
+    SYSTEM = "system"
+
+
+# 種類決定來源，不讓呼叫端另外指定，免得寫出「使用者送的系統訊號」
+SOURCE_OF_KIND: dict[SignalKind, SignalSource] = {
+    SignalKind.THUMBS_DOWN: SignalSource.USER,
+    SignalKind.REGENERATE: SignalSource.USER,
+    SignalKind.SYSTEM: SignalSource.SYSTEM,
+}
+
+# 進待確認佇列的種類。重新產生只是「使用者想換一個」，不一定代表答錯，不進佇列
+REVIEW_KINDS: frozenset[SignalKind] = frozenset({SignalKind.THUMBS_DOWN, SignalKind.SYSTEM})
+
+
+class CaseStatus(StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+class TurnKind(StrEnum):
+    """這一輪是怎麼開始的。"""
+
+    MESSAGE = "message"
+    TOOL_RESULTS = "tool_results"
+    RESUME = "resume"
+    AGENT_INITIATED = "agent_initiated"
+
+
+NOTE_MAX_LEN = 500
+SUBTYPE_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
+
+
+@dataclass(frozen=True)
+class Actor:
+    """行為者與他行為當下的角色。"""
+
+    user_id: str
+    role: str
+
+    def __post_init__(self) -> None:
+        if not self.user_id or not self.role:
+            raise ValueError(f"Actor 的 user_id 與 role 都不得空：{self!r}")
+
+
+@dataclass(frozen=True)
+class AgentVersion:
+    """回答當下的 agent 版本：graph 與提示詞各一個字串，格式由項目決定（例：git sha、提示詞指紋）。"""
+
+    graph: str
+    prompt: str
+
+    def __post_init__(self) -> None:
+        if not self.graph or not self.prompt:
+            raise ValueError(f"AgentVersion 的 graph 與 prompt 都不得空：{self!r}")
+
+
+@dataclass(frozen=True)
+class ConversationKey:
+    """對話鍵 `<agent>:<租戶>:<使用者>:<thread 雜湊>`，與 checkpointer 的 thread_id 同一個格式。
+
+    同一個前端 threadId 換了使用者，雜湊前的命名空間就不同，是另一段對話。
+    """
+
+    agent: str
+    tenant_id: str
+    user_id: str
+    thread_hash: str
+
+    @classmethod
+    def parse(cls, key: str) -> ConversationKey:
+        parts = key.split(":")
+        if len(parts) != 4 or not all(parts):
+            raise ValueError(f"對話鍵要是 <agent>:<租戶>:<使用者>:<thread 雜湊> 四段：{key!r}")
+        return cls(*parts)
+
+    def __str__(self) -> str:
+        return f"{self.agent}:{self.tenant_id}:{self.user_id}:{self.thread_hash}"
+
+
+@dataclass(frozen=True)
+class NewAnswer:
+    """要寫入的一輪回答。`agent`、租戶、使用者都從對話鍵取，不另外傳，免得兩邊對不上。"""
+
+    conversation_key: str
+    client_thread_id: str
+    actor: Actor
+    version: AgentVersion
+    trace_id: str | None
+    turn_kind: TurnKind
+    question: str
+    answer: str
+    tool_calls: tuple[dict[str, Any], ...]
+    outcome: str
+
+    def __post_init__(self) -> None:
+        key = ConversationKey.parse(self.conversation_key)
+        if key.user_id != self.actor.user_id:
+            raise ValueError(
+                f"對話鍵的使用者 {key.user_id!r} 與行為者 {self.actor.user_id!r} 不同；回答只能記在提問者自己的對話上"
+            )
+
+
+@dataclass(frozen=True)
+class Answer:
+    answer_id: str
+    conversation_key: str
+    client_thread_id: str
+    agent: str
+    tenant_id: str
+    user_id: str
+    actor_role: str
+    graph_version: str
+    prompt_version: str
+    trace_id: str | None
+    turn_kind: TurnKind
+    question: str
+    answer: str
+    tool_calls: tuple[dict[str, Any], ...]
+    outcome: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class Signal:
+    signal_id: str
+    answer_id: str
+    kind: SignalKind
+    subtype: str | None
+    source: SignalSource
+    actor_id: str
+    actor_role: str
+    note: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class CaseRevision:
+    """評估案例的一個版本。改狀態不改舊列，另寫一筆並以 `supersedes` 指向被取代的那筆。"""
+
+    revision_id: str
+    case_id: str
+    answer_id: str
+    status: CaseStatus
+    expected_output: dict[str, Any]
+    reference_answer: str | None
+    actor_id: str
+    actor_role: str
+    supersedes: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ConversationSummary:
+    """某使用者的一段對話，給「過去的對話」列表。"""
+
+    conversation_key: str
+    client_thread_id: str
+    agent: str
+    first_question: str
+    answer_count: int
+    started_at: datetime
+    last_at: datetime
+
+
+@dataclass(frozen=True)
+class ReviewItem:
+    """待確認佇列的一筆：有倒讚或系統訊號、還沒轉成評估案例的回答。"""
+
+    answer: Answer
+    signals: tuple[Signal, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class AccessRecord:
+    """有人查看了別人的對話。誰看得到由項目決定，組件只負責留下紀錄。"""
+
+    access_id: str
+    viewer_id: str
+    viewer_role: str
+    conversation_key: str
+    reason: str | None
+    created_at: datetime
+
+
+def check_signal(kind: SignalKind, subtype: str | None, note: str | None) -> None:
+    """訊號的欄位規則，寫入前檢查。"""
+    if kind is SignalKind.SYSTEM:
+        if not subtype or not SUBTYPE_PATTERN.fullmatch(subtype):
+            raise ValueError(f"系統訊號要有子類，只收 [a-z][a-z0-9_]*：{subtype!r}")
+    elif subtype is not None:
+        raise ValueError(f"只有系統訊號有子類，{kind.value} 不收：{subtype!r}")
+    if note is not None and len(note) > NOTE_MAX_LEN:
+        raise ValueError(f"備註最多 {NOTE_MAX_LEN} 字，收到 {len(note)} 字")
