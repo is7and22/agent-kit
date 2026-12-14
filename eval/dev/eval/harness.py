@@ -32,9 +32,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
 from datetime import datetime, UTC
 from pathlib import Path
+from typing import Any
 
 from dev.eval.cases import load_cases
 from dev.eval.comparator import compare_case
@@ -59,7 +59,6 @@ async def run_all(
     `dev.eval.events.KNOWN_EVENTS` 合併後驗證。表本身在跑任何案例之前先檢查，
     重名或缺說明不必等第一筆案例打完模型才發現。見 `dev.eval.events` 模組 docstring。
     """
-    check_extra_events(extra_events)
     data = load_cases(cases_path)
     return await run_cases(
         data, adapter, cases_file=cases_path.name, verbose=verbose, extra_events=extra_events

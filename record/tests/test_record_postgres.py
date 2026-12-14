@@ -33,6 +33,7 @@ def _new(actor: Actor, *, key: str | None = None, question: str = "問題", answ
     return NewAnswer(
         conversation_key=key or _key(actor.user_id),
         client_thread_id="thread-1",
+        tenant_id="tenant-a",
         actor=actor,
         version=VERSION,
         trace_id="trace-0001",
@@ -221,6 +222,28 @@ async def test_same_thread_two_users_are_two_conversations(store: PostgresRecord
     assert [x.question for x in await store.answers_of(a.conversation_key)] == ["甲問", "甲又問"]
     assert await store.conversations("user-a", agent="other") == []
     assert await store.conversations("user-a", tenant_id="tenant-z") == []
+
+
+async def test_user_id_with_colons(store: PostgresRecordStore) -> None:
+    actor = Actor("provider:42", "member")
+    new = NewAnswer(
+        conversation_key="demo:org:1:provider:42:0123456789abcdef",
+        client_thread_id="thread-1",
+        tenant_id="org:1",
+        actor=actor,
+        version=VERSION,
+        trace_id=None,
+        turn_kind=TurnKind.MESSAGE,
+        question="q",
+        answer="a",
+        tool_calls=(),
+        outcome="done",
+    )
+    written = await store.add_answer(new)
+    assert (written.tenant_id, written.user_id) == ("org:1", "provider:42")
+    (c,) = await store.conversations("provider:42", tenant_id="org:1")
+    assert c.conversation_key == new.conversation_key
+    await store.record_access(REVIEWER, new.conversation_key)
 
 
 async def test_access_log(store: PostgresRecordStore) -> None:

@@ -22,7 +22,6 @@ from dev.record import (
     Actor,
     AgentVersion,
     Answer,
-    ConversationKey,
     NewAnswer,
     Signal,
     SignalKind,
@@ -44,7 +43,7 @@ class FakeStore:
     async def add_answer(self, new: NewAnswer) -> Answer:
         if self.fail:
             raise RuntimeError("db down")
-        key = ConversationKey.parse(new.conversation_key)
+        key = new.key
         answer = Answer(
             answer_id=f"ans-{next(self._ids)}",
             conversation_key=new.conversation_key,
@@ -234,6 +233,30 @@ async def test_stream_without_terminal_event_is_recorded_as_incomplete() -> None
     events = await _drain(agent.astream_events(message="hi", **COMMON))
     assert store.answers[0].outcome == "incomplete"
     assert events[-1]["event"] == ANSWER_RECORDED_EVENT
+
+
+async def test_cancelled_turn_is_recorded() -> None:
+    """客戶端斷線：串流被關掉，已送出的部分也留紀錄。"""
+    store = FakeStore()
+    agent = _wrap(FakeAgent(SCRIPT), store)(_request())
+    stream = agent.astream_events(message="hi", **COMMON)
+    await stream.__anext__()
+    await stream.__anext__()
+    await stream.aclose()
+    (answer,) = store.answers
+    assert (answer.outcome, answer.answer) == ("cancelled", "你好")
+
+
+async def test_user_id_with_colon_is_recorded() -> None:
+    store = FakeStore()
+    key = namespaced_thread_id("demo", "org:1", "provider:42", "thread-1")
+    identity = {"tenant_id": "org:1", "user_id": "provider:42", "role": "member"}
+    agent = _wrap(FakeAgent(SCRIPT), store)(_request(identity))
+    await _drain(
+        agent.astream_events(message="hi", thread_id=key, binding_ref="thread-1", tenant_id="org:1", user_id="provider:42")
+    )
+    (answer,) = store.answers
+    assert (answer.tenant_id, answer.user_id) == ("org:1", "provider:42")
 
 
 async def test_exception_is_recorded_and_reraised() -> None:

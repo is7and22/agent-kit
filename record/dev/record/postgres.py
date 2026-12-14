@@ -175,6 +175,8 @@ class PostgresRecordStore:
             if await cur.fetchone() is None:
                 await conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(self._s))
             async with conn.transaction():
+                # 多個副本同時啟動時，CREATE ... IF NOT EXISTS 會互撞（pg_type 唯一鍵）；同一個 schema 排隊建
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"dev_record_setup:{self._schema}",))
                 await conn.execute(self._q(_DDL))
                 for table in TABLES:
                     await conn.execute(
@@ -188,7 +190,7 @@ class PostgresRecordStore:
 
     # ── 寫入 ──────────────────────────────────────────────────────
     async def add_answer(self, new: NewAnswer) -> Answer:
-        key = ConversationKey.parse(new.conversation_key)
+        key = new.key
         params = {
             "answer_id": _new_id(),
             "conversation_key": new.conversation_key,
@@ -326,7 +328,7 @@ class PostgresRecordStore:
             raise CaseConflict(f"案例 {case_id!r} 同時被改，這筆依據的版本已不是最新") from e
 
     async def record_access(self, viewer: Actor, conversation_key: str, *, reason: str | None = None) -> AccessRecord:
-        ConversationKey.parse(conversation_key)
+        ConversationKey.check_shape(conversation_key)
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 self._q(

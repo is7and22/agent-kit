@@ -14,6 +14,7 @@ def _new(**overrides: object) -> NewAnswer:
     fields: dict[str, object] = {
         "conversation_key": KEY,
         "client_thread_id": "thread-1",
+        "tenant_id": "tenant-a",
         "actor": Actor("user-a", "member"),
         "version": AgentVersion(graph="g1", prompt="p1"),
         "trace_id": "trace-1",
@@ -49,6 +50,24 @@ def test_conversation_key_rejects_wrong_shape(bad: str) -> None:
 def test_answer_must_belong_to_the_asker() -> None:
     with pytest.raises(ValueError, match="提問者"):
         _new(actor=Actor("user-b", "member"))
+
+
+def test_answer_tenant_must_match_key() -> None:
+    with pytest.raises(ValueError, match="提問者"):
+        _new(tenant_id="tenant-b")
+
+
+def test_colons_in_tenant_or_user_are_supported() -> None:
+    """身分提供者給的 id 可能含冒號：給了租戶與使用者就照中段核對，不從字串猜。"""
+    key = "demo:org:1:provider:42:0123456789abcdef"
+    new = _new(conversation_key=key, tenant_id="org:1", actor=Actor("provider:42", "member"))
+    assert (new.key.agent, new.key.tenant_id, new.key.user_id, new.key.thread_hash) == (
+        "demo", "org:1", "provider:42", "0123456789abcdef"
+    )
+    with pytest.raises(ValueError):
+        ConversationKey.parse(key)  # 沒給就拆不出唯一答案
+    with pytest.raises(ValueError):
+        _new(conversation_key=key, tenant_id="org:1", actor=Actor("provider:43", "member"))
 
 
 def test_signal_rules() -> None:

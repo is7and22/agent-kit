@@ -106,11 +106,33 @@ class ConversationKey:
     thread_hash: str
 
     @classmethod
-    def parse(cls, key: str) -> ConversationKey:
-        parts = key.split(":")
-        if len(parts) != 4 or not all(parts):
+    def parse(cls, key: str, *, tenant_id: str | None = None, user_id: str | None = None) -> ConversationKey:
+        """拆對話鍵。
+
+        agent 取第一個冒號前、雜湊取最後一個冒號後（兩者由伺服器產生，不含冒號）。租戶與
+        使用者來自身分提供者，可能含冒號（例：`provider:id`），拆不出唯一答案；這時要給
+        `tenant_id`、`user_id`，這裡只核對中段是不是剛好等於 `<租戶>:<使用者>`。
+        """
+        agent, sep, rest = key.partition(":")
+        head, sep2, thread_hash = rest.rpartition(":")
+        if not (agent and sep and sep2 and head and thread_hash):
             raise ValueError(f"對話鍵要是 <agent>:<租戶>:<使用者>:<thread 雜湊> 四段：{key!r}")
-        return cls(*parts)
+        if tenant_id is not None and user_id is not None:
+            if not tenant_id or not user_id or head != f"{tenant_id}:{user_id}":
+                raise ValueError(f"對話鍵的租戶與使用者對不上 {tenant_id!r}、{user_id!r}：{key!r}")
+            return cls(agent, tenant_id, user_id, thread_hash)
+        parts = head.split(":")
+        if len(parts) != 2 or not all(parts):
+            raise ValueError(f"對話鍵拆不出唯一的租戶與使用者，要給 tenant_id、user_id：{key!r}")
+        return cls(agent, parts[0], parts[1], thread_hash)
+
+    @staticmethod
+    def check_shape(key: str) -> None:
+        """只核對形狀（agent、中段、雜湊都在），不拆租戶與使用者。"""
+        agent, sep, rest = key.partition(":")
+        head, sep2, thread_hash = rest.rpartition(":")
+        if not (agent and sep and sep2 and head and thread_hash and ":" in head):
+            raise ValueError(f"對話鍵要是 <agent>:<租戶>:<使用者>:<thread 雜湊> 四段：{key!r}")
 
     def __str__(self) -> str:
         return f"{self.agent}:{self.tenant_id}:{self.user_id}:{self.thread_hash}"
@@ -118,10 +140,11 @@ class ConversationKey:
 
 @dataclass(frozen=True)
 class NewAnswer:
-    """要寫入的一輪回答。`agent`、租戶、使用者都從對話鍵取，不另外傳，免得兩邊對不上。"""
+    """要寫入的一輪回答。`agent` 從對話鍵取；租戶與使用者另外傳並核對對話鍵，兩邊對不上就拒收。"""
 
     conversation_key: str
     client_thread_id: str
+    tenant_id: str
     actor: Actor
     version: AgentVersion
     trace_id: str | None
@@ -132,11 +155,14 @@ class NewAnswer:
     outcome: str
 
     def __post_init__(self) -> None:
-        key = ConversationKey.parse(self.conversation_key)
-        if key.user_id != self.actor.user_id:
-            raise ValueError(
-                f"對話鍵的使用者 {key.user_id!r} 與行為者 {self.actor.user_id!r} 不同；回答只能記在提問者自己的對話上"
-            )
+        try:
+            ConversationKey.parse(self.conversation_key, tenant_id=self.tenant_id, user_id=self.actor.user_id)
+        except ValueError as e:
+            raise ValueError(f"回答只能記在提問者自己的對話上：{e}") from e
+
+    @property
+    def key(self) -> ConversationKey:
+        return ConversationKey.parse(self.conversation_key, tenant_id=self.tenant_id, user_id=self.actor.user_id)
 
 
 @dataclass(frozen=True)

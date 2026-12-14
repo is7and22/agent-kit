@@ -35,9 +35,13 @@
 `incomplete`。
 
 寫入失敗不中斷對話：記 error log，這一輪照常結束，只是不送 `answer_recorded`。
-客戶端中途斷線（串流被取消）的那一輪不寫。
+客戶端中途斷線（串流被取消）的那一輪也寫，`outcome` 記 `cancelled`，內容是斷線前已送出的部分。
+例外中斷的那一輪記 `error`，但串流已經斷了，前端收不到 `answerId`，要從 `/answers` 補。
 
 ## 角色與 trace id 在請求當下取
+
+`verify_token` 每一輪會多呼叫一次（端點驗過一次，這裡為了取角色再驗一次）。驗證若是遠端
+查詢，成本加倍；token 剛好在兩次之間過期，這一輪就不寫。
 
 `astream_events` 一被呼叫就取角色與 trace id，不等串流開始：那時還在請求的處理流程裡，
 追蹤套件的 context（例如目前的 span）還在。角色取不到（`role_of` 回空）這一輪就不寫，記
@@ -46,6 +50,7 @@ error log：沒有角色的紀錄說不出行為者當時有沒有權限。
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -116,6 +121,7 @@ def record_turns(
 class _Turn:
     conversation_key: str
     client_thread_id: str
+    tenant_id: str
     actor: Actor
     trace_id: str | None
     turn_kind: TurnKind
@@ -140,11 +146,13 @@ class _TurnRecorder:
             logger.exception("[record] 取角色或 trace id 失敗，這一輪不寫紀錄")
             return None
         user_id = kwargs.get("user_id")
+        tenant_id = kwargs.get("tenant_id")
         conversation_key = kwargs.get("thread_id")
-        if not role or not user_id or not conversation_key:
+        if not role or not user_id or not tenant_id or not conversation_key:
             logger.error(
-                "[record] 缺角色、使用者或對話鍵，這一輪不寫紀錄 | role={} | user={} | thread={}",
+                "[record] 缺角色、租戶、使用者或對話鍵，這一輪不寫紀錄 | role={} | tenant={} | user={} | thread={}",
                 role,
+                tenant_id,
                 user_id,
                 conversation_key,
             )
@@ -152,6 +160,7 @@ class _TurnRecorder:
         return _Turn(
             conversation_key=str(conversation_key),
             client_thread_id=str(kwargs.get("binding_ref") or ""),
+            tenant_id=str(tenant_id),
             actor=Actor(user_id=str(user_id), role=str(role)),
             trace_id=trace_id,
             turn_kind=turn_kind,
@@ -184,6 +193,16 @@ class _TurnRecorder:
                     written = True
                     await self._write(turn, texts, tools, "error", pending)
                 raise
+            except BaseException:
+                # 客戶端斷線或服務關機：串流被取消（CancelledError）或被關掉（GeneratorExit）。
+                # 已經送出的那部分也要留紀錄；shield 讓寫入不跟著被取消。沒有事件迴圈可用時放棄
+                if not written:
+                    written = True
+                    try:
+                        await asyncio.shield(self._write(turn, texts, tools, "cancelled", pending))
+                    except BaseException:  # noqa: BLE001 — 收尾中，寫不進去也要讓原本的取消繼續往外走
+                        logger.warning("[record] 被取消的那一輪沒寫進紀錄 | thread={}", turn.conversation_key)
+                raise
             if not written:
                 answer_id = await self._write(turn, texts, tools, "incomplete", pending)
                 if answer_id is not None:
@@ -202,6 +221,7 @@ class _TurnRecorder:
                 NewAnswer(
                     conversation_key=turn.conversation_key,
                     client_thread_id=turn.client_thread_id,
+                    tenant_id=turn.tenant_id,
                     actor=turn.actor,
                     version=self.version,
                     trace_id=turn.trace_id,

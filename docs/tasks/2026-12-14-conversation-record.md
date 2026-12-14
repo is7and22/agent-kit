@@ -85,3 +85,15 @@ authorized: 「存對話要改成通用設計.也要考慮數據飛輪和評估�
 ## 進度
 - 08:41 session-window：派出 backend-ak-conversation-record
 - 08:43 backend-ak-conversation-record：開工。技術 skill `python-expert` 在本機與 dave 都找不到（Skill 清單與 ~/.claude/skills 都沒有），照既有程式風格寫；測試用自起的 Postgres 容器（AGENT_KIT_TEST_PG_URL）
+- 08:58 backend-ak-conversation-record：實作完成。新子套件 `record/`（`dev-record`，Postgres 實作是選用安裝 `[postgres]`）；chat 加 `dev.chat.record`（`record_turns`、`build_record_router`）與 `dev.chat.declare` 的 `@flywheel_signal`；eval 加 `dev.eval.recorded` 與 `harness.run_cases`
+  - 驗收 1 到 5：`tests/test_record_end_to_end.py`，用真的 IntentRouter 和 Postgres 跑。驗收 1 另有一組參數拿掉掛點，斷言回答數是 0；驗收 3 另見 `record/tests/test_record_postgres.py`；驗收 4 的紅、綠見 `chat/tests/test_chat_flywheel_signal.py`
+  - 驗收 6：3.11 與 3.14 都是 658 passed（設了 AGENT_KIT_TEST_PG_URL）；lint-imports 12 條契約全過；mypy 與 `pre-commit run --all-files` 綠
+  - 暫定：不改 `build_copilot_router` 的參數，用 `record_turns` 包 `get_agent`（契約不准改既有簽名）
+  - 暫定：AG-UI 沒有客戶端送回饋的事件，改開 `POST /agent/{id}/feedback`。每一輪寫完回答後送 `CUSTOM answer_recorded` 帶 answerId，前端拿它送回饋
+  - 暫定：history 的讀取擴充另開 `GET /agent/{id}/answers`、`/conversations`，不動 `history.py`（`ThreadHistoryReader` 只收 checkpointer 的唯讀保證不破）
+  - 暫定：`@flywheel_signal` 選 AST 驗證。系統訊號本來就有條件才送，執行時分不出「這次沒觸發」和「根本沒接上」
+  - 暫定：評估案例的正解存兩份：`expected_output`（eval 的案例格式，比對用）和 `reference_answer`（原文，給人讀）。轉出的案例只有當初問的那一輪
+  - 暫定：角色預設讀已驗身分的 `role`。取不到角色的那一輪不寫，記 error log。寫入失敗不中斷對話
+  - 暫定：CI 加 Postgres service 與 AGENT_KIT_TEST_PG_URL，否則要資料庫的驗收在 CI 會被跳過。不要就拿掉 ci.yml 那段
+  - 沒做：`tests/test_no_business_terms.py` 不掃 `record/`（跟 `trace/`、`prompts/` 一樣沒列）。SQL 的 ORDER BY 會撞到禁用詞 order，要掃得先加例外
+  - diff 審查：唯讀子代理（python-expert 本機沒有，照一般 Python 實務審）。修了：租戶或使用者含冒號時紀錄靜默不寫（改成照已知的租戶與使用者核對對話鍵，補測試）；串流被取消的那一輪改成也寫，outcome 記 cancelled；setup 加 advisory lock，避免多副本同時建表互撞；harness 的 import 順序與重複檢查。只寫進文件：verify_token 每輪多驗一次；AST 驗證的假綠情況
