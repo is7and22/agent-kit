@@ -38,6 +38,13 @@
 客戶端中途斷線（串流被取消）的那一輪也寫，`outcome` 記 `cancelled`，內容是斷線前已送出的部分。
 例外中斷的那一輪記 `error`，但串流已經斷了，前端收不到 `answerId`，要從 `/answers` 補。
 
+## 入口與耗時摘要
+
+`entry_of(request)` 給了，每筆回答記入口（值由項目定，例 `web`、`mcp`）；沒給就是空。
+每一輪另外帶一個 `TurnTimingCollector` 進 graph 的 `callbacks`（接在原本的後面），在行程內
+收各節點耗時與模型用量，寫回答時一起寫成耗時摘要（`dev.chat.turn_timing`）。收集出錯時
+摘要留空，回答照寫。
+
 ## 角色與 trace id 在請求當下取
 
 `verify_token` 每一輪會多呼叫一次（端點驗過一次，這裡為了取角色再驗一次）。驗證若是遠端
@@ -62,7 +69,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from dev.chat.agui import namespaced_thread_id
 from dev.chat.declare.flywheel_signal import PendingSignal, collect_pending_signals
-from dev.record import Actor, AgentVersion, Answer, NewAnswer, RecordStore, SignalKind, TurnKind
+from dev.chat.turn_timing import TurnTimingCollector
+from dev.record import Actor, AgentVersion, Answer, NewAnswer, RecordStore, SignalKind, TurnKind, TurnTiming
 
 if TYPE_CHECKING:
     from dev.chat.agui import ChatAgent
@@ -75,6 +83,7 @@ _TERMINAL = frozenset({"done", "interrupt", "error"})
 StoreGetter = Callable[[Request], RecordStore]
 VerifyToken = Callable[[Request], dict[str, Any]]
 RoleOf = Callable[[Mapping[str, Any]], str | None]
+EntryOf = Callable[[Request], str | None]
 
 
 def role_from_identity(identity: Mapping[str, Any]) -> str | None:
@@ -91,6 +100,7 @@ def record_turns(
     verify_token: VerifyToken,
     trace_id_of: Callable[[Request], str | None],
     role_of: RoleOf = role_from_identity,
+    entry_of: EntryOf | None = None,
 ) -> Callable[[Request], ChatAgent]:
     """包 `get_agent`：回傳的 agent 每一輪結束自動寫一筆回答。見模組 docstring。
 
@@ -99,6 +109,7 @@ def record_turns(
     - `verify_token(request)`：與 `build_copilot_router` 同一支，用來取角色
     - `trace_id_of(request)`：這一輪的 trace id，取不到回 `None`
     - `role_of(identity)`：從已驗身分取角色，預設讀 `identity["role"]`
+    - `entry_of(request)`：這一輪從哪個入口來，取不到回 `None`；不給就不記入口
     """
 
     def wrapped(request: Request) -> ChatAgent:
@@ -111,6 +122,7 @@ def record_turns(
                 verify_token=verify_token,
                 trace_id_of=trace_id_of,
                 role_of=role_of,
+                entry_of=entry_of,
             ),
         )
 
@@ -126,6 +138,8 @@ class _Turn:
     trace_id: str | None
     turn_kind: TurnKind
     question: str
+    entry: str | None = None
+    timing: TurnTimingCollector | None = None
 
 
 @dataclass
@@ -136,6 +150,7 @@ class _TurnRecorder:
     verify_token: VerifyToken
     trace_id_of: Callable[[Request], str | None]
     role_of: RoleOf
+    entry_of: EntryOf | None = None
 
     def start(self, kwargs: Mapping[str, Any], turn_kind: TurnKind, question: str) -> _Turn | None:
         """請求當下取齊這一輪的身分欄位；取不到就回 `None`，這一輪不寫。"""
@@ -145,6 +160,13 @@ class _TurnRecorder:
         except Exception:  # noqa: BLE001 — 注入的函式失敗不能中斷對話
             logger.exception("[record] 取角色或 trace id 失敗，這一輪不寫紀錄")
             return None
+        entry: str | None = None
+        if self.entry_of is not None:
+            try:
+                raw = self.entry_of(self.request)
+                entry = str(raw) if raw else None
+            except Exception:  # noqa: BLE001 — 入口取不到只是少一欄，回答照寫
+                logger.exception("[record] 取入口失敗，這一輪的入口留空")
         user_id = kwargs.get("user_id")
         tenant_id = kwargs.get("tenant_id")
         conversation_key = kwargs.get("thread_id")
@@ -165,6 +187,8 @@ class _TurnRecorder:
             trace_id=trace_id,
             turn_kind=turn_kind,
             question=question,
+            entry=entry,
+            timing=_new_collector(),
         )
 
     async def run(self, source: AsyncIterator[dict[str, Any]], turn: _Turn | None) -> AsyncIterator[dict[str, Any]]:
@@ -230,6 +254,8 @@ class _TurnRecorder:
                     answer="".join(texts),
                     tool_calls=tuple(tools),
                     outcome=outcome,
+                    entry=turn.entry,
+                    timing=_timing_summary(turn),
                 )
             )
         except Exception:  # noqa: BLE001 — 紀錄寫不進去不能讓使用者這一輪失敗
@@ -268,12 +294,37 @@ class _RecordingAgent:
         else:
             kind = TurnKind.AGENT_INITIATED
         turn = self._recorder.start(kwargs, kind, message or "")
-        return self._recorder.run(self._inner.astream_events(message=message, **kwargs), turn)
+        return self._recorder.run(self._inner.astream_events(message=message, **_with_timing(kwargs, turn)), turn)
 
     def aresume_events(self, decision: object, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
         question = json.dumps(decision, ensure_ascii=False, default=str)
         turn = self._recorder.start(kwargs, TurnKind.RESUME, question)
-        return self._recorder.run(self._inner.aresume_events(decision=decision, **kwargs), turn)
+        return self._recorder.run(self._inner.aresume_events(decision=decision, **_with_timing(kwargs, turn)), turn)
+
+
+def _new_collector() -> TurnTimingCollector | None:
+    try:
+        return TurnTimingCollector()
+    except Exception:  # noqa: BLE001 — 收集器建不起來只是沒有摘要
+        logger.exception("[record] 耗時摘要收集器建立失敗，這一輪的摘要留空")
+        return None
+
+
+def _with_timing(kwargs: dict[str, Any], turn: _Turn | None) -> dict[str, Any]:
+    """把這一輪的收集器接在原本的 callbacks 後面；原本的 list 不動（router 每輪共用同一份）。"""
+    if turn is None or turn.timing is None:
+        return kwargs
+    return {**kwargs, "callbacks": [*(kwargs.get("callbacks") or ()), turn.timing]}
+
+
+def _timing_summary(turn: _Turn) -> TurnTiming | None:
+    if turn.timing is None:
+        return None
+    try:
+        return turn.timing.summary()
+    except Exception:  # noqa: BLE001 — 摘要算不出來，回答照寫
+        logger.exception("[record] 耗時摘要計算失敗，這一輪的摘要留空 | thread={}", turn.conversation_key)
+        return None
 
 
 def _recorded_event(answer_id: str) -> dict[str, Any]:

@@ -1,0 +1,217 @@
+"""在行程內收一輪的節點耗時與模型用量，給 `record_turns` 寫進回答的耗時摘要。
+
+## 為什麼在行程內收
+
+一輪結束時向追蹤服務查 span 不可靠：span 是批次送出的，那一刻多半還沒到，查到空也不會
+報錯。所以用 LangChain callback 在這一輪的執行事件裡直接收。
+
+## 怎麼認節點、怎麼把模型呼叫歸給節點
+
+- 節點：`on_chain_start` 的 run 名稱等於 `metadata["langgraph_node"]` 的那些。條件邊、
+  寫入 channel 這類內部 run 也帶 `langgraph_node`，但名稱不同，不算
+- 模型呼叫：沿 `parent_run_id` 往上找最近的節點。子圖裡的模型呼叫，事件 metadata 不一定
+  帶外層節點名（`intent_router` 有記），所以不看 metadata，只看 run 的父子關係
+- 子圖節點：名稱寫成 `外層/內層`。只是包住子圖、自己沒有模型呼叫的外層節點不列（它的
+  時間已經在內層節點與總耗時裡）
+
+收集器自己出錯不能讓那一輪失敗：每個 callback 都吞例外並標記壞掉，`summary()` 回
+`None`，回答照寫、摘要為空。
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from langchain_core.callbacks import BaseCallbackHandler
+from loguru import logger
+
+from dev.record import NodeTiming, TurnTiming
+
+
+@dataclass
+class _NodeRun:
+    name: str
+    parent_node: UUID | None
+    started: float
+    ended: float | None = None
+    model_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    children: int = 0
+
+
+class TurnTimingCollector(BaseCallbackHandler):
+    """一輪用一個。放進 graph config 的 `callbacks`，結束時呼叫 `summary()`。"""
+
+    # 在事件迴圈裡同步跑：順序就是事件發生的順序，也不必上鎖
+    run_inline = True
+    raise_error = False
+
+    def __init__(self, clock: Callable[[], float] = time.perf_counter) -> None:
+        super().__init__()
+        self._clock = clock
+        self.started = clock()
+        self._parents: dict[UUID, UUID | None] = {}
+        self._nodes: dict[UUID, _NodeRun] = {}  # dict 保留插入順序＝開始順序
+        self._llm_node: dict[UUID, UUID] = {}
+        self._broken = False
+
+    # ── 小工具 ────────────────────────────────────────────────────
+    def _nearest_node(self, run_id: UUID | None) -> UUID | None:
+        seen = 0
+        while run_id is not None and seen < 10_000:
+            if run_id in self._nodes:
+                return run_id
+            run_id = self._parents.get(run_id)
+            seen += 1
+        return None
+
+    def _guard(self, what: str) -> None:
+        if not self._broken:
+            logger.exception("[record] 耗時摘要收集失敗，這一輪的摘要留空 | at={}", what)
+        self._broken = True
+
+    # ── chain：節點的開始與結束 ───────────────────────────────────
+    def on_chain_start(
+        self,
+        serialized: dict[str, Any] | None,
+        inputs: Any,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID | None = None,
+        metadata: dict[str, Any] | None = None,
+        name: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        try:
+            self._parents[run_id] = parent_run_id
+            node = (metadata or {}).get("langgraph_node")
+            if node and name == node:
+                parent = self._nearest_node(parent_run_id)
+                if parent is not None:
+                    self._nodes[parent].children += 1
+                self._nodes[run_id] = _NodeRun(name=str(node), parent_node=parent, started=self._clock())
+        except Exception:  # noqa: BLE001 — 收集器不得中斷這一輪
+            self._guard("on_chain_start")
+
+    def _end(self, run_id: UUID) -> None:
+        try:
+            run = self._nodes.get(run_id)
+            if run is not None and run.ended is None:
+                run.ended = self._clock()
+        except Exception:  # noqa: BLE001
+            self._guard("chain_end")
+
+    def on_chain_end(self, outputs: Any, *, run_id: UUID, **kwargs: Any) -> None:
+        self._end(run_id)
+
+    def on_chain_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
+        # interrupt 也走這裡（GraphInterrupt）：節點停在那一刻，耗時算到那一刻
+        self._end(run_id)
+
+    # ── 其他 run：只記父子關係，模型呼叫可能包在工具或 chain 裡 ──
+    def on_tool_start(
+        self, serialized: Any, input_str: Any, *, run_id: UUID, parent_run_id: UUID | None = None, **kwargs: Any
+    ) -> None:
+        self._parents[run_id] = parent_run_id
+
+    def on_retriever_start(
+        self, serialized: Any, query: Any, *, run_id: UUID, parent_run_id: UUID | None = None, **kwargs: Any
+    ) -> None:
+        self._parents[run_id] = parent_run_id
+
+    # ── 模型呼叫 ──────────────────────────────────────────────────
+    def _llm_start(self, run_id: UUID, parent_run_id: UUID | None) -> None:
+        try:
+            self._parents[run_id] = parent_run_id
+            node = self._nearest_node(parent_run_id)
+            if node is not None:
+                self._nodes[node].model_calls += 1
+                self._llm_node[run_id] = node
+        except Exception:  # noqa: BLE001
+            self._guard("llm_start")
+
+    def on_chat_model_start(
+        self, serialized: Any, messages: Any, *, run_id: UUID, parent_run_id: UUID | None = None, **kwargs: Any
+    ) -> None:
+        self._llm_start(run_id, parent_run_id)
+
+    def on_llm_start(
+        self, serialized: Any, prompts: Any, *, run_id: UUID, parent_run_id: UUID | None = None, **kwargs: Any
+    ) -> None:
+        self._llm_start(run_id, parent_run_id)
+
+    def on_llm_end(self, response: Any, *, run_id: UUID, **kwargs: Any) -> None:
+        try:
+            node = self._llm_node.get(run_id)
+            if node is None:
+                return
+            input_tokens, output_tokens = _usage(response)
+            run = self._nodes[node]
+            run.input_tokens += input_tokens
+            run.output_tokens += output_tokens
+        except Exception:  # noqa: BLE001
+            self._guard("on_llm_end")
+
+    # ── 結果 ──────────────────────────────────────────────────────
+    def summary(self) -> TurnTiming | None:
+        """這一輪的摘要；收集途中出過錯回 `None`。"""
+        if self._broken:
+            return None
+        now = self._clock()
+        nodes: list[NodeTiming] = []
+        for run_id, run in self._nodes.items():
+            # 只是包住子圖的外層節點不列，自己有模型呼叫的才留（不然 token 會不見）
+            if run.children and not run.model_calls:
+                continue
+            nodes.append(
+                NodeTiming(
+                    node=self._path(run_id),
+                    duration_ms=_ms((run.ended if run.ended is not None else now) - run.started),
+                    model_calls=run.model_calls,
+                    input_tokens=run.input_tokens,
+                    output_tokens=run.output_tokens,
+                )
+            )
+        return TurnTiming(total_ms=_ms(now - self.started), nodes=tuple(nodes))
+
+    def _path(self, run_id: UUID) -> str:
+        names: list[str] = []
+        current: UUID | None = run_id
+        while current is not None and len(names) < 100:
+            run = self._nodes[current]
+            names.append(run.name)
+            current = run.parent_node
+        return "/".join(reversed(names))
+
+
+def _ms(seconds: float) -> int:
+    return max(0, round(seconds * 1000))
+
+
+def _usage(response: Any) -> tuple[int, int]:
+    """從 `LLMResult` 取輸入、輸出 token。先看訊息的 `usage_metadata`，沒有再看 `llm_output`。"""
+    input_tokens = output_tokens = 0
+    found = False
+    for generations in getattr(response, "generations", None) or []:
+        for gen in generations:
+            usage = getattr(getattr(gen, "message", None), "usage_metadata", None)
+            if usage:
+                found = True
+                input_tokens += int(usage.get("input_tokens") or 0)
+                output_tokens += int(usage.get("output_tokens") or 0)
+    if found:
+        return input_tokens, output_tokens
+    llm_output = getattr(response, "llm_output", None) or {}
+    usage = llm_output.get("token_usage") or llm_output.get("usage") or {}
+    if isinstance(usage, dict):
+        input_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+        output_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    return input_tokens, output_tokens
+
+
+__all__ = ["TurnTimingCollector"]

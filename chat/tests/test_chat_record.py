@@ -7,17 +7,24 @@ from __future__ import annotations
 
 import itertools
 import json
+import operator
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any, TypedDict
 
 import httpx
 import pytest
 from fastapi import FastAPI, Request
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult, LLMResult
+from langgraph.graph import END, START, StateGraph
 
 from dev.chat.agui import namespaced_thread_id, to_agui_events
 from dev.chat.declare import emit_flywheel_signal
 from dev.chat.record import ANSWER_RECORDED_EVENT, build_record_router, record_turns
+from dev.chat.turn_timing import TurnTimingCollector, _usage
 from dev.record import (
     Actor,
     AgentVersion,
@@ -26,6 +33,7 @@ from dev.record import (
     Signal,
     SignalKind,
     TurnKind,
+    TurnTiming,
 )
 from dev.record.model import SOURCE_OF_KIND
 
@@ -61,6 +69,8 @@ class FakeStore:
             tool_calls=new.tool_calls,
             outcome=new.outcome,
             created_at=datetime.now(UTC),
+            entry=new.entry,
+            timing=new.timing,
         )
         self.answers.append(answer)
         return answer
@@ -347,3 +357,201 @@ async def test_answers_endpoint_is_scoped_to_caller() -> None:
         theirs = await client.get("/agui/agent/demo/answers", params={"threadId": "thread-1"}, headers={"x-user": "user-b"})
     assert [a["answerId"] for a in mine.json()["answers"]] == [answer.answer_id]
     assert theirs.json()["answers"] == []
+
+# ── 耗時摘要與入口 ──────────────────────────────────────────────────
+#
+# 對照單子驗收：
+# 1. 兩節點、其中一個有模型呼叫的假 agent 跑一輪：摘要兩項、順序對、token 等於假模型給的值、入口等於注入的值
+# 2. 子圖裡的模型呼叫歸到明確的子圖節點名（`外層/內層`），不是遺失
+# 3. 收集丟例外時，回答照寫、摘要為空
+
+IN_TOKENS, OUT_TOKENS = 13, 5
+
+
+class _UsageModel(BaseChatModel):
+    """固定回一句、帶固定 token 用量的假模型。不串流，用量才不會在切塊時掉。"""
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake-usage"
+
+    def _generate(self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kw: Any) -> ChatResult:
+        msg = AIMessage(
+            content="ok",
+            usage_metadata={"input_tokens": IN_TOKENS, "output_tokens": OUT_TOKENS, "total_tokens": IN_TOKENS + OUT_TOKENS},
+        )
+        return ChatResult(generations=[ChatGeneration(message=msg)])
+
+
+class _S(TypedDict):
+    log: Annotated[list[str], operator.add]
+
+
+async def _plain(state: _S) -> dict[str, Any]:
+    return {"log": ["plain"]}
+
+
+async def _think(state: _S) -> dict[str, Any]:
+    await _UsageModel().ainvoke("q")
+    return {"log": ["think"]}
+
+
+def _two_nodes() -> Any:
+    b = StateGraph(_S)
+    b.add_node("fetch", _plain)
+    b.add_node("think", _think)
+    b.add_edge(START, "fetch")
+    b.add_edge("fetch", "think")
+    b.add_edge("think", END)
+    return b.compile()
+
+
+def _with_subgraph() -> Any:
+    inner = StateGraph(_S)
+    inner.add_node("draft", _think)
+    inner.add_edge(START, "draft")
+    inner.add_edge("draft", END)
+    outer = StateGraph(_S)
+    outer.add_node("route", _plain)
+    outer.add_node("flow", inner.compile())
+    outer.add_edge(START, "route")
+    outer.add_edge("route", "flow")
+    outer.add_edge("flow", END)
+    return outer.compile()
+
+
+class GraphAgent:
+    """把 graph 包成 `ChatAgent` 的形狀：照 `callbacks` 跑 graph，最後送 text 與 done。"""
+
+    def __init__(self, graph: Any) -> None:
+        self.graph = graph
+
+    async def astream_events(self, message: str | None = None, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        config = {"callbacks": list(kwargs.get("callbacks") or [])}
+        async for _ in self.graph.astream_events({"log": []}, config=config, version="v2"):
+            pass
+        yield {"event": "text", "data": json.dumps({"chunk": "完成"})}
+        yield {"event": "done", "data": "{}"}
+
+    async def aresume_events(self, decision: object, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        yield {"event": "done", "data": "{}"}
+
+
+async def _run(graph: Any, store: FakeStore, **overrides: Any) -> None:
+    agent = _wrap(GraphAgent(graph), store, **overrides)(_request())
+    async for _ in agent.astream_events(message="問", **COMMON, callbacks=[]):
+        pass
+
+
+async def test_two_nodes_order_tokens_and_entry() -> None:
+    """驗收 1。會紅：摘要空、順序錯、token 歸到別的節點、入口沒寫。"""
+    store = FakeStore()
+    await _run(_two_nodes(), store, entry_of=lambda r: "playground")
+
+    (answer,) = store.answers
+    assert answer.entry == "playground"
+    timing = answer.timing
+    assert isinstance(timing, TurnTiming)
+    assert [n.node for n in timing.nodes] == ["fetch", "think"]
+    fetch, think = timing.nodes
+    assert (fetch.model_calls, fetch.input_tokens, fetch.output_tokens) == (0, 0, 0)
+    assert (think.model_calls, think.input_tokens, think.output_tokens) == (1, IN_TOKENS, OUT_TOKENS)
+    assert timing.total_ms >= max(fetch.duration_ms, think.duration_ms) >= 0
+
+
+async def test_entry_is_empty_when_not_injected() -> None:
+    store = FakeStore()
+    await _run(_two_nodes(), store)
+    assert store.answers[0].entry is None
+
+
+async def test_subgraph_model_call_lands_on_inner_node() -> None:
+    """驗收 2。會紅：子圖案例 token 為 0（歸不到節點）。"""
+    store = FakeStore()
+    await _run(_with_subgraph(), store)
+
+    timing = store.answers[0].timing
+    assert timing is not None
+    assert [n.node for n in timing.nodes] == ["route", "flow/draft"]
+    draft = timing.nodes[1]
+    assert (draft.model_calls, draft.input_tokens, draft.output_tokens) == (1, IN_TOKENS, OUT_TOKENS)
+
+
+async def test_same_node_twice_is_two_entries() -> None:
+    b = StateGraph(_S)
+    b.add_node("think", _think)
+    b.add_edge(START, "think")
+    b.add_conditional_edges("think", lambda s: END if len(s["log"]) >= 2 else "think")
+    collector = TurnTimingCollector()
+    await b.compile().ainvoke({"log": []}, config={"callbacks": [collector]})
+    timing = collector.summary()
+    assert timing is not None
+    assert [n.node for n in timing.nodes] == ["think", "think"]
+    assert all(n.input_tokens == IN_TOKENS for n in timing.nodes)
+
+
+async def test_existing_callbacks_still_receive_events() -> None:
+    """收集器接在原本的 callbacks 後面，不取代它們；router 共用的那份 list 不被改到。"""
+
+    class Seen(BaseCallbackHandler):
+        def __init__(self) -> None:
+            self.count = 0
+
+        def on_chain_start(self, *a: Any, **kw: Any) -> None:
+            self.count += 1
+
+    seen = Seen()
+    shared = [seen]
+    store = FakeStore()
+    agent = _wrap(GraphAgent(_two_nodes()), store)(_request())
+    async for _ in agent.astream_events(message="問", **COMMON, callbacks=shared):
+        pass
+    assert seen.count > 0
+    assert shared == [seen]
+    assert store.answers[0].timing is not None
+
+
+async def test_collector_failure_mid_run_keeps_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """驗收 3（收集途中丟例外）。會紅：那一輪沒寫回答或回應失敗。"""
+
+    def boom(self: TurnTimingCollector, run_id: Any) -> Any:
+        raise RuntimeError("collector broke")
+
+    monkeypatch.setattr(TurnTimingCollector, "_nearest_node", boom)
+    store = FakeStore()
+    await _run(_two_nodes(), store, entry_of=lambda r: "web")
+
+    (answer,) = store.answers
+    assert (answer.answer, answer.outcome, answer.entry) == ("完成", "done", "web")
+    assert answer.timing is None
+
+
+async def test_summary_failure_keeps_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """驗收 3（算摘要丟例外）。"""
+
+    def boom(self: TurnTimingCollector) -> Any:
+        raise RuntimeError("summary broke")
+
+    monkeypatch.setattr(TurnTimingCollector, "summary", boom)
+    store = FakeStore()
+    await _run(_two_nodes(), store)
+
+    (answer,) = store.answers
+    assert answer.outcome == "done"
+    assert answer.timing is None
+
+
+async def test_entry_of_failure_keeps_answer() -> None:
+    def boom(request: Any) -> str:
+        raise RuntimeError("no entry")
+
+    store = FakeStore()
+    await _run(_two_nodes(), store, entry_of=boom)
+    (answer,) = store.answers
+    assert answer.entry is None
+    assert answer.timing is not None
+
+
+def test_usage_falls_back_to_llm_output() -> None:
+    result = LLMResult(generations=[[]], llm_output={"token_usage": {"prompt_tokens": 7, "completion_tokens": 3}})
+    assert _usage(result) == (7, 3)

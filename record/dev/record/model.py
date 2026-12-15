@@ -139,6 +139,54 @@ class ConversationKey:
 
 
 @dataclass(frozen=True)
+class NodeTiming:
+    """一輪裡走過的一個節點。子圖內的節點名是 `外層/內層`；沒有模型呼叫的節點 token 為 0。"""
+
+    node: str
+    duration_ms: int
+    model_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "node": self.node,
+            "duration_ms": self.duration_ms,
+            "model_calls": self.model_calls,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> NodeTiming:
+        return cls(
+            node=str(d["node"]),
+            duration_ms=int(d["duration_ms"]),
+            model_calls=int(d.get("model_calls", 0)),
+            input_tokens=int(d.get("input_tokens", 0)),
+            output_tokens=int(d.get("output_tokens", 0)),
+        )
+
+
+@dataclass(frozen=True)
+class TurnTiming:
+    """一輪的耗時摘要：總耗時與走過的節點（依開始順序，同一節點走兩次就是兩項）。
+
+    寫回答的當下在行程內收，不事後向追蹤服務查：span 是批次送出的，那一刻多半還沒到。
+    """
+
+    total_ms: int
+    nodes: tuple[NodeTiming, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"total_ms": self.total_ms, "nodes": [n.to_dict() for n in self.nodes]}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> TurnTiming:
+        return cls(total_ms=int(d["total_ms"]), nodes=tuple(NodeTiming.from_dict(n) for n in d.get("nodes") or ()))
+
+
+@dataclass(frozen=True)
 class NewAnswer:
     """要寫入的一輪回答。`agent` 從對話鍵取；租戶與使用者另外傳並核對對話鍵，兩邊對不上就拒收。"""
 
@@ -153,6 +201,9 @@ class NewAnswer:
     answer: str
     tool_calls: tuple[dict[str, Any], ...]
     outcome: str
+    # 從哪個入口來（值由項目定，例 `web`、`mcp`）；耗時摘要收不到時為 None
+    entry: str | None = None
+    timing: TurnTiming | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -183,6 +234,16 @@ class Answer:
     tool_calls: tuple[dict[str, Any], ...]
     outcome: str
     created_at: datetime
+    entry: str | None = None
+    timing: TurnTiming | None = None
+
+
+@dataclass(frozen=True)
+class AnswerPage:
+    """依 agent 列出回答的一頁，新的在前。`next_cursor` 是不透明字串，`None` 代表沒有下一頁。"""
+
+    answers: tuple[Answer, ...]
+    next_cursor: str | None
 
 
 @dataclass(frozen=True)
@@ -245,6 +306,8 @@ class AccessRecord:
     conversation_key: str
     reason: str | None
     created_at: datetime
+    # 查看的是哪一筆回答；依對話記的那種為 None
+    answer_id: str | None = None
 
 
 def check_signal(kind: SignalKind, subtype: str | None, note: str | None) -> None:

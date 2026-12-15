@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 
 from psycopg import errors, sql
@@ -36,6 +37,7 @@ from dev.record.model import (
     AccessRecord,
     Actor,
     Answer,
+    AnswerPage,
     CaseRevision,
     CaseStatus,
     ConversationKey,
@@ -46,6 +48,7 @@ from dev.record.model import (
     SignalKind,
     SignalSource,
     TurnKind,
+    TurnTiming,
     check_signal,
 )
 from dev.record.store import CaseConflict
@@ -122,6 +125,14 @@ CREATE TABLE IF NOT EXISTS {s}.access_log (
     created_at timestamptz(3) NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX IF NOT EXISTS access_log_by_conversation ON {s}.access_log (conversation_key, seq);
+
+-- 後來加的欄位：舊表也要補上，所以用 ADD COLUMN IF NOT EXISTS 而不寫進 CREATE TABLE。
+-- 加欄位不觸發 UPDATE 觸發器，舊列的新欄位是 NULL
+ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS entry text;
+ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS timing jsonb;
+ALTER TABLE {s}.access_log ADD COLUMN IF NOT EXISTS answer_id text REFERENCES {s}.answers (answer_id);
+CREATE INDEX IF NOT EXISTS answers_by_agent ON {s}.answers (agent, seq);
+CREATE INDEX IF NOT EXISTS access_log_by_answer ON {s}.access_log (answer_id, seq) WHERE answer_id IS NOT NULL;
 
 CREATE OR REPLACE FUNCTION {s}.reject_record_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
@@ -207,6 +218,8 @@ class PostgresRecordStore:
             "answer": new.answer,
             "tool_calls": Jsonb(list(new.tool_calls)),
             "outcome": new.outcome,
+            "entry": new.entry,
+            "timing": Jsonb(new.timing.to_dict()) if new.timing is not None else None,
         }
         columns = list(params)
         query = sql.SQL("INSERT INTO {s}.answers ({cols}) VALUES ({vals}) RETURNING *").format(
@@ -339,6 +352,24 @@ class PostgresRecordStore:
             )
             return _access(await _one(cur))
 
+    async def record_answer_access(
+        self, viewer: Actor, answer_id: str, *, reason: str | None = None
+    ) -> AccessRecord:
+        async with self._pool.connection() as conn:
+            # 對話鍵從回答取，同一句寫入：查與寫之間不會有別的狀態
+            cur = await conn.execute(
+                self._q(
+                    "INSERT INTO {s}.access_log (access_id, viewer_id, viewer_role, conversation_key, reason, answer_id)"
+                    " SELECT %s, %s, %s, a.conversation_key, %s, a.answer_id FROM {s}.answers a WHERE a.answer_id = %s"
+                    " RETURNING *"
+                ),
+                (_new_id(), viewer.user_id, viewer.role, reason, answer_id),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                raise LookupError(f"回答不存在：{answer_id!r}")
+            return _access(row)
+
     # ── 查詢 ──────────────────────────────────────────────────────
     async def get_answer(self, answer_id: str) -> Answer | None:
         rows = await self._fetch("SELECT * FROM {s}.answers WHERE answer_id = %s", (answer_id,))
@@ -445,6 +476,52 @@ class PostgresRecordStore:
         )
         return [_access(r) for r in rows]
 
+    async def accesses_of_answer(self, answer_id: str) -> list[AccessRecord]:
+        rows = await self._fetch("SELECT * FROM {s}.access_log WHERE answer_id = %s ORDER BY seq", (answer_id,))
+        return [_access(r) for r in rows]
+
+    async def answers_of_agent(
+        self,
+        agent: str,
+        *,
+        tenant_ids: Collection[str] | None = None,
+        entries: Collection[str] | None = None,
+        exclude_entries: Collection[str] | None = None,
+        outcomes: Collection[str] | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AnswerPage:
+        before = _parse_cursor(cursor)
+        limit = max(1, min(int(limit), 500))
+        rows = await self._fetch(
+            "SELECT * FROM {s}.answers WHERE agent = %(agent)s"
+            " AND (%(tenants)s::text[] IS NULL OR tenant_id = ANY(%(tenants)s))"
+            " AND (%(entries)s::text[] IS NULL OR entry = ANY(%(entries)s))"
+            # NOT IN 遇到 NULL 會整列消失；沒有入口的回答不屬於被排除的入口，要留著
+            " AND (%(excluded)s::text[] IS NULL OR entry IS NULL OR NOT (entry = ANY(%(excluded)s)))"
+            " AND (%(outcomes)s::text[] IS NULL OR outcome = ANY(%(outcomes)s))"
+            " AND (%(since)s::timestamptz IS NULL OR created_at >= %(since)s)"
+            " AND (%(until)s::timestamptz IS NULL OR created_at < %(until)s)"
+            " AND (%(before)s::bigint IS NULL OR seq < %(before)s)"
+            " ORDER BY seq DESC LIMIT %(limit)s",
+            {
+                "agent": agent,
+                "tenants": _text_list(tenant_ids),
+                "entries": _text_list(entries),
+                "excluded": _text_list(exclude_entries),
+                "outcomes": _text_list(outcomes),
+                "since": since,
+                "until": until,
+                "before": before,
+                "limit": limit + 1,  # 多取一筆判斷有沒有下一頁
+            },
+        )
+        page = rows[:limit]
+        next_cursor = str(page[-1]["seq"]) if len(rows) > limit else None
+        return AnswerPage(answers=tuple(_answer(r) for r in page), next_cursor=next_cursor)
+
     async def _fetch(self, text: str, params: Any) -> list[dict[str, Any]]:
         async with self._pool.connection() as conn:
             cur = await conn.execute(self._q(text), params)
@@ -489,6 +566,18 @@ async def _one(cur: Any) -> Mapping[str, Any]:
     return row  # type: ignore[no-any-return]
 
 
+def _text_list(values: Collection[str] | None) -> list[str] | None:
+    return None if values is None else [str(v) for v in values]
+
+
+def _parse_cursor(cursor: str | None) -> int | None:
+    if cursor is None or cursor == "":
+        return None
+    if not cursor.isdigit():
+        raise ValueError(f"認不得的游標：{cursor!r}")
+    return int(cursor)
+
+
 def _answer(r: Mapping[str, Any]) -> Answer:
     return Answer(
         answer_id=r["answer_id"],
@@ -507,6 +596,8 @@ def _answer(r: Mapping[str, Any]) -> Answer:
         tool_calls=tuple(r["tool_calls"] or ()),
         outcome=r["outcome"],
         created_at=r["created_at"],
+        entry=r.get("entry"),
+        timing=TurnTiming.from_dict(r["timing"]) if r.get("timing") else None,
     )
 
 
@@ -547,6 +638,7 @@ def _access(r: Mapping[str, Any]) -> AccessRecord:
         conversation_key=r["conversation_key"],
         reason=r["reason"],
         created_at=r["created_at"],
+        answer_id=r.get("answer_id"),
     )
 
 

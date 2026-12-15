@@ -13,12 +13,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+from datetime import datetime
 from typing import Any, Protocol
 
 from dev.record.model import (
     AccessRecord,
     Actor,
     Answer,
+    AnswerPage,
     CaseRevision,
     CaseStatus,
     ConversationSummary,
@@ -75,6 +78,12 @@ class RecordStore(Protocol):
         """記一次「查看他人對話」。"""
         ...
 
+    async def record_answer_access(
+        self, viewer: Actor, answer_id: str, *, reason: str | None = None
+    ) -> AccessRecord:
+        """記一次「查看某一筆回答」，對話鍵取自那筆回答。回答不存在丟 `LookupError`。"""
+        ...
+
     # ── 查詢 ──────────────────────────────────────────────────────
     async def get_answer(self, answer_id: str) -> Answer | None: ...
 
@@ -118,5 +127,32 @@ class RecordStore(Protocol):
         ...
 
     async def accesses_of(self, conversation_key: str) -> list[AccessRecord]:
-        """某段對話被他人查看的紀錄。"""
+        """某段對話被他人查看的紀錄（含依單筆回答記的）。"""
+        ...
+
+    async def accesses_of_answer(self, answer_id: str) -> list[AccessRecord]:
+        """某一筆回答被查看的紀錄，舊的在前。"""
+        ...
+
+    async def answers_of_agent(
+        self,
+        agent: str,
+        *,
+        tenant_ids: Collection[str] | None = None,
+        entries: Collection[str] | None = None,
+        exclude_entries: Collection[str] | None = None,
+        outcomes: Collection[str] | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AnswerPage:
+        """依 agent 列出回答，新的在前，給管理端。
+
+        - `tenant_ids`：只列這些租戶；`None` 不限。空集合列不出任何一筆
+        - `entries`：只列這些入口；`exclude_entries`：排除這些入口（沒有入口的那些照列）
+        - `outcomes`：只列這些結局
+        - `since` 含、`until` 不含，比對寫入時間
+        - `cursor`：上一頁的 `next_cursor`；認不得丟 `ValueError`
+        """
         ...

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
+from datetime import timedelta
 
 import pytest
 
@@ -12,9 +14,11 @@ from dev.record import (
     CaseConflict,
     CaseStatus,
     NewAnswer,
+    NodeTiming,
     SignalKind,
     SignalSource,
     TurnKind,
+    TurnTiming,
 )
 from dev.record.postgres import PostgresRecordStore, open_postgres_record_store
 
@@ -29,7 +33,16 @@ def _key(user: str, thread_hash: str = "0123456789abcdef", agent: str = "demo") 
     return f"{agent}:tenant-a:{user}:{thread_hash}"
 
 
-def _new(actor: Actor, *, key: str | None = None, question: str = "問題", answer: str = "回答") -> NewAnswer:
+def _new(
+    actor: Actor,
+    *,
+    key: str | None = None,
+    question: str = "問題",
+    answer: str = "回答",
+    entry: str | None = None,
+    outcome: str = "done",
+    timing: TurnTiming | None = None,
+) -> NewAnswer:
     return NewAnswer(
         conversation_key=key or _key(actor.user_id),
         client_thread_id="thread-1",
@@ -41,7 +54,9 @@ def _new(actor: Actor, *, key: str | None = None, question: str = "問題", answ
         question=question,
         answer=answer,
         tool_calls=({"name": "lookup", "status": "done"},),
-        outcome="done",
+        outcome=outcome,
+        entry=entry,
+        timing=timing,
     )
 
 
@@ -251,3 +266,150 @@ async def test_access_log(store: PostgresRecordStore) -> None:
     record = await store.record_access(REVIEWER, answer.conversation_key, reason="處理倒讚")
     assert (record.viewer_id, record.viewer_role, record.reason) == ("reviewer-1", "reviewer", "處理倒讚")
     assert await store.accesses_of(answer.conversation_key) == [record]
+
+
+# ── 入口、耗時摘要、依 agent 列出、依單筆留查看紀錄 ──────────────────
+
+TIMING = TurnTiming(
+    total_ms=340,
+    nodes=(NodeTiming("fetch", 20), NodeTiming("flow/draft", 300, 2, 120, 40), NodeTiming("fetch", 10)),
+)
+
+
+async def test_entry_and_timing_round_trip(store: PostgresRecordStore) -> None:
+    written = await store.add_answer(_new(MEMBER_A, entry="web", timing=TIMING))
+    read = await store.get_answer(written.answer_id)
+    assert read == written
+    assert read.entry == "web"
+    assert read.timing == TIMING  # 順序與重複的節點都保留
+
+    bare = await store.add_answer(_new(MEMBER_A))
+    assert (bare.entry, bare.timing) == (None, None)
+
+
+async def test_answers_of_agent_filters(store: PostgresRecordStore) -> None:
+    """驗收 4（篩選）。會紅：篩選沒套用。"""
+    # 寫入時間是毫秒精度，隔幾毫秒寫，時間範圍的比較才不會撞在同一毫秒
+    play = await store.add_answer(_new(MEMBER_A, entry="playground", outcome="done"))
+    await asyncio.sleep(0.005)
+    web = await store.add_answer(_new(MEMBER_A, entry="web", outcome="error"))
+    await asyncio.sleep(0.005)
+    mcp = await store.add_answer(_new(MEMBER_B, entry="mcp", outcome="cancelled"))
+    await store.add_answer(_new(MEMBER_A, key=_key("user-a", agent="other"), entry="web"))
+
+    async def ids(**kw: object) -> list[str]:
+        page = await store.answers_of_agent("demo", **kw)  # type: ignore[arg-type]
+        return [a.answer_id for a in page.answers]
+
+    assert await ids() == [mcp.answer_id, web.answer_id, play.answer_id]  # 新的在前，不含別的 agent
+    assert await ids(exclude_entries=["playground"]) == [mcp.answer_id, web.answer_id]
+    assert await ids(entries=["playground", "web"]) == [web.answer_id, play.answer_id]
+    assert await ids(outcomes=["error"]) == [web.answer_id]
+    assert await ids(tenant_ids=["tenant-a"]) == [mcp.answer_id, web.answer_id, play.answer_id]
+    assert await ids(tenant_ids=["tenant-b"]) == []
+    assert await ids(tenant_ids=[]) == []
+
+    assert await ids(since=web.created_at) == [mcp.answer_id, web.answer_id]
+    assert await ids(until=web.created_at) == [play.answer_id]
+    assert await ids(since=mcp.created_at + timedelta(seconds=1)) == []
+
+
+async def test_exclude_entries_keeps_answers_without_entry(store: PostgresRecordStore) -> None:
+    """`NOT IN` 遇到 NULL 會把沒有入口的回答一起濾掉；排除某入口時它們要留著。"""
+    none = await store.add_answer(_new(MEMBER_A))
+    await store.add_answer(_new(MEMBER_A, entry="playground"))
+    page = await store.answers_of_agent("demo", exclude_entries=["playground"])
+    assert [a.answer_id for a in page.answers] == [none.answer_id]
+
+
+async def test_answers_of_agent_pages(store: PostgresRecordStore) -> None:
+    """驗收 4（分頁）。會紅：分頁重複或漏。"""
+    written = [await store.add_answer(_new(MEMBER_A, question=f"q{i}")) for i in range(5)]
+    first = await store.answers_of_agent("demo", limit=3)
+    assert first.next_cursor is not None
+    second = await store.answers_of_agent("demo", limit=3, cursor=first.next_cursor)
+    assert second.next_cursor is None
+    seen = [a.answer_id for a in (*first.answers, *second.answers)]
+    assert seen == [a.answer_id for a in reversed(written)]  # 不重不漏、新的在前
+
+    exact = await store.answers_of_agent("demo", limit=5)
+    assert len(exact.answers) == 5 and exact.next_cursor is None
+
+    with pytest.raises(ValueError):
+        await store.answers_of_agent("demo", cursor="not-a-cursor")
+
+
+async def test_answer_access_log(store: PostgresRecordStore) -> None:
+    answer = await store.add_answer(_new(MEMBER_A))
+    rec = await store.record_answer_access(REVIEWER, answer.answer_id, reason="稽核")
+    assert (rec.answer_id, rec.viewer_id, rec.viewer_role, rec.conversation_key) == (
+        answer.answer_id,
+        "reviewer-1",
+        "reviewer",
+        answer.conversation_key,
+    )
+    assert await store.accesses_of_answer(answer.answer_id) == [rec]
+    # 依對話查也看得到；依對話記的那種 answer_id 是 None
+    by_conversation = await store.record_access(REVIEWER, answer.conversation_key)
+    assert by_conversation.answer_id is None
+    assert await store.accesses_of(answer.conversation_key) == [rec, by_conversation]
+
+    with pytest.raises(LookupError):
+        await store.record_answer_access(REVIEWER, "no-such-answer")
+
+
+async def test_setup_upgrades_old_tables(scratch_db: str) -> None:
+    """驗收 7：沒有新欄位的舊表跑 `setup()` 後補上，跑兩次不出錯，觸發器還在。
+
+    會紅：補欄位失敗或觸發器不見。
+    """
+    from psycopg import AsyncConnection, errors, sql
+
+    from dev.record.postgres import _DDL, _TRIGGERS, TABLES
+
+    # 加欄位之前的 DDL：同一份 CREATE TABLE，去掉後來加的那段
+    head, marker, tail = _DDL.partition("-- 後來加的欄位")
+    assert marker, "_DDL 找不到補欄位那段的標記"
+    old_ddl = head + tail[tail.index("CREATE OR REPLACE FUNCTION") :]
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(SCHEMA)))
+        await conn.execute(sql.SQL(old_ddl).format(s=sql.Identifier(SCHEMA)))  # type: ignore[arg-type]
+        for table in TABLES:
+            await conn.execute(
+                sql.SQL(_TRIGGERS).format(  # type: ignore[arg-type]
+                    s=sql.Identifier(SCHEMA),
+                    table=sql.Identifier(table),
+                    row_trigger=sql.Identifier(f"{table}_append_only"),
+                    truncate_trigger=sql.Identifier(f"{table}_no_truncate"),
+                )
+            )
+        cur = await conn.execute(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = %s AND column_name IN ('entry', 'timing')",
+            (SCHEMA,),
+        )
+        assert (await cur.fetchone())[0] == 0  # type: ignore[index]
+        await conn.execute(
+            sql.SQL(
+                "INSERT INTO {}.answers (answer_id, conversation_key, client_thread_id, agent, tenant_id, user_id,"
+                " actor_role, graph_version, prompt_version, turn_kind, question, answer, tool_calls, outcome)"
+                " VALUES ('old-1', 'demo:tenant-a:user-a:0123456789abcdef', 't', 'demo', 'tenant-a', 'user-a',"
+                " 'member', 'g', 'p', 'message', '舊問題', '舊回答', '[]', 'done')"
+            ).format(sql.Identifier(SCHEMA))
+        )
+
+    for _ in range(2):
+        async with open_postgres_record_store(scratch_db, schema=SCHEMA, max_size=2) as store:
+            old = await store.get_answer("old-1")
+            assert old is not None and (old.entry, old.timing) == (None, None)
+            new = await store.add_answer(_new(MEMBER_A, entry="web", timing=TIMING))
+            assert (await store.get_answer(new.answer_id)) == new
+            await store.record_answer_access(REVIEWER, "old-1")
+
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        for statement in (
+            "UPDATE {s}.answers SET entry = 'changed'",
+            "UPDATE {s}.answers SET timing = '{{}}'",
+            "UPDATE {s}.access_log SET answer_id = NULL",
+        ):
+            with pytest.raises(errors.RaiseException, match="append-only"):
+                await conn.execute(statement.format(s=SCHEMA))
