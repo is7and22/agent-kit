@@ -75,6 +75,10 @@ pre-commit run --all-files
 
 ## 相容性變更
 
+### 下一版：agent 交紀錄的一部分（`dev.chat.record_part`）
+
+只新增公開介面：節點呼叫 `submit_record_part(question=, tool_calls=, role=, record=)`，核心合併後寫一筆，見 `chat/README.md`「agent 交的那一部分」。都不交時紀錄與 v0.12.0 相同。唯一看得到的差別在 log：核心入口缺角色時那行 error 的前綴從 `[core]` 改成 `[record]`，而且改在一輪結束要寫入時才記（角色可能由 agent 中途交）。
+
 ### 下一版：`dev-chat`、`dev-graphdoc` 多依賴 `dev-manifest`
 
 從 git 引用 `dev-chat` 或 `dev-graphdoc` 時，`dev-manifest` 也要寫進 dependencies、指同一個 tag。既有公開介面的簽名不變；`build_copilot_router` 只多了帶預設值的參數（`manifest`、`recording`、`entry_of`、`detail_of`、`sync_endpoint`），都不給時事件與以前逐字相同。標籤檔的解析搬到 `dev.manifest.labels`，`dev.graphdoc.labels` 照舊可用、輸出不變。

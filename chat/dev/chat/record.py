@@ -51,8 +51,14 @@
 查詢，成本加倍；token 剛好在兩次之間過期，這一輪就不寫。
 
 `astream_events` 一被呼叫就取角色與 trace id，不等串流開始：那時還在請求的處理流程裡，
-追蹤套件的 context（例如目前的 span）還在。角色取不到（`role_of` 回空）這一輪就不寫，記
-error log：沒有角色的紀錄說不出行為者當時有沒有權限。
+追蹤套件的 context（例如目前的 span）還在。角色取不到（`role_of` 回空、agent 也沒交）這一輪
+就不寫，記 error log：沒有角色的紀錄說不出行為者當時有沒有權限。
+
+## agent 交的那一部分
+
+節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、工具呼叫明細、角色、這一輪
+記不記；寫回答時合併，同一欄位以 agent 交的為準。交了 `record=False` 的那一輪一筆都不寫，
+也不記 error。見 `dev.chat.record_part`。
 """
 
 from __future__ import annotations
@@ -69,6 +75,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from dev.chat.agui import namespaced_thread_id
 from dev.chat.declare.flywheel_signal import PendingSignal, collect_pending_signals
+from dev.chat.record_part import RecordPart, collect_record_part
 from dev.chat.turn_timing import TurnTimingCollector
 from dev.record import Actor, AgentVersion, Answer, NewAnswer, RecordStore, SignalKind, TurnKind, TurnTiming
 
@@ -140,7 +147,9 @@ class _Turn:
     conversation_key: str
     client_thread_id: str
     tenant_id: str
-    actor: Actor
+    user_id: str
+    # 已驗身分的角色；取不到時是 None，要等 agent 交（寫入時再檢查）
+    role: str | None
     trace_id: str | None
     turn_kind: TurnKind
     question: str
@@ -176,20 +185,15 @@ class _TurnRecorder:
         user_id = kwargs.get("user_id")
         tenant_id = kwargs.get("tenant_id")
         conversation_key = kwargs.get("thread_id")
-        if not role or not user_id or not tenant_id or not conversation_key:
-            logger.error(
-                "[record] 缺角色、租戶、使用者或對話鍵，這一輪不寫紀錄 | role={} | tenant={} | user={} | thread={}",
-                role,
-                tenant_id,
-                user_id,
-                conversation_key,
-            )
+        if not user_id or not tenant_id or not conversation_key:
+            log_missing(role, tenant_id, user_id, conversation_key)
             return None
         return _Turn(
             conversation_key=str(conversation_key),
             client_thread_id=str(kwargs.get("binding_ref") or ""),
             tenant_id=str(tenant_id),
-            actor=Actor(user_id=str(user_id), role=str(role)),
+            user_id=str(user_id),
+            role=str(role) if role else None,
             trace_id=trace_id,
             turn_kind=turn_kind,
             question=question,
@@ -206,13 +210,13 @@ class _TurnRecorder:
         texts: list[str] = []
         tools: list[dict[str, Any]] = []
         written = False
-        with collect_pending_signals() as pending:
+        with collect_pending_signals() as pending, collect_record_part() as part:
             try:
                 async for ev in source:
                     name = ev.get("event")
                     if name in _TERMINAL and not written:
                         written = True
-                        answer_id = await self._write(turn, texts, tools, str(name), pending)
+                        answer_id = await self._write(turn, texts, tools, str(name), pending, part.part)
                         if answer_id is not None:
                             yield _recorded_event(answer_id)
                     else:
@@ -221,7 +225,7 @@ class _TurnRecorder:
             except Exception:
                 if not written:
                     written = True
-                    await self._write(turn, texts, tools, "error", pending)
+                    await self._write(turn, texts, tools, "error", pending, part.part)
                 raise
             except BaseException:
                 # 客戶端斷線或服務關機：串流被取消（CancelledError）或被關掉（GeneratorExit）。
@@ -229,12 +233,12 @@ class _TurnRecorder:
                 if not written:
                     written = True
                     try:
-                        await asyncio.shield(self._write(turn, texts, tools, "cancelled", pending))
+                        await asyncio.shield(self._write(turn, texts, tools, "cancelled", pending, part.part))
                     except BaseException:  # noqa: BLE001 — 收尾中，寫不進去也要讓原本的取消繼續往外走
                         logger.warning("[record] 被取消的那一輪沒寫進紀錄 | thread={}", turn.conversation_key)
                 raise
             if not written:
-                answer_id = await self._write(turn, texts, tools, "incomplete", pending)
+                answer_id = await self._write(turn, texts, tools, "incomplete", pending, part.part)
                 if answer_id is not None:
                     yield _recorded_event(answer_id)
 
@@ -245,8 +249,9 @@ class _TurnRecorder:
         tools: list[dict[str, Any]],
         outcome: str,
         pending: list[PendingSignal],
+        part: RecordPart,
     ) -> str | None:
-        return await write_turn(self.store, self.version, turn, texts, tools, outcome, pending)
+        return await write_turn(self.store, self.version, turn, texts, tools, outcome, pending, part=part)
 
 
 async def write_turn(
@@ -259,24 +264,36 @@ async def write_turn(
     pending: list[PendingSignal],
     *,
     manifest_version: str | None = None,
+    part: RecordPart | None = None,
 ) -> str | None:
-    """寫一輪回答與這一輪節點送出的系統訊號，回 `answer_id`；寫不進去回 `None`（不丟例外）。
+    """寫一輪回答與這一輪節點送出的系統訊號，回 `answer_id`；寫不進去或不寫回 `None`（不丟例外）。
 
-    `record_turns` 與執行核心（`dev.chat.core`）共用這一份。
+    `part` 是 agent 交的那一部分（`dev.chat.record_part`），同一欄位以它為準；交了 `record=False`
+    就不寫、不記 error。`record_turns` 與執行核心（`dev.chat.core`）共用這一份。
     """
+    part = part or RecordPart()
+    if part.skipped:
+        pending.clear()
+        logger.debug("[record] agent 交了 record=False，這一輪不寫紀錄 | thread={}", turn.conversation_key)
+        return None
+    role = part.role or turn.role
+    if not role:
+        log_missing(role, turn.tenant_id, turn.user_id, turn.conversation_key)
+        pending.clear()
+        return None
     try:
         answer = await store.add_answer(
             NewAnswer(
                 conversation_key=turn.conversation_key,
                 client_thread_id=turn.client_thread_id,
                 tenant_id=turn.tenant_id,
-                actor=turn.actor,
+                actor=Actor(user_id=turn.user_id, role=role),
                 version=version,
                 trace_id=turn.trace_id,
                 turn_kind=turn.turn_kind,
-                question=turn.question,
+                question=turn.question if part.question is None else part.question,
                 answer="".join(texts),
-                tool_calls=tuple(tools),
+                tool_calls=tuple(tools) if part.tool_calls is None else part.tool_calls,
                 outcome=outcome,
                 entry=turn.entry,
                 timing=_timing_summary(turn),
@@ -299,6 +316,17 @@ async def write_turn(
             logger.exception("[record] 系統訊號寫入失敗 | answer={} | subtype={}", answer.answer_id, signal.subtype)
     pending.clear()
     return answer.answer_id
+
+
+def log_missing(role: object, tenant_id: object, user_id: object, conversation_key: object) -> None:
+    """缺角色、租戶、使用者或對話鍵，這一輪不寫：記 error log（不帶問題與回答）。"""
+    logger.error(
+        "[record] 缺角色、租戶、使用者或對話鍵，這一輪不寫紀錄 | role={} | tenant={} | user={} | thread={}",
+        role,
+        tenant_id,
+        user_id,
+        conversation_key,
+    )
 
 
 class _RecordingAgent:

@@ -65,3 +65,4 @@ v0.12.0 的核心寫紀錄時，問題取請求原文、toolCalls 只收工具�
 
 ## 進度
 - 18:14 session-window：派出 backend-ak-record-part
+- 18:16 backend-ak-record-part：開工。python-expert skill 在本機找不到（Skill 工具回 Unknown skill，檔案系統也沒有），照 repo 既有風格寫；審查子代理同樣載不到

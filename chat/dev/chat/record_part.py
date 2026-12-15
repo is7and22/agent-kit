@@ -1,0 +1,150 @@
+"""agent 交給紀錄的那一部分：核心不知道、只有 agent 跑過才知道的欄位。
+
+每一輪的回答由核心寫一筆（`dev.chat.core`，舊接法是 `dev.chat.record.record_turns`）。核心那一部分
+是入口、身分、耗時、token、outcome、trace id、manifest 版本、回答文字；有些欄位只有 agent 知道，
+由 agent 在跑的過程中交出來，核心在整輪結束時合併、寫一次。agent 不直接寫資料庫。
+
+    from dev.chat.record_part import submit_record_part
+
+    async def mask(state):
+        masked = redact(state["messages"][-1].content)
+        submit_record_part(question=masked)          # 存遮蔽後的問題
+        ...
+
+    async def gate(state):
+        if blocked(state):
+            submit_record_part(record=False)         # 這一輪不留紀錄
+        submit_record_part(role=decided_role(state)) # 跑到這裡才知道的角色
+
+| 參數 | 不交時用 |
+|---|---|
+| `question` | 請求原文（續答是決定的 JSON） |
+| `tool_calls` | 核心從工具事件收的 `{name, status}` |
+| `role` | 已驗身分的角色（`role_of`） |
+| `record=False` | 照常寫 |
+
+## 規則
+
+- 可以分幾次交、在不同節點交。同一欄位交了不只一次，以最後一次為準；沒交的欄位不動
+- 合併時 agent 交的蓋過核心的。`tool_calls` 交了就整份取代核心收的，不逐筆合併
+- 核心在整輪跑完（終結事件、例外、取消）才讀，所以最後一個節點交的也算得到。中途失敗或取消
+  的那一輪照常寫一筆失敗紀錄，帶上失敗前已經交的部分
+- 交了 `record=False` 的那一輪一筆都不寫（失敗紀錄也不寫），也不記 error log
+- 沒有接紀錄時呼叫不會出錯，交的東西直接丟掉（記 debug log）
+
+## 為什麼用 contextvars
+
+跟 `emit_flywheel_signal` 同一套：核心在一輪開始時開一個暫存，LangGraph 節點在複製出來的
+context 裡跑，拿到同一個暫存物件，append 進去的東西核心看得到。比起其他做法：
+
+- graph 的 state 欄位：要每個項目的 state 都加同名欄位，而且核心要多讀一次 checkpoint；
+  自己實作 `ChatAgent` 的沒有 graph state 可讀
+- 一個 `CUSTOM` 事件：事件會照原樣送到前端，遮蔽前後的問題、引用明細都不該出去
+- 給 `RecordingConfig` 一個回呼：回呼只拿得到請求與身分，拿不到節點跑出來的東西；三個入口
+  的設定也不同（MCP 沒有 `RecordingConfig`）
+
+三個入口都經 `run_turn`，暫存在那裡開，所以走的是同一條路。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
+from typing import Any
+
+from loguru import logger
+
+
+@dataclass(frozen=True)
+class RecordPart:
+    """agent 交出的那一部分。`None` 代表沒交，用核心的值。"""
+
+    question: str | None = None
+    tool_calls: tuple[dict[str, Any], ...] | None = None
+    role: str | None = None
+    record: bool | None = None
+
+    def merged(self, later: RecordPart) -> RecordPart:
+        """`later` 有交的欄位蓋過這一份。"""
+        return replace(
+            self,
+            **{name: value for name, value in vars(later).items() if value is not None},
+        )
+
+    @property
+    def skipped(self) -> bool:
+        return self.record is False
+
+
+class RecordPartBucket:
+    """一輪的暫存。核心用 `part` 讀合併後的結果。"""
+
+    def __init__(self) -> None:
+        self.part = RecordPart()
+
+    def add(self, part: RecordPart) -> None:
+        self.part = self.part.merged(part)
+
+
+_BUCKET: ContextVar[RecordPartBucket | None] = ContextVar("dev_chat_record_part", default=None)
+
+
+def submit_record_part(
+    *,
+    question: str | None = None,
+    tool_calls: Sequence[Mapping[str, Any]] | None = None,
+    role: str | None = None,
+    record: bool | None = None,
+) -> None:
+    """交出這一輪紀錄裡 agent 那一部分。見模組 docstring。
+
+    值不合法時丟 `TypeError`、`ValueError`（寫錯的是節點，要在開發時就紅）：`tool_calls` 每一筆
+    要是可轉 JSON 的 dict，`role` 不得是空字串。
+    """
+    if question is not None and not isinstance(question, str):
+        raise TypeError(f"question 要是字串：{type(question).__name__}")
+    if role is not None and (not isinstance(role, str) or not role):
+        raise ValueError(f"role 要是非空字串：{role!r}")
+    if record is not None and not isinstance(record, bool):
+        raise TypeError(f"record 要是 bool：{type(record).__name__}")
+    calls: tuple[dict[str, Any], ...] | None = None
+    if tool_calls is not None:
+        if isinstance(tool_calls, (str, bytes, Mapping)):
+            raise TypeError("tool_calls 要是 dict 的序列")
+        calls = tuple(_tool_call(c) for c in tool_calls)
+    bucket = _BUCKET.get()
+    if bucket is None:
+        logger.debug("[record] 沒有接紀錄，agent 交的紀錄部分丟掉")
+        return
+    bucket.add(RecordPart(question=question, tool_calls=calls, role=role, record=record))
+
+
+def _tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(call, Mapping):
+        raise TypeError(f"tool_calls 的每一筆要是 dict：{type(call).__name__}")
+    out = dict(call)
+    try:
+        json.dumps(out)
+    except (TypeError, ValueError) as e:
+        raise TypeError(f"tool_calls 的每一筆要能轉成 JSON：{e}") from e
+    return out
+
+
+@contextmanager
+def collect_record_part() -> Iterator[RecordPartBucket]:
+    """開一輪的暫存。給核心與 `record_turns` 用；項目不必直接呼叫。"""
+    bucket = RecordPartBucket()
+    token = _BUCKET.set(bucket)
+    try:
+        yield bucket
+    finally:
+        try:
+            _BUCKET.reset(token)
+        except ValueError:  # 跨 context 收尾（async generator 被別的 task 關掉）時 reset 不了
+            _BUCKET.set(None)
+
+
+__all__ = ["RecordPart", "RecordPartBucket", "collect_record_part", "submit_record_part"]

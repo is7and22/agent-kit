@@ -181,7 +181,7 @@ app.include_router(
 ```
 
 - 新接法改用上一節的 `recording`；`record_turns` 照舊可用
-- 角色預設讀已驗身分的 `role`，別的位置用 `role_of=` 換。取不到角色的那一輪不寫，記 error log
+- 角色預設讀已驗身分的 `role`，別的位置用 `role_of=` 換。取不到角色（agent 也沒交）的那一輪不寫，記 error log
 - 每一輪看到終結事件（`done`、`interrupt`、`error`）時先寫回答，再送 `CUSTOM` 事件 `answer_recorded`（`value={"answerId": ...}`），最後才送 `RUN_FINISHED`。前端拿 `answerId` 送回饋
 - 寫入失敗不中斷對話，只記 error log、不送 `answer_recorded`。客戶端中途斷線的那一輪不寫
 - `entry_of(request)` 給了，每筆回答記入口；沒給或丟例外就是空
@@ -196,6 +196,41 @@ app.include_router(
 | `GET /agent/{id}/answers?threadId=` | 自己某段對話的回答與 `answerId`，給接回對話時替舊回答掛回饋按鈕。訊息原文照舊從 `/history` 讀 |
 
 待確認佇列、轉評估案例是管理端的事，誰能做由項目決定，本套件不開路徑。項目直接用 `RecordStore`，看別人的對話前呼叫 `record_access` 留紀錄。
+
+### agent 交的那一部分：`submit_record_part`
+
+紀錄由核心寫一筆，但有些欄位只有 agent 跑過才知道。節點呼叫 `dev.chat.record_part.submit_record_part` 交出來，核心在整輪結束時合併、寫一次；agent 不碰資料庫。`recording`（三個入口）與 `record_turns` 都收。
+
+```python
+from dev.chat.record_part import submit_record_part
+
+async def mask(state):                      # 第一個節點：遮蔽個資
+    if blocked(state):
+        submit_record_part(record=False)    # 入口擋下的這一輪不留紀錄
+    submit_record_part(question=redact(state["messages"][-1].content))
+
+async def decide(state):                    # 中間：跑到這裡才知道的角色
+    submit_record_part(role=decided_role(state))
+
+async def answer(state):                    # 最後：引用了哪幾筆
+    submit_record_part(tool_calls=[{"name": "cite", "status": "done", "cited": ids}])
+```
+
+| 參數 | 不交時用 |
+|---|---|
+| `question` | 請求原文（續答是決定的 JSON） |
+| `tool_calls` | 核心從工具事件收的 `{name, status}` |
+| `role` | 已驗身分的角色（`role_of`） |
+| `record=False` | 照常寫 |
+
+- 可以分幾次、在不同節點交；同一欄位以最後一次為準，沒交的不動。合併時 agent 交的蓋過核心的，`tool_calls` 交了就整份取代
+- 核心在整輪跑完才讀（終結事件、例外、取消），最後一個節點交的也算得到。中途失敗或取消照常寫一筆失敗紀錄，帶上已經交的部分
+- 交了 `record=False` 的那一輪一筆都不寫（失敗紀錄也不寫），也不記 error log
+- 交了 `question` 時原文不寫進紀錄的任何欄位，紀錄這邊的 log 本來就不帶問題
+- 值不合法（`tool_calls` 轉不成 JSON、`role` 空字串）當場丟 `TypeError`／`ValueError`；沒接紀錄時交了不會出錯，直接丟掉
+- 都不交時紀錄與以前相同
+
+為什麼用 contextvars（同 `emit_flywheel_signal`）而不用其他形狀：graph 的 state 欄位要每個項目的 state 都加同名欄位，自己實作 `ChatAgent` 的也沒有 state 可讀；`CUSTOM` 事件會原樣送到前端，遮蔽前後的問題與引用明細都不該出去；給 `RecordingConfig` 一個回呼只拿得到請求與身分，拿不到節點跑出來的東西，而且 MCP 入口沒有 `RecordingConfig`。三個入口都經 `run_turn`，暫存在那裡開，走的是同一條路。
 
 ### 管理端讀紀錄：`build_record_admin_router`
 

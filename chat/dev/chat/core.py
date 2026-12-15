@@ -40,6 +40,11 @@ STEP 的其餘欄位直接放在事件本身（`ag_ui.core` 的事件允許額�
 agent 送 `{"event": "outcome", "data": {"id": "<結果種類>"}}` 宣告這一輪的結果種類（manifest 的
 `outcomes`）；沒宣告時是終結的種類：`done`、`interrupt`、`error`、`cancelled`、`incomplete`。
 紀錄的 `outcome` 欄與 `RUN_FINISHED.result.outcome` 是同一個值。
+
+## agent 交的紀錄部分
+
+節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、工具呼叫明細、角色、這一輪記不記。
+暫存在這裡開（三個入口同一條路），整輪跑完寫紀錄時合併，同一欄位以 agent 交的為準。
 """
 
 from __future__ import annotations
@@ -76,10 +81,12 @@ from dev.chat.record import (
     _observe,
     _RecordingAgent,
     _Turn,
+    log_missing,
     role_from_identity,
     write_turn,
 )
-from dev.record import Actor, AgentVersion, RecordStore, TurnKind
+from dev.chat.record_part import collect_record_part
+from dev.record import AgentVersion, RecordStore, TurnKind
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -369,20 +376,16 @@ def _recording_turn(turn: TurnInput, collector: TurnTimingCollector | None) -> _
     if rec is None:
         return None
     user_id, tenant_id = turn.common.get("user_id"), turn.common.get("tenant_id")
-    if not rec.role or not user_id or not tenant_id or not turn.thread_id:
-        logger.error(
-            "[core] 缺角色、租戶、使用者或對話鍵，這一輪不寫紀錄 | role={} | tenant={} | user={} | thread={}",
-            rec.role,
-            tenant_id,
-            user_id,
-            turn.thread_id,
-        )
+    if not user_id or not tenant_id or not turn.thread_id:
+        log_missing(rec.role, tenant_id, user_id, turn.thread_id)
         return None
+    # 角色可以等 agent 交（`dev.chat.record_part`），寫入時才檢查
     return _Turn(
         conversation_key=turn.thread_id,
         client_thread_id=str(turn.common.get("binding_ref") or ""),
         tenant_id=str(tenant_id),
-        actor=Actor(user_id=str(user_id), role=str(rec.role)),
+        user_id=str(user_id),
+        role=str(rec.role) if rec.role else None,
         trace_id=rec.trace_id,
         turn_kind=turn.turn_kind,
         question=turn.question,
@@ -449,6 +452,7 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
             outcome,
             pending,
             manifest_version=version,
+            part=part.part,
         )
 
     async def terminal(event: BaseEvent, pending: list[Any]) -> AsyncIterator[BaseEvent]:
@@ -485,7 +489,7 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
                 update["traceId"] = turn.recording.trace_id
             yield event.model_copy(update=update) if rich else event
 
-    with collect_pending_signals() as pending:
+    with collect_pending_signals() as pending, collect_record_part() as part:
         try:
             async for item in _source(turn, agent, kwargs):
                 name = item.get("event")
