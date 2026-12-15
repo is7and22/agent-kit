@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-mcp-injection
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-15T23:53:51
+---
 # MCP 照 LLM 的方式由 infra 注入
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -52,3 +60,4 @@ LLM 已經是 infra 注入、經閘道（`via_gateway`、`LlmRoles`），MCP 只
 4. 3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 23:53 session-window：派出 backend-ak-mcp-injection
