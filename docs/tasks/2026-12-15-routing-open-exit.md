@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-open-exit
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-15T23:28:08
+closed_at: 2026-12-15T23:44:56
+closed_sha: "1650061"
 ---
 # Routing 的開放出口做成共用元件
 
@@ -74,3 +76,4 @@ authorized: 「分流後面加一個開放的出口  這感覺可以當作一個
   - 驗收 1–3：`chat/tests/test_chat_open_exit.py`（假模型會真的串流，router 裡另有一條一般 ReAct flow）；驗收 4：`manifest/tests/test_manifest.py` 新增段。拿掉唯讀檢查、出口改串流、後段沒接上、拿掉宣告、拿掉撞名檢查、拿掉 extract_text 各跑過一次，都有測試紅
   - 驗證：3.11、3.14 全部測試綠（含 Postgres 測試，829 passed），mypy、lint-imports（13 kept）、pre-commit 綠；審查後的最後一輪修正只動 chat，chat 與 manifest 測試兩版再跑一次綠
   - diff 審查：唯讀子代理兩輪。`python-expert` skill 在本機找不到（Skill 工具回 Unknown skill，~/.claude/skills 也沒有），改用一般 Python／LangGraph 標準。第一輪 2 重要 4 小：跨 flow 撞名讓原文被串出、樣板節點送 content block 原形、串流測試用不串流的假模型驗不到、未綁定呼叫留在 state、JSON Schema 沒擋 1 版帶新欄位、後段另加回答原文留歷史，全部修正並加會紅的測試。第二輪確認 6 項到位，剩 3 小：tool_use block 沒清（已修並加測試）、註解寫錯模組（已修）、同 flow 內撞名（列已知限制）
+- 23:44 session-window：結案 backend-ak-open-exit @ 1650061
