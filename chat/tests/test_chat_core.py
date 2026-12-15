@@ -639,6 +639,89 @@ def test_progress_from_context_reads_mcp_context_shape() -> None:
     assert progress_from_context(_NoToken()) == (None, None)
 
 
+# MCP Python SDK v2（mcp 2.3.0 實測）：工具的 Context 由 `ServerRequestContext` 建，`meta` 是
+# `_extract_meta` 從線上 `params._meta` 驗出的 dict，鍵是 `progress_token`，不是物件屬性。
+# session 用替身：真的 ServerSession 要整條傳輸才建得起來，這裡只看它收到的呼叫。
+
+
+class _RecordingSession:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def send_progress_notification(self, **kwargs: Any) -> None:
+        self.calls.append(kwargs)
+
+
+def _sdk_context(params: dict[str, Any], session: _RecordingSession) -> Any:
+    from mcp.server.context import ServerRequestContext
+    from mcp.server.mcpserver.context import Context
+    from mcp.server.runner import _extract_meta
+
+    request_context = ServerRequestContext(
+        session=session,  # type: ignore[arg-type]
+        lifespan_context={},
+        protocol_version="2025-06-18",
+        method="tools/call",
+        params=params,
+        meta=_extract_meta(params),
+    )
+    return Context(request_context=request_context)
+
+
+async def test_mcp_progress_with_sdk_v2_context_dict_meta(tmp_path: Path) -> None:
+    session = _RecordingSession()
+    ctx = _sdk_context({"name": "ask", "arguments": {}, "_meta": {"progressToken": "tok-v2"}}, session)
+    assert isinstance(ctx.request_context.meta, dict), "SDK v2 的 meta 是 dict，替身形狀要跟著改"
+
+    token, send = progress_from_context(ctx)
+    assert token == "tok-v2" and send is not None
+    agent = _agent(_Behaviour())
+    result = await run_mcp_turn(
+        agent,
+        agent_id=AGENT_ID,
+        identity=_verify(_FakeRequest()),
+        client_thread_id="thread-1",
+        message="問一題",
+        manifest=_manifest(tmp_path, agent),
+        progress_token=token,
+        send_progress=send,
+    )
+    assert len(session.calls) == 2 * result.step_count > 0
+    assert {c["progress_token"] for c in session.calls} == {"tok-v2"}
+    assert [c["progress"] for c in session.calls] == [float(i) for i in range(1, len(session.calls) + 1)]
+
+
+def test_progress_from_context_sdk_v2_without_token_or_outside_request() -> None:
+    from mcp.server.mcpserver.context import Context
+
+    session = _RecordingSession()
+    assert progress_from_context(_sdk_context({"name": "ask", "arguments": {}}, session)) == (None, None)
+    assert progress_from_context(_sdk_context({"name": "ask", "_meta": {"other": 1}}, session)) == (None, None)
+    assert progress_from_context(Context()) == (None, None), "請求外的 Context 取屬性會丟 ValueError，不能漏出來"
+
+
+@pytest.mark.parametrize(
+    ("meta", "expected"),
+    [
+        ({"progress_token": 7}, 7),
+        ({"progressToken": "wire-key"}, "wire-key"),
+        ({"progress_token": True}, None),
+        ({}, None),
+    ],
+)
+def test_progress_from_context_dict_meta_keys(meta: dict[str, Any], expected: str | int | None) -> None:
+    class _Ctx:
+        class request_context:  # noqa: N801
+            pass
+
+        session = _RecordingSession()
+
+    _Ctx.request_context.meta = meta  # type: ignore[attr-defined]
+    token, send = progress_from_context(_Ctx())
+    assert token == expected
+    assert (send is None) == (expected is None)
+
+
 def test_identity_without_tenant_is_rejected() -> None:
     with pytest.raises(ValueError):
         asyncio.run(

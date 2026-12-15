@@ -53,3 +53,9 @@ v0.12.0 的 `progress_from_context` 用 `getattr(meta, "progressToken")` 取 tok
 
 ## 進度
 - 18:49 session-window：派出 backend-ak-mcp-meta
+- 18:52 backend-ak-mcp-meta：先印實際 SDK（mcp 2.3.0）：`_extract_meta` 給 dict `{'progress_token': ...}`；另 SDK v2 的 Context 在請求外取 `request_context`／`session` 丟 `ValueError`，`getattr` 預設值擋不住，一併收成 `(None, None)`
+- 18:52 backend-ak-mcp-meta：`progress_from_context` 讀 dict（`progress_token`，也收 `progressToken`）與物件（`progressToken`）兩種 meta；簽名不改。測試加一支用真 `mcp` 的 `ServerRequestContext`＋`Context` 接 `run_mcp_turn`（session 用替身記呼叫）
+- 18:52 backend-ak-mcp-meta：暫定：token 不是 str／int 或是 bool 時當沒帶（照 MCP 規格與 SDK 自己的 `progress_token_from_params`；可回頭）
+- 18:52 backend-ak-mcp-meta：會紅已驗：換回 v0.12.0 寫法，新測試 4 支紅；拿掉物件那條，既有物件測試紅。沒 token 不送由既有 `test_mcp_without_token_sends_nothing` 與新的無 token 案例守
+- 18:52 backend-ak-mcp-meta：3.14、3.11 各 739 passed／52 skipped，mypy、lint-imports（13 kept）、pre-commit 綠
+- 18:52 backend-ak-mcp-meta：diff 審查：風險低，不開子代理。另記：開工指令要載的 `python-expert` skill 在本機找不到（Skill 工具回 Unknown skill，~/.claude/skills 與 dave 都沒有），照 repo 既有寫法進行

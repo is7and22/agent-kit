@@ -127,13 +127,13 @@ class _Progress:
 def progress_from_context(ctx: Any) -> tuple[ProgressToken | None, SendProgress | None]:
     """從 MCP Python SDK 的工具 `Context` 取 `progressToken` 與送通知的函式；沒帶 token 回 `(None, None)`。
 
-    只用到 `ctx.request_context.meta.progressToken` 與 `ctx.session.send_progress_notification`，
-    不 import `mcp` 套件。
+    只用到 `ctx.request_context.meta` 與 `ctx.session.send_progress_notification`，不 import `mcp` 套件。
+    meta 兩種形狀都讀：SDK v2 是 dict、鍵 `progress_token`（也收 `progressToken`）；舊版是物件、屬性
+    `progressToken`。Context 不在請求中（SDK v2 取屬性會丟 `ValueError`）也當作沒帶 token。
     """
-    request_context = getattr(ctx, "request_context", None)  # 動態取值：MCP SDK 的 Context
-    meta = getattr(request_context, "meta", None)  # 動態取值：MCP SDK 的 RequestContext
-    token = getattr(meta, "progressToken", None)  # 動態取值：MCP SDK 的 RequestParams.Meta
-    session = getattr(ctx, "session", None)  # 動態取值：MCP SDK 的 Context
+    request_context = _attr(ctx, "request_context")  # 動態取值：MCP SDK 的 Context
+    token = _token_from_meta(_attr(request_context, "meta"))  # 動態取值：MCP SDK 的 RequestContext
+    session = _attr(ctx, "session")  # 動態取值：MCP SDK 的 Context
     if token is None or session is None:
         return None, None
 
@@ -141,6 +141,29 @@ def progress_from_context(ctx: Any) -> tuple[ProgressToken | None, SendProgress 
         await session.send_progress_notification(progress_token=progress_token, progress=progress, message=message)
 
     return token, send
+
+
+def _attr(obj: Any, name: str) -> Any:
+    """取屬性；沒有或 property 丟例外都回 None（SDK v2 的 Context 在請求外丟 `ValueError`）。"""
+    if obj is None:
+        return None
+    try:
+        return getattr(obj, name, None)
+    except Exception:  # noqa: BLE001 — 讀不到進度資訊照「不送通知」處理，不讓工具呼叫失敗
+        return None
+
+
+def _token_from_meta(meta: Any) -> ProgressToken | None:
+    """meta 為 Mapping 時讀 `progress_token`／`progressToken` 鍵，否則讀 `progressToken` 屬性；bool 不算。"""
+    if isinstance(meta, Mapping):
+        token = meta.get("progress_token")
+        if token is None:
+            token = meta.get("progressToken")
+    else:
+        token = _attr(meta, "progressToken")
+    if isinstance(token, bool) or not isinstance(token, str | int):
+        return None
+    return token
 
 
 __all__ = ["MCP_ENTRY", "ProgressToken", "SendProgress", "progress_from_context", "run_mcp_turn"]

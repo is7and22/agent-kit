@@ -151,6 +151,8 @@ async def ask(question: str, thread: str, ctx: Context) -> str:
     return result.text
 ```
 
+`progress_from_context` 讀 `ctx.request_context.meta` 的 token：MCP Python SDK v2 的 meta 是 dict（鍵 `progress_token`），舊版是物件（屬性 `progressToken`），兩種都收。沒帶 token、或 Context 不在請求中，回 `(None, None)`，一則進度都不送。
+
 ## 對話紀錄與訊號
 
 每一輪的回答、使用者回饋、系統訊號寫進 `dev-record`（表與查詢見 `record/README.md`）。`build_copilot_router` 的參數不變，接法是包 `get_agent`、多掛一條 router：
