@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-part-answer
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-15T18:58:51
+closed_at: 2026-12-15T19:03:12
+closed_sha: a31fa59
 ---
 # submit_record_part 加 answer：中斷那一輪的回答由 agent 交
 
@@ -56,3 +58,4 @@ authorized: 「應該是各自寫一部分.靠介面溝通.核心寫核心該寫
 - 19:02 backend-ak-part-answer：`submit_record_part(answer=)` 選填，不是字串丟 `TypeError`；`write_turn` 交了就以它為回答欄，核心與 `record_turns` 共用。測試 `chat/tests/test_chat_record_part_answer.py`：interrupt 結束交 answer（串流、同步）、續答交的不蓋中斷那筆、一般結束交與不交（核心與 record_turns）、與 record=False 並用零筆；拿掉合併那一行時 5 條紅
 - 19:02 backend-ak-part-answer：3.14、3.11 各 804 passed／0 skipped（本機臨時 Postgres 容器，跑完已停），mypy、lint-imports（13 kept）、pre-commit 綠。風險低，未開 diff 審查子代理
 - 19:02 backend-ak-part-answer：暫定：技術 skill `python-expert` 在這台載不到（skill 清單與 ~/.claude/skills 都沒有），照現有程式與測試的寫法做
+- 19:03 session-window：結案 backend-ak-part-answer @ a31fa59
