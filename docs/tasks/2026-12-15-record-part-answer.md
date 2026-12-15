@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-part-answer
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-15T18:58:51
+---
 # submit_record_part 加 answer：中斷那一輪的回答由 agent 交
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -44,3 +52,4 @@ authorized: 「應該是各自寫一部分.靠介面溝通.核心寫核心該寫
 3. 3.11、3.14 全部測試（含 Postgres）、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 18:58 session-window：派出 backend-ak-part-answer
