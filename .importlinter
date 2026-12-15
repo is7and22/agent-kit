@@ -6,6 +6,7 @@ root_packages =
     dev.eval
     dev.graphdoc
     dev.infra
+    dev.manifest
     dev.prompts
     dev.record
     dev.trace
@@ -21,6 +22,7 @@ source_modules =
     dev.eval
     dev.graphdoc
     dev.infra
+    dev.manifest
     dev.prompts
     dev.record
     dev.trace
@@ -35,6 +37,7 @@ type = forbidden
 source_modules =
     dev.contracts
 forbidden_modules =
+    dev.manifest
     dev.chat
     dev.eval
     dev.graphdoc
@@ -60,6 +63,7 @@ type = forbidden
 source_modules =
     dev.prompts
 forbidden_modules =
+    dev.manifest
     dev.chat
     dev.contracts
     dev.eval
@@ -73,6 +77,7 @@ type = forbidden
 source_modules =
     dev.eval
 forbidden_modules =
+    dev.manifest
     dev.chat
     dev.contracts
     dev.graphdoc
@@ -98,6 +103,7 @@ type = forbidden
 source_modules =
     dev.record
 forbidden_modules =
+    dev.manifest
     dev.chat
     dev.contracts
     dev.eval
@@ -114,6 +120,7 @@ type = forbidden
 source_modules =
     dev.trace
 forbidden_modules =
+    dev.manifest
     dev.chat
     dev.contracts
     dev.eval
@@ -132,6 +139,7 @@ source_modules =
     dev.contracts
     dev.graphdoc
     dev.infra
+    dev.manifest
     dev.eval
     dev.prompts
     dev.record
@@ -162,6 +170,23 @@ source_modules =
     dev.infra.security
 forbidden_modules =
     dev.infra.autoconfig
+
+# agent 宣告：格式、從圖產生、存檔介面與端點。chat 與 graphdoc 依賴它（核心帶 version、graphdoc 讀標籤檔），
+# 它不依賴其他子套件；存檔介面是 Protocol，dev.record 的 Postgres 實作形狀對得上就能注入，不必互相 import
+[importlinter:contract:manifest-is-leaf]
+name = dev.manifest 不依賴其他子套件
+type = forbidden
+source_modules =
+    dev.manifest
+forbidden_modules =
+    dev.chat
+    dev.contracts
+    dev.eval
+    dev.graphdoc
+    dev.infra
+    dev.prompts
+    dev.record
+    dev.trace
 
 # 產生器只讀宣告與圖，不碰外部資源；LLM 角色以注入的物件讀，不 import dev.infra
 [importlinter:contract:graphdoc-not-infra]

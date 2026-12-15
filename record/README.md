@@ -20,7 +20,7 @@ checkpoint 是 LangGraph 的內部格式，graph 改版就可能讀不回來，�
 
 ## 實際路徑
 
-1. agent 每一輪結束，`dev.chat.record.record_turns` 寫一筆回答，連同入口與耗時摘要
+1. agent 每一輪結束，執行核心（`dev.chat.core`，或舊的 `record_turns`）寫一筆回答，連同入口、耗時摘要與 manifest 的 `version`
 2. 前端送回饋（`POST /agent/{id}/feedback`），或節點用 `emit_flywheel_signal` 送系統訊號，寫一筆訊號
 3. 管理端查待確認佇列（`review_queue`），挑出來用 `create_case` 轉成評估案例，確認後 `set_case_status(..., ACCEPTED)`
 4. `dev.eval.recorded.load_recorded_cases(store)` 讀已收的案例，交給 `run_cases` 跑
@@ -28,13 +28,14 @@ checkpoint 是 LangGraph 的內部格式，graph 改版就可能讀不回來，�
 
 chat 那側的接法見 `chat/README.md`。
 
-## 四張表
+## 五張表
 
 | 表 | 一列是 | 誰寫 |
 |---|---|---|
-| `answers` | 一輪回答：對話鍵、前端 threadId、agent、租戶、使用者、角色、graph 與提示詞版本、trace id、這一輪怎麼開始、問題、回答、工具呼叫摘要、結局、入口、耗時摘要 | `record_turns`，每一輪結束 |
+| `answers` | 一輪回答：對話鍵、前端 threadId、agent、租戶、使用者、角色、graph 與提示詞版本、trace id、這一輪怎麼開始、問題、回答、工具呼叫摘要、結局、入口、耗時摘要、manifest 的 `version` | 執行核心或 `record_turns`，每一輪結束 |
 | `signals` | 一個訊號：回答 id、種類、子類、來源、行為者、角色、備註 | 回饋端點、`record_turns`（系統訊號） |
 | `eval_cases` | 評估案例的一個版本：案例 id、來源回答、狀態、`expected_output`、正解原文、確認人與角色、取代哪一版 | 管理端，經 `create_case`、`set_case_status` |
+| `manifest_versions` | 一份 agent 宣告（`dev.manifest`）：agent、`version`、整份 manifest。主鍵（agent、version），同版本不重存 | 啟動時 `dev.manifest.archive_manifest`，經 `save_manifest` |
 | `access_log` | 有人看了別人的對話：誰、什麼角色、哪段對話、理由，看的是單筆時另記回答 id | 管理端，經 `record_access`、`record_answer_access` |
 
 每一列都有 `created_at`（`timestamptz(3)`，毫秒，由資料庫給）。
@@ -45,12 +46,14 @@ chat 那側的接法見 `chat/README.md`。
 - `timing`（jsonb，可空）：`{"total_ms", "nodes": [{"node", "duration_ms", "model_calls", "input_tokens", "output_tokens"}]}`。節點依走過的順序，同一節點走兩次就是兩項；子圖內的節點寫成 `外層/內層`。型別是 `TurnTiming`、`NodeTiming`
 - 耗時摘要在寫回答的當下於行程內收（`dev.chat.turn_timing`），不事後查追蹤服務；收不到就寫空，回答照寫
 
+- `version`（可空）：這一輪用的 manifest 版本，對到 `manifest_versions`。Python 型別上叫 `manifest_version`（`AgentVersion` 已經用了 `version` 這個名字），管理端單筆回應是 `manifestVersion`
+
 ### 舊表升級
 
-`entry`、`timing` 與 `access_log.answer_id` 是後來加的欄位。`setup()` 先查缺哪些欄位才 `ALTER TABLE` 補上（`ALTER` 會拿 ACCESS EXCLUSIVE 鎖，欄位都在時就不跑，啟動時不會卡住讀寫），重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。
+`entry`、`timing`、`answers.version` 與 `access_log.answer_id` 是後來加的欄位，`manifest_versions` 是後來加的表（`CREATE TABLE IF NOT EXISTS`，建好就掛上同樣的觸發器）。`setup()` 先查缺哪些欄位才 `ALTER TABLE` 補上（`ALTER` 會拿 ACCESS EXCLUSIVE 鎖，欄位都在時就不跑，啟動時不會卡住讀寫），重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。
 
 - `setup=False` 的環境要由 migration 帳號跑一次 `setup()`（或照 `dev.record.postgres._ADDED_COLUMNS`、`_ADDED_INDEXES` 補），agent 的帳號沒有 `ALTER` 權限
-- 先升 kit、還沒補欄位時，`add_answer` 退回舊欄位照寫（不帶入口與耗時摘要），記 warning；管理端的新查詢要等補完欄位才能用
+- 先升 kit、還沒補欄位時，`add_answer` 退回舊欄位照寫（不帶入口、耗時摘要與 version），記 warning；管理端的新查詢要等補完欄位才能用
 - 表已經很大時，`answers_by_agent` 第一次建會擋寫入；先由 migration 用 `CREATE INDEX CONCURRENTLY` 建好同名索引，`setup()` 就會略過
 
 ### 規則

@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 _SCHEMA_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _DRIVER_PREFIXES = ("postgresql+asyncpg://", "postgresql+psycopg://", "postgresql+psycopg2://")
 
-TABLES = ("answers", "signals", "eval_cases", "access_log")
+TABLES = ("answers", "signals", "eval_cases", "access_log", "manifest_versions")
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS {s}.answers (
@@ -129,6 +129,16 @@ CREATE TABLE IF NOT EXISTS {s}.access_log (
 );
 CREATE INDEX IF NOT EXISTS access_log_by_conversation ON {s}.access_log (conversation_key, seq);
 
+-- agent 宣告（dev.manifest）依版本存檔：同一個 agent 的同一個版本只存一份，回答的 version 欄指到這裡
+CREATE TABLE IF NOT EXISTS {s}.manifest_versions (
+    seq bigint GENERATED ALWAYS AS IDENTITY,
+    agent text NOT NULL CHECK (agent <> ''),
+    version text NOT NULL CHECK (version <> ''),
+    manifest jsonb NOT NULL,
+    created_at timestamptz(3) NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (agent, version)
+);
+
 CREATE OR REPLACE FUNCTION {s}.reject_record_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
     RAISE EXCEPTION 'append-only: % on %.% rejected', TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME;
@@ -141,6 +151,7 @@ $fn$;
 _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("answers", "entry", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS entry text"),
     ("answers", "timing", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS timing jsonb"),
+    ("answers", "version", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS version text"),
     (
         "access_log",
         "answer_id",
@@ -241,14 +252,17 @@ class PostgresRecordStore:
             "outcome": new.outcome,
             "entry": new.entry,
             "timing": Jsonb(new.timing.to_dict()) if new.timing is not None else None,
+            "version": new.manifest_version,
         }
         async with self._pool.connection() as conn:
             try:
                 cur = await conn.execute(self._insert_answer(list(params)), params)
             except errors.UndefinedColumn:
                 # `setup=False` 的部署先升了 kit、migration 還沒補欄位：照舊欄位寫，紀錄不能因此斷掉
-                logger.warning("answers 表還沒有 entry、timing 欄位，這筆不寫入口與耗時摘要；請跑 setup() 補欄位")
-                legacy = [c for c in params if c not in ("entry", "timing")]
+                logger.warning(
+                    "answers 表還沒有 entry、timing 或 version 欄位，這筆只寫舊欄位；請跑 setup() 補欄位"
+                )
+                legacy = [c for c in params if c not in ("entry", "timing", "version")]
                 cur = await conn.execute(self._insert_answer(legacy), params)
             return _answer(await _one(cur))
 
@@ -550,6 +564,25 @@ class PostgresRecordStore:
         next_cursor = str(page[-1]["seq"]) if len(rows) > limit else None
         return AnswerPage(answers=tuple(_answer(r) for r in page), next_cursor=next_cursor)
 
+    # ── agent 宣告依版本存檔（`dev.manifest.ManifestArchive` 的形狀）────────
+    async def save_manifest(self, agent: str, version: str, manifest: dict[str, Any]) -> bool:
+        """存一份 agent 宣告；這個 agent 的這個版本已經存過就不動，回 `False`。"""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                self._q(
+                    "INSERT INTO {s}.manifest_versions (agent, version, manifest) VALUES (%s, %s, %s)"
+                    " ON CONFLICT (agent, version) DO NOTHING RETURNING seq"
+                ),
+                (agent, version, Jsonb(manifest)),
+            )
+            return await cur.fetchone() is not None
+
+    async def get_manifest(self, agent: str, version: str) -> dict[str, Any] | None:
+        rows = await self._fetch(
+            "SELECT manifest FROM {s}.manifest_versions WHERE agent = %s AND version = %s", (agent, version)
+        )
+        return dict(rows[0]["manifest"]) if rows else None
+
     async def _fetch(self, text: str, params: Any) -> list[dict[str, Any]]:
         async with self._pool.connection() as conn:
             cur = await conn.execute(self._q(text), params)
@@ -626,6 +659,7 @@ def _answer(r: Mapping[str, Any]) -> Answer:
         created_at=r["created_at"],
         entry=r.get("entry"),
         timing=TurnTiming.from_dict(r["timing"]) if r.get("timing") else None,
+        manifest_version=r.get("version"),
     )
 
 

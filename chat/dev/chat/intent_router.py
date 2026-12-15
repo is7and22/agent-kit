@@ -171,6 +171,13 @@ def _leaf_interrupt_ids(state: StateSnapshot) -> list[str]:
     return ids
 
 
+def _task_chunk(chunk: Any) -> dict | None:
+    """`tasks` 串流的一筆（`(namespace, "tasks", payload)`）→ `{"ns": [...], **payload}`。其他形狀回 None。"""
+    if not (isinstance(chunk, tuple) and len(chunk) == 3 and chunk[1] == "tasks" and isinstance(chunk[2], dict)):
+        return None
+    return {"ns": [str(part) for part in chunk[0]], **chunk[2]}
+
+
 def _is_inner_node_event(metadata: dict) -> bool:
     """這個 `on_chain_end` 事件是否來自 flow **內部**的節點（而非 flow 本身）。
 
@@ -804,6 +811,9 @@ class IntentRouter:
         return reply
 
     # ── 串流版 ───────────────────────────────────────────────────────
+    #: 執行核心看這個決定要不要帶 `stream_steps=True`：沒有這個屬性的 agent 不支援那個參數
+    streams_steps = True
+
     async def astream_events(
         self,
         thread_id: str,
@@ -819,6 +829,7 @@ class IntentRouter:
         tool_results: list | None = None,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         callbacks: Sequence[BaseCallbackHandler] = (),
+        stream_steps: bool = False,
     ) -> AsyncIterator[dict]:
         """跑 graph 並產生 SSE 事件（dict，可直接交給 sse-starlette）。
 
@@ -905,7 +916,7 @@ class IntentRouter:
                 ToolMessage(content=r["content"], tool_call_id=r["tool_call_id"])
                 for r in tool_results
             ]
-        async for ev in self._stream(stream_input, config, thread_id, is_disconnected):
+        async for ev in self._stream(stream_input, config, thread_id, is_disconnected, stream_steps):
             yield ev
 
     async def aresume_events(
@@ -925,6 +936,7 @@ class IntentRouter:
         client_tools: list | None = None,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
         callbacks: Sequence[BaseCallbackHandler] = (),
+        stream_steps: bool = False,
     ) -> AsyncIterator[dict]:
         """恢復被 `interrupt()` 暫停的圖。
 
@@ -954,7 +966,7 @@ class IntentRouter:
         stream_input: Command[Any] = (
             Command(resume=decision, update=update) if update else Command(resume=decision)
         )
-        async for ev in self._stream(stream_input, config, thread_id, is_disconnected):
+        async for ev in self._stream(stream_input, config, thread_id, is_disconnected, stream_steps):
             yield ev
 
     async def pending_interrupts(self, thread_id: str) -> list[str]:
@@ -1002,9 +1014,15 @@ class IntentRouter:
         config: RunnableConfig,
         thread_id: str,
         is_disconnected: Callable[[], Awaitable[bool]] | None,
+        stream_steps: bool = False,
     ) -> AsyncIterator[dict]:
         """`astream_events`／`aresume_events` 共用的 producer/consumer SSE 迴圈。兩者
-        唯一的差異是 `stream_input`（新訊息或 `Command(resume=...)`）。"""
+        唯一的差異是 `stream_input`（新訊息或 `Command(resume=...)`）。
+
+        `stream_steps`：執行核心（`dev.chat.core`）要每一步的開始與結果時帶 True。圖改用
+        LangGraph 的 `tasks` 串流（含子圖）跑，每個 task 事件原樣送成 `{"event": "step",
+        "data": {"ns": [...], **task}}`；`data` 是 dict 不是 JSON 字串（裡面有訊息物件與例外，
+        由核心決定怎麼送）。不帶就跟以前一樣，不送 `step`。"""
         # 樣板回覆節點名（沒有 LLM token stream，要在 on_chain_end 手動發 text），由各
         # flow 的節點自己宣告。flow 以 subgraph 掛進 parent graph，同名時會命中兩次，
         # 下方另外用 `_is_inner_node_event()` 濾掉「flow 作為 parent 節點」的那一次。
@@ -1049,8 +1067,12 @@ class IntentRouter:
 
         async def _produce() -> None:
             try:
+                # `stream_mode`／`subgraphs` 經 astream_events 轉給圖的 astream：輸出變成根圖的
+                # `on_chain_stream`，其他事件（模型 token、工具、節點結束）不受影響
+                step_kwargs: dict[str, Any] = {"stream_mode": ["tasks"], "subgraphs": True} if stream_steps else {}
                 async for ev in self._get_graph().astream_events(
                     stream_input, config=config, version="v2",  # type: ignore[arg-type]  # 部分 state 當輸入，LangGraph 接受但型別宣告要求完整 ChatState
+                    **step_kwargs,
                 ):
                     await queue.put(ev)
             except Exception as exc:  # noqa: BLE001 — 轉交給消費端統一處理錯誤
@@ -1088,6 +1110,13 @@ class IntentRouter:
                 data = ev.get("data", {})
                 metadata = ev.get("metadata", {}) or {}
                 node = metadata.get("langgraph_node", "")
+
+                # 0) 每一步的開始與結果（只有帶 stream_steps 才有）：根圖的 on_chain_stream
+                if kind == "on_chain_stream" and stream_steps and not ev.get("parent_ids"):
+                    step = _task_chunk(data.get("chunk"))
+                    if step is not None:
+                        yield {"event": "step", "data": step}
+                    continue
 
                 # 1) LLM token stream → event: text
                 #    **白名單**：只有帶 `@llm_reply_node` 宣告的節點，token 才外流給使用者。

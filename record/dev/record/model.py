@@ -204,6 +204,9 @@ class NewAnswer:
     # 從哪個入口來（值由項目定，例 `web`、`mcp`）；耗時摘要收不到時為 None
     entry: str | None = None
     timing: TurnTiming | None = None
+    # 回答當下的 agent 宣告版本（`dev.manifest` 的 `version`，內容雜湊）；沒接 manifest 的為 None。
+    # 欄名在資料表與管理端回應是 `version`；這裡的 `version` 已是 graph 與提示詞版本，所以另取名
+    manifest_version: str | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -236,6 +239,7 @@ class Answer:
     created_at: datetime
     entry: str | None = None
     timing: TurnTiming | None = None
+    manifest_version: str | None = None
 
 
 @dataclass(frozen=True)

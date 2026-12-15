@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from collections.abc import AsyncIterator
 from datetime import timedelta
 
@@ -426,3 +427,76 @@ async def test_setup_upgrades_old_tables(scratch_db: str) -> None:
         ):
             with pytest.raises(errors.RaiseException, match="append-only"):
                 await conn.execute(statement.format(s=SCHEMA))
+
+
+async def test_manifest_version_round_trip(store: PostgresRecordStore) -> None:
+    """回答的 version 欄由寫入端帶、讀取端讀回；沒帶時是 None。"""
+    with_version = await store.add_answer(replace(_new(MEMBER_A), manifest_version="0123456789abcdef"))
+    without = await store.add_answer(_new(MEMBER_A))
+    assert (await store.get_answer(with_version.answer_id)).manifest_version == "0123456789abcdef"  # type: ignore[union-attr]
+    assert (await store.get_answer(without.answer_id)).manifest_version is None  # type: ignore[union-attr]
+
+
+async def test_manifest_archive_is_append_only(store: PostgresRecordStore, scratch_db: str) -> None:
+    """同版本不重存、不同版本多一列、存了讀得回；UPDATE 與 DELETE 被擋。"""
+    from psycopg import AsyncConnection, errors
+
+    first = {"id": "demo", "version": "0123456789abcdef", "nodes": []}
+    assert await store.save_manifest("demo", "0123456789abcdef", first) is True
+    assert await store.save_manifest("demo", "0123456789abcdef", {"changed": True}) is False
+    assert await store.save_manifest("demo", "fedcba9876543210", {"id": "demo"}) is True
+    assert await store.get_manifest("demo", "0123456789abcdef") == first
+    assert await store.get_manifest("demo", "no-such-version") is None
+    assert await store.get_manifest("other", "0123456789abcdef") is None
+
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        cur = await conn.execute(f"SELECT count(*) FROM {SCHEMA}.manifest_versions")
+        assert (await cur.fetchone())[0] == 2  # type: ignore[index]
+        for statement in ("UPDATE {s}.manifest_versions SET manifest = '{{}}'", "DELETE FROM {s}.manifest_versions"):
+            with pytest.raises(errors.RaiseException, match="append-only"):
+                await conn.execute(statement.format(s=SCHEMA))
+
+
+async def test_setup_adds_version_column_and_archive_table_to_old_db(scratch_db: str) -> None:
+    """舊庫（沒有 answers.version、沒有 manifest_versions）跑 setup：補欄、建表、跑兩次不出錯、觸發器仍擋 UPDATE。
+
+    會紅：補欄或建表失敗、第二次 setup 出錯、新表或新欄沒有觸發器。
+    """
+    from psycopg import AsyncConnection, errors
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(f"DROP TABLE {SCHEMA}.manifest_versions")
+        cur = await conn.execute(
+            "SELECT count(*) FROM information_schema.columns"
+            " WHERE table_schema = %s AND table_name = 'answers' AND column_name = 'version'",
+            (SCHEMA,),
+        )
+        assert (await cur.fetchone())[0] == 0  # type: ignore[index]
+
+    for _ in range(2):
+        async with open_postgres_record_store(scratch_db, schema=SCHEMA, max_size=2) as store:
+            written = await store.add_answer(replace(_new(MEMBER_A), manifest_version="0123456789abcdef"))
+            assert (await store.get_answer(written.answer_id)) == written
+            await store.save_manifest("demo", "0123456789abcdef", {"id": "demo"})
+
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        for statement in (
+            "UPDATE {s}.answers SET version = 'changed'",
+            "UPDATE {s}.manifest_versions SET version = 'changed'",
+        ):
+            with pytest.raises(errors.RaiseException, match="append-only"):
+                await conn.execute(statement.format(s=SCHEMA))
+
+
+async def test_old_answers_table_without_setup_drops_version(scratch_db: str) -> None:
+    """`setup=False` 且還沒補 version 欄：回答照寫，只是不帶 version。"""
+    from psycopg import AsyncConnection
+
+    await _create_old_tables(scratch_db)
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
+        written = await store.add_answer(replace(_new(MEMBER_A), manifest_version="0123456789abcdef"))
+        assert written.manifest_version is None
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        cur = await conn.execute(f"SELECT count(*) FROM {SCHEMA}.answers")
+        assert (await cur.fetchone())[0] == 1  # type: ignore[index]

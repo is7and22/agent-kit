@@ -185,6 +185,26 @@ class TurnTimingCollector(BaseCallbackHandler):
             )
         return TurnTiming(total_ms=_ms(now - self.started), nodes=tuple(nodes))
 
+    def node_runs(self) -> list[NodeTiming] | None:
+        """每一次走過的節點，依開始順序，含只包住子圖的外層節點；收集途中出過錯回 `None`。
+
+        執行核心拿它填 `STEP_FINISHED` 的耗時與 token：與 `summary()` 是同一份資料，
+        同一個節點的數字兩邊相同。還沒結束的節點算到現在。
+        """
+        if self._broken:
+            return None
+        now = self._clock()
+        return [
+            NodeTiming(
+                node=self._path(run_id),
+                duration_ms=_ms((run.ended if run.ended is not None else now) - run.started),
+                model_calls=run.model_calls,
+                input_tokens=run.input_tokens,
+                output_tokens=run.output_tokens,
+            )
+            for run_id, run in self._nodes.items()
+        ]
+
     def _path(self, run_id: UUID) -> str:
         names: list[str] = []
         current: UUID | None = run_id

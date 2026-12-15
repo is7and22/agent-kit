@@ -93,6 +93,64 @@ build_copilot_router(..., error_message=error_message)
 
 回字串就用它，回 `None` 用固定文字；這個函式自己丟例外時也退回固定文字。flow 裡丟的例外會先被 `IntentRouter` 接住，只剩訊息字串，所以這裡收到的是包了那個字串的 `RuntimeError`，原本的例外型別拿不到。要給使用者看特定文字，請在 flow 裡就把例外訊息寫成那段文字，再在這裡判斷要不要放行。`ResumeRejected` 從 `dev.chat.agui` import。
 
+## 執行核心：串流、同步、MCP 共用一份
+
+`dev.chat.core.run_turn` 跑一輪、產生 AG-UI 事件，紀錄也在這裡寫一次。三種入口只負責轉換：
+
+| 入口 | 怎麼接 | 回什麼 |
+|---|---|---|
+| 串流 | `POST /agent/{id}/run`（既有） | SSE 事件流 |
+| 同步 | `build_copilot_router(sync_endpoint=True)` 多掛 `POST /agent/{id}/invoke`，body 與 `/run` 相同 | `{threadId, runId, text, status, outcome, version, traceId, answerId, stepCount, interrupts, error}` |
+| MCP | 在自己的 MCP 工具裡呼叫 `dev.chat.mcp_entry.run_mcp_turn` | `TurnResult`；帶 `progressToken` 時每個步驟送一則遞增的 `notifications/progress`，結束後不再送 |
+
+```python
+from dev.chat.core import Detail, RecordingConfig
+from dev.record import AgentVersion
+
+app.include_router(
+    build_copilot_router(
+        get_agent=lambda r: r.app.state.agent,
+        verify_token=verify,
+        agent_id="assistant",
+        manifest=manifest,                          # dev.manifest.Manifest：STEP 事件、version
+        recording=RecordingConfig(
+            store=lambda r: r.app.state.record_store,
+            version=AgentVersion(graph=GRAPH_VERSION, prompt=PROMPT_SHA),
+            trace_id_of=current_trace_id,
+        ),
+        entry_of=lambda r: r.headers.get("x-entry"),          # 記進紀錄、交給 detail_of
+        detail_of=lambda identity, entry: Detail.FULL if identity.get("role") == "operator" else Detail.STATUS,
+        sync_endpoint=True,
+    ),
+    prefix="/agui",
+)
+```
+
+- 參數都帶預設值，都不給時事件與以前完全相同
+- `recording` 取代 `record_turns`：每一輪寫一筆回答，多記 manifest 的 `version`；入口沒給 `entry_of` 時分別是 `agui`、`sync`，MCP 由呼叫端在 `TurnRecording.entry` 給。兩個都接時核心會拆掉 `record_turns` 那層，只寫一筆
+- `detail_of` 決定串流送多少 `ACTIVITY_SNAPSHOT`。沒給一律 `status`。入口用戶端改得了，判斷要看身分
+- `IntentRouter` 有 `streams_steps = True`，核心會叫它多送 LangGraph `tasks` 串流的步驟；自己實作 `ChatAgent` 的不必改，只是沒有 STEP 事件
+- 事件欄位、分級與 outcome 的定義見 `manifest/README.md` 最後一節
+
+MCP 的接法（本套件不 import `mcp`）：
+
+```python
+from dev.chat.core import TurnRecording
+from dev.chat.mcp_entry import progress_from_context, run_mcp_turn
+
+@server.tool()
+async def ask(question: str, thread: str, ctx: Context) -> str:
+    identity = verify(ctx)
+    token, send = progress_from_context(ctx)
+    result = await run_mcp_turn(
+        agent, agent_id="assistant", identity=identity, client_thread_id=thread, message=question,
+        manifest=manifest,
+        recording=TurnRecording(store, VERSION, identity["role"], trace_id, "mcp"),
+        progress_token=token, send_progress=send,
+    )
+    return result.text
+```
+
 ## 對話紀錄與訊號
 
 每一輪的回答、使用者回饋、系統訊號寫進 `dev-record`（表與查詢見 `record/README.md`）。`build_copilot_router` 的參數不變，接法是包 `get_agent`、多掛一條 router：
@@ -122,6 +180,7 @@ app.include_router(
 )
 ```
 
+- 新接法改用上一節的 `recording`；`record_turns` 照舊可用
 - 角色預設讀已驗身分的 `role`，別的位置用 `role_of=` 換。取不到角色的那一輪不寫，記 error log
 - 每一輪看到終結事件（`done`、`interrupt`、`error`）時先寫回答，再送 `CUSTOM` 事件 `answer_recorded`（`value={"answerId": ...}`），最後才送 `RUN_FINISHED`。前端拿 `answerId` 送回饋
 - 寫入失敗不中斷對話，只記 error log、不送 `answer_recorded`。客戶端中途斷線的那一輪不寫

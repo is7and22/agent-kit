@@ -68,6 +68,9 @@ if TYPE_CHECKING:
     from langchain_core.callbacks import BaseCallbackHandler
     from langgraph.checkpoint.base import BaseCheckpointSaver
 
+    from dev.chat.core import DetailOf, RecordingConfig, TurnInput
+    from dev.manifest import Manifest
+
 # `Interrupt.reason` 是分類路由提示（`tool_call` / `input_required`），不是卡片型別。
 # 本層的中斷都是「人在卡片上選或確認」，一律 input_required；卡片型別走 metadata。
 REASON_INPUT_REQUIRED = "input_required"
@@ -151,102 +154,146 @@ async def to_agui_events(
     一律給。來源的 `error` 事件只有字串（`IntentRouter` 自己接住例外），這裡包成
     `RuntimeError` 再交出去，原本的例外型別拿不到。
     """
-    yield RunStartedEvent(thread_id=thread_id, run_id=run_id)
-
-    message_id = f"msg-{uuid.uuid4().hex[:12]}"
-    emitted_tool_calls: set[str] = set()
-    text_open = False
-    finished = False
-
+    translator = AguiTranslator(thread_id=thread_id, run_id=run_id, error_message=error_message)
+    yield translator.started()
     try:
         async for item in source:
-            name = item.get("event")
-            raw = item.get("data") or "{}"
+            for event in translator.feed(item):
+                yield event
+    except Exception as e:  # noqa: BLE001 — 最外層：串流中途失敗也要給客戶端一個終結事件
+        for event in translator.fail(e):
+            yield event
+        return
+    # 來源提早結束（既沒 done 也沒 interrupt）也要收尾，否則客戶端會等到逾時
+    for event in translator.close():
+        yield event
 
-            if name == "text":
-                if not text_open:
-                    yield TextMessageStartEvent(message_id=message_id, role="assistant")
-                    text_open = True
-                chunk = _as_dict(_loads(raw)).get("chunk", "")
-                if chunk:
-                    yield TextMessageContentEvent(message_id=message_id, delta=str(chunk))
 
-            elif name in ("interrupt", "done", "error"):
-                if text_open:
-                    yield TextMessageEndEvent(message_id=message_id)
-                    text_open = False
-                if name == "interrupt":
-                    yield RunFinishedEvent(
-                        thread_id=thread_id,
-                        run_id=run_id,
+class AguiTranslator:
+    """`to_agui_events` 的轉換規則，一次吃一個來源事件。執行核心（`dev.chat.core`）也用它。
+
+    `feed` 回這個來源事件翻出來的 AG-UI 事件（可能零個或多個）；`fail` 是串流中途丟例外；
+    `close` 是來源結束。終結事件（`RUN_FINISHED`、`RUN_ERROR`）之後 `finished` 為真。
+    """
+
+    def __init__(
+        self,
+        *,
+        thread_id: str,
+        run_id: str,
+        error_message: Callable[[BaseException], str] | None = None,
+    ) -> None:
+        self.thread_id = thread_id
+        self.run_id = run_id
+        self.error_message = error_message
+        self.message_id = f"msg-{uuid.uuid4().hex[:12]}"
+        self._emitted_tool_calls: set[str] = set()
+        self._text_open = False
+        self.finished = False
+
+    def started(self) -> RunStartedEvent:
+        return RunStartedEvent(thread_id=self.thread_id, run_id=self.run_id)
+
+    def _end_text(self) -> list[BaseEvent]:
+        if not self._text_open:
+            return []
+        self._text_open = False
+        return [TextMessageEndEvent(message_id=self.message_id)]
+
+    def feed(self, item: Mapping[str, Any]) -> list[BaseEvent]:
+        name = item.get("event")
+        raw = item.get("data") or "{}"
+        out: list[BaseEvent] = []
+
+        if name == "text":
+            if not self._text_open:
+                out.append(TextMessageStartEvent(message_id=self.message_id, role="assistant"))
+                self._text_open = True
+            chunk = _as_dict(_loads(raw)).get("chunk", "")
+            if chunk:
+                out.append(TextMessageContentEvent(message_id=self.message_id, delta=str(chunk)))
+
+        elif name in ("interrupt", "done", "error"):
+            out += self._end_text()
+            if name == "interrupt":
+                out.append(
+                    RunFinishedEvent(
+                        thread_id=self.thread_id,
+                        run_id=self.run_id,
                         outcome=RunFinishedInterruptOutcome(
                             interrupts=[_interrupt_from_payload(_loads(raw))],
                         ),
                     )
-                elif name == "done":
-                    yield RunFinishedEvent(
-                        thread_id=thread_id,
-                        run_id=run_id,
+                )
+            elif name == "done":
+                out.append(
+                    RunFinishedEvent(
+                        thread_id=self.thread_id,
+                        run_id=self.run_id,
                         outcome=RunFinishedSuccessOutcome(),
                     )
-                else:
-                    message = str(_as_dict(_loads(raw)).get("message", "unknown error"))
-                    if error_message is not None:
-                        message = error_message(RuntimeError(message))
-                    yield RunErrorEvent(message=message)
-                finished = True
+                )
+            else:
+                message = str(_as_dict(_loads(raw)).get("message", "unknown error"))
+                if self.error_message is not None:
+                    message = self.error_message(RuntimeError(message))
+                out.append(RunErrorEvent(message=message))
+            self.finished = True
 
-            elif name == "client_tool_call":
-                call = _as_dict(_loads(raw))
-                call_id = str(call.get("id") or f"call-{uuid.uuid4().hex[:12]}")
-                # 去重在上游已經做了；這裡是第二道，只讓「協定被違反」在日誌留下痕跡。
-                # 同一個 id 送兩次時客戶端會什麼都不執行，而伺服器照樣正常結束，
-                # 兩邊都不會報錯。
-                if call_id in emitted_tool_calls:
-                    logger.warning(
-                        "[AGUI] 同一個 toolCallId 重複送出，已略過 | thread={} | toolCallId={} | name={}",
-                        thread_id,
-                        call_id,
-                        call.get("name"),
-                    )
-                    continue
-                emitted_tool_calls.add(call_id)
-                # 掛在這一輪的訊息上，客戶端才知道是哪一則 assistant 要求的
-                yield ToolCallStartEvent(
+        elif name == "client_tool_call":
+            call = _as_dict(_loads(raw))
+            call_id = str(call.get("id") or f"call-{uuid.uuid4().hex[:12]}")
+            # 去重在上游已經做了；這裡是第二道，只讓「協定被違反」在日誌留下痕跡。
+            # 同一個 id 送兩次時客戶端會什麼都不執行，而伺服器照樣正常結束，
+            # 兩邊都不會報錯。
+            if call_id in self._emitted_tool_calls:
+                logger.warning(
+                    "[AGUI] 同一個 toolCallId 重複送出，已略過 | thread={} | toolCallId={} | name={}",
+                    self.thread_id,
+                    call_id,
+                    call.get("name"),
+                )
+                return out
+            self._emitted_tool_calls.add(call_id)
+            # 掛在這一輪的訊息上，客戶端才知道是哪一則 assistant 要求的
+            out.append(
+                ToolCallStartEvent(
                     tool_call_id=call_id,
                     tool_call_name=str(call.get("name") or ""),
-                    parent_message_id=message_id,
+                    parent_message_id=self.message_id,
                 )
-                # 參數一次送完：LLM 的 tool_calls 在節點結束時已經完整
-                yield ToolCallArgsEvent(
+            )
+            # 參數一次送完：LLM 的 tool_calls 在節點結束時已經完整
+            out.append(
+                ToolCallArgsEvent(
                     tool_call_id=call_id,
                     delta=json.dumps(call.get("args") or {}, ensure_ascii=False),
                 )
-                yield ToolCallEndEvent(tool_call_id=call_id)
+            )
+            out.append(ToolCallEndEvent(tool_call_id=call_id))
 
-            else:
-                # tool / ui / 之後新增的事件：原樣保留，不猜語意
-                yield CustomEvent(name=str(name), value=_loads(raw))
+        else:
+            # tool / ui / 之後新增的事件：原樣保留，不猜語意
+            out.append(CustomEvent(name=str(name), value=_loads(raw)))
+        return out
 
-    except Exception as e:  # noqa: BLE001 — 最外層：串流中途失敗也要給客戶端一個終結事件
+    def fail(self, e: BaseException) -> list[BaseEvent]:
         if isinstance(e, ResumeRejected):
             pass  # 預期內的拒絕，`_guarded_resume` 已經記過 warning；不印 traceback
         else:
-            logger.exception("[AGUI] stream failed | thread={}", thread_id)
-        if text_open:
-            yield TextMessageEndEvent(message_id=message_id)
-        yield RunErrorEvent(message=error_message(e) if error_message is not None else str(e))
-        return
+            logger.opt(exception=e).error("[AGUI] stream failed | thread={}", self.thread_id)
+        out = self._end_text()
+        out.append(RunErrorEvent(message=self.error_message(e) if self.error_message is not None else str(e)))
+        self.finished = True
+        return out
 
-    # 來源提早結束（既沒 done 也沒 interrupt）也要收尾，否則客戶端會等到逾時
-    if not finished:
-        if text_open:
-            yield TextMessageEndEvent(message_id=message_id)
-        yield RunFinishedEvent(
-            thread_id=thread_id,
-            run_id=run_id,
-            outcome=RunFinishedSuccessOutcome(),
-        )
+    def close(self) -> list[BaseEvent]:
+        if self.finished:
+            return []
+        out = self._end_text()
+        out.append(RunFinishedEvent(thread_id=self.thread_id, run_id=self.run_id, outcome=RunFinishedSuccessOutcome()))
+        self.finished = True
+        return out
 
 
 def encode_sse(event: BaseEvent) -> dict[str, str]:
@@ -413,6 +460,8 @@ class AguiAgent:
     verify_thread_binding: Callable[[dict[str, Any], str], Awaitable[None]] | None = None
     get_checkpointer: Callable[[Request], BaseCheckpointSaver[Any]] | None = None
     resolve_decisions: Callable[[dict[str, Any]], list[Any]] | None = None
+    # 這個 agent 的宣告。給了，事件帶 `version`、步驟只送 manifest 裡的節點、紀錄記 version
+    manifest: Manifest | None = None
 
 
 def build_copilot_router(
@@ -428,8 +477,18 @@ def build_copilot_router(
     resolve_decisions: Callable[[dict[str, Any]], list[Any]] | None = None,
     extra_agents: Mapping[str, AguiAgent] | None = None,
     error_message: Callable[[BaseException], str | None] | None = None,
+    manifest: Manifest | None = None,
+    recording: RecordingConfig | None = None,
+    entry_of: Callable[[Request], str | None] | None = None,
+    detail_of: DetailOf | None = None,
+    sync_endpoint: bool = False,
 ) -> APIRouter:
-    """建出 AG-UI 端點：`GET /info`、`POST /agent/{id}/run`、`GET /agent/{id}/history`。
+    """建出 AG-UI 端點：`GET /info`、`POST /agent/{id}/run`、`GET /agent/{id}/history`，
+    `sync_endpoint=True` 時多一條 `POST /agent/{id}/invoke`。
+
+    `/run` 是串流（SSE），`/invoke` 是同步：同一份 body、同一套防護，收完執行核心
+    （`dev.chat.core.run_turn`）的事件流後回 `{threadId, runId, text, status, outcome, version,
+    traceId, answerId, stepCount, interrupts, error}`。兩者都只轉換核心的事件，不自己跑圖。
 
     - `get_agent(request)`：回要跑的 agent。
     - `verify_token(request)`：驗不過自己丟 `HTTPException(401)`；驗過回 dict，
@@ -462,7 +521,21 @@ def build_copilot_router(
 
     分派刻意不對稱：只有一個 agent 時，路徑上的 id 對不上仍用那一個（記 warning），
     避免既有客戶端送錯 id 就整個 404；多 agent 時沒有「唯一那個」可退，回 404。
+
+    執行核心的選用參數（都不給時事件與以前逐字相同）：
+
+    - `manifest`：主 agent 的宣告（`dev.manifest.Manifest`）；多掛的 agent 放在 `AguiAgent.manifest`。
+      給了才送 STEP 事件、`RUN_STARTED.version`、`RUN_FINISHED.result` 與 `RUN_ERROR.stepCount`
+    - `recording`：`dev.chat.core.RecordingConfig`，每一輪由核心寫一筆回答（含 version）。取代
+      `record_turns`；兩個都接時核心拆掉 `record_turns` 那層，只寫一筆
+    - `entry_of(request)`：這一輪從哪個入口來（例：讀請求標頭），記進紀錄、交給 `detail_of`；
+      不給或回空時是 `agui`（`/run`）或 `sync`（`/invoke`）
+    - `detail_of(identity, entry)`：串流的詳細程度（`dev.chat.core.Detail`）。不給一律 `status`。
+      入口用戶端改得了，判斷要看身分
+    - `sync_endpoint`：多掛同步的 `/invoke`
     """
+    from dev.chat.core import TurnInput, collect_turn, resolve_detail, run_turn  # 核心引用本模組，延到這裡才 import
+
     registry: dict[str, AguiAgent] = {
         agent_id: AguiAgent(
             get_agent=get_agent,
@@ -470,6 +543,7 @@ def build_copilot_router(
             verify_thread_binding=verify_thread_binding,
             get_checkpointer=get_checkpointer,
             resolve_decisions=resolve_decisions,
+            manifest=manifest,
         ),
     }
     for extra_id, spec in (extra_agents or {}).items():
@@ -513,7 +587,8 @@ def build_copilot_router(
             return agent_id, registry[agent_id]
         raise HTTPException(status_code=404, detail=f"Unknown agent: {requested}")
 
-    async def run(request: Request, requested_agent_id: str) -> EventSourceResponse:
+    async def prepare(request: Request, requested_agent_id: str, default_entry: str) -> tuple[TurnInput, dict[str, Any], str | None]:
+        """請求 → 核心的輸入。`/run` 與 `/invoke` 共用：同一份 body、同一套防護。"""
         identity = verify_token(request)
         body = await request.json()
         if not isinstance(body, dict):
@@ -559,17 +634,21 @@ def build_copilot_router(
             "client_tools": body.get("tools"),
             "callbacks": router_callbacks,
         }
+        entry = _entry(request, default_entry)
+        turn = TurnInput(
+            agent=agent,
+            thread_id=thread_id,
+            run_id=run_id,
+            common=common,
+            manifest=spec.manifest,
+            recording=recording.resolve(request, identity, entry) if recording is not None else None,
+            error_message=error_text,
+        )
 
-        source: AsyncIterator[dict[str, Any]]
         if resume is not None:
             logger.info("[AGUI] resume | thread={} | agent={}", thread_id, resolved_id)
-            source = _guarded_resume(
-                agent,
-                thread_id=thread_id,
-                answered=_resume_interrupt_ids(body),
-                decision=resume,
-                common=common,
-            )
+            turn.resume = resume
+            turn.answered = frozenset(_resume_interrupt_ids(body))
         else:
             # 客戶端執行完工具之後的那一輪：body 裡沒有新的 user 訊息，只多了 tool 訊息。
             # 不分流的話會撈到上一個問題重跑一次，而工具結果被忽略。
@@ -581,23 +660,52 @@ def build_copilot_router(
                     resolved_id,
                     len(tool_results),
                 )
-                source = agent.astream_events(message=None, tool_results=tool_results, **common)
+                turn.tool_results = tool_results
             else:
                 # 沒有 user 訊息是合法的：那是由 agent 先開口
                 logger.info("[AGUI] run | thread={} | agent={}", thread_id, resolved_id)
-                source = agent.astream_events(message=_last_user_message(body), **common)
+                turn.message = _last_user_message(body)
+        return turn, identity, entry
 
+    def _entry(request: Request, default: str) -> str:
+        if entry_of is not None:
+            try:
+                raw = entry_of(request)
+                if raw:
+                    return str(raw)
+            except Exception:  # noqa: BLE001 — 入口取不到只是用預設值
+                logger.exception("[AGUI] 取入口失敗，用預設值 | default={}", default)
+        return default
+
+    async def run(request: Request, requested_agent_id: str) -> EventSourceResponse:
+        turn, identity, entry = await prepare(request, requested_agent_id, "agui")
+        turn.detail = await resolve_detail(detail_of, identity, entry)
         # `sep="\n"` 是線材格式的硬需求：sse_starlette 預設 "\r\n"，而 `@ag-ui/client`
         # 只用 /\n\n/ 切事件塊。送 \r\n\r\n 的話整條串流會黏成一塊，要到結束才在
         # JSON.parse 失敗，看起來像內容壞掉而不是格式問題。
-        events = _with_interrupt_ids(
-            to_agui_events(source, thread_id=thread_id, run_id=run_id, error_message=error_text),
-            agent,
-            thread_id=thread_id,
-        )
-        return EventSourceResponse(_encoded(events, error_text), sep="\n")
+        return EventSourceResponse(_encoded(run_turn(turn), error_text), sep="\n")
+
+    async def invoke(request: Request, requested_agent_id: str) -> dict[str, Any]:
+        """同步：收完核心的事件流，回最後結果。分級不影響這裡（只回結果，不回步驟內容）。"""
+        turn, _, _ = await prepare(request, requested_agent_id, "sync")
+        turn.rich = True
+        result = await collect_turn(run_turn(turn))
+        return {
+            "threadId": turn.common["binding_ref"],
+            "runId": turn.run_id,
+            "text": result.text,
+            "status": result.status,
+            "outcome": result.outcome,
+            "version": result.version,
+            "traceId": result.trace_id,
+            "answerId": result.answer_id,
+            "stepCount": result.step_count,
+            "interrupts": result.interrupts,
+            "error": result.error,
+        }
 
     run_endpoint: Callable[..., Any] = rate_limit(run) if rate_limit is not None else run
+    invoke_endpoint: Callable[..., Any] = rate_limit(invoke) if rate_limit is not None else invoke
 
     async def history(request: Request, requested_agent_id: str, threadId: str = "") -> dict[str, Any]:  # noqa: N803 — 查詢參數名是線材格式
         """這個 thread 的對話歷史，唯讀。
@@ -646,6 +754,13 @@ def build_copilot_router(
         methods=["POST"],
         response_model=None,
     )
+    if sync_endpoint:
+        router.add_api_route(
+            "/agent/{requested_agent_id}/invoke",
+            invoke_endpoint,
+            methods=["POST"],
+            response_model=None,
+        )
     router.add_api_route("/agent/{requested_agent_id}/history", history, methods=["GET"])
     return router
 

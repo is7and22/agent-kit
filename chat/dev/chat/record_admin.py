@@ -252,6 +252,8 @@ def _detail_wire(a: Answer) -> dict[str, Any]:
         "answer": a.answer,
         "toolCalls": list(a.tool_calls),
         "version": {"graph": a.graph_version, "prompt": a.prompt_version},
+        # agent 宣告的版本，前端拿它查 `/agent/{id}/manifest?version=`。`version` 鍵已是 graph 與提示詞版本
+        "manifestVersion": a.manifest_version,
         "timing": _timing_wire(a.timing),
     }
 

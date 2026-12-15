@@ -70,6 +70,7 @@ group = "甲區"       # 選填：節點屬於哪一區，進 facts JSON；一�
 label = "欄位齊了嗎"           # 必填：菱形裡寫要判斷什麼
 ```
 
+- 解析由 `dev.manifest.labels` 負責，正式環境產生 manifest 讀的是同一份檔。manifest 多認的欄位（`[groups.<id>]`、`parallel_group`、`emits`）graphdoc 不輸出，facts 與流程圖不受影響，見 `manifest/README.md`
 - 宣告了圖上沒有的節點 id 或路由函式：產生器直接報錯並列出是哪些
 - 圖上有而沒宣告的節點顯示 id、路由函式顯示函式名，列在圖下的「未宣告」；設定了 `node_labels` 時 `--require-declared` 會擋
 - 沒有 `node_labels` 的設定檔照舊可用：流程圖顯示 id，其他段落不變，`--require-declared` 不因標籤擋

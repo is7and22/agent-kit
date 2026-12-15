@@ -3,4 +3,4 @@ from __future__ import annotations
 
 from dev.manifest.flowread import flow_structure, node_ids, route_names
 
-__all__ = ["flow_structure", "node_ids", "route_names"]
+__all__ = ("flow_structure", "node_ids", "route_names")

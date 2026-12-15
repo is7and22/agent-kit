@@ -61,7 +61,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from fastapi import APIRouter, HTTPException, Request
 from loguru import logger
@@ -129,6 +129,12 @@ def record_turns(
     return wrapped
 
 
+class TimingSource(Protocol):
+    """給得出這一輪耗時摘要的東西：`TurnTimingCollector`，或核心先算好的那一份。"""
+
+    def summary(self) -> TurnTiming | None: ...
+
+
 @dataclass
 class _Turn:
     conversation_key: str
@@ -139,7 +145,7 @@ class _Turn:
     turn_kind: TurnKind
     question: str
     entry: str | None = None
-    timing: TurnTimingCollector | None = None
+    timing: TimingSource | None = None
 
 
 @dataclass
@@ -240,40 +246,59 @@ class _TurnRecorder:
         outcome: str,
         pending: list[PendingSignal],
     ) -> str | None:
-        try:
-            answer = await self.store.add_answer(
-                NewAnswer(
-                    conversation_key=turn.conversation_key,
-                    client_thread_id=turn.client_thread_id,
-                    tenant_id=turn.tenant_id,
-                    actor=turn.actor,
-                    version=self.version,
-                    trace_id=turn.trace_id,
-                    turn_kind=turn.turn_kind,
-                    question=turn.question,
-                    answer="".join(texts),
-                    tool_calls=tuple(tools),
-                    outcome=outcome,
-                    entry=turn.entry,
-                    timing=_timing_summary(turn),
-                )
+        return await write_turn(self.store, self.version, turn, texts, tools, outcome, pending)
+
+
+async def write_turn(
+    store: RecordStore,
+    version: AgentVersion,
+    turn: _Turn,
+    texts: list[str],
+    tools: list[dict[str, Any]],
+    outcome: str,
+    pending: list[PendingSignal],
+    *,
+    manifest_version: str | None = None,
+) -> str | None:
+    """寫一輪回答與這一輪節點送出的系統訊號，回 `answer_id`；寫不進去回 `None`（不丟例外）。
+
+    `record_turns` 與執行核心（`dev.chat.core`）共用這一份。
+    """
+    try:
+        answer = await store.add_answer(
+            NewAnswer(
+                conversation_key=turn.conversation_key,
+                client_thread_id=turn.client_thread_id,
+                tenant_id=turn.tenant_id,
+                actor=turn.actor,
+                version=version,
+                trace_id=turn.trace_id,
+                turn_kind=turn.turn_kind,
+                question=turn.question,
+                answer="".join(texts),
+                tool_calls=tuple(tools),
+                outcome=outcome,
+                entry=turn.entry,
+                timing=_timing_summary(turn),
+                manifest_version=manifest_version,
             )
-        except Exception:  # noqa: BLE001 — 紀錄寫不進去不能讓使用者這一輪失敗
-            logger.exception("[record] 回答寫入失敗 | thread={}", turn.conversation_key)
-            return None
-        for signal in list(pending):
-            try:
-                await self.store.add_signal(
-                    answer.answer_id,
-                    SignalKind.SYSTEM,
-                    Actor(user_id=f"node:{signal.node}", role=SYSTEM_ROLE),
-                    subtype=signal.subtype,
-                    note=signal.note,
-                )
-            except Exception:  # noqa: BLE001
-                logger.exception("[record] 系統訊號寫入失敗 | answer={} | subtype={}", answer.answer_id, signal.subtype)
-        pending.clear()
-        return answer.answer_id
+        )
+    except Exception:  # noqa: BLE001 — 紀錄寫不進去不能讓使用者這一輪失敗
+        logger.exception("[record] 回答寫入失敗 | thread={}", turn.conversation_key)
+        return None
+    for signal in list(pending):
+        try:
+            await store.add_signal(
+                answer.answer_id,
+                SignalKind.SYSTEM,
+                Actor(user_id=f"node:{signal.node}", role=SYSTEM_ROLE),
+                subtype=signal.subtype,
+                note=signal.note,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("[record] 系統訊號寫入失敗 | answer={} | subtype={}", answer.answer_id, signal.subtype)
+    pending.clear()
+    return answer.answer_id
 
 
 class _RecordingAgent:
