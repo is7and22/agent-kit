@@ -55,7 +55,25 @@ authorized: 「要.這部分幾乎是一個新的定義. 是不是要定義類�
 
 ### 三、同一份執行核心
 
-10. **核心**：一份執行核心跑一次問答，產生事件流。事件與 AG-UI 對齊：`RUN_STARTED`、`STEP_STARTED`（`stepName` 為節點 id）、`STEP_FINISHED`（`stepName`）、文字、工具呼叫、`CUSTOM`、`RUN_FINISHED`（帶 outcome 與 `version`）、`RUN_ERROR`、等使用者回應的中斷。節點事件只帶節點 id 與 `version`，不帶中文標籤（標籤由前端查 manifest）
+10. **核心與事件**（2026-12-15 改寫，使用者：「要，改寫規則 10」）：
+    - 來源：核心從 LangGraph 的 `tasks` 串流（必要時 `debug`）取每一步的開始與結果（id、name、input、triggers、error、interrupts、result），不另寫蒐集程式；耗時與模型用量沿用既有的 `TurnTimingCollector`，兩者以節點 id 對上
+    - 事件照 AG-UI 分開送：
+      - `RUN_STARTED`
+      - `STEP_STARTED`：節點 id（`stepName`）、這一輪的第幾步（同一節點走兩次分得出）、開始時間
+      - `STEP_FINISHED`：節點 id、第幾步、狀態（成功、失敗、中斷）、耗時、模型呼叫次數、輸入與輸出 token、錯誤代碼（不帶堆疊與例外內文）
+      - `ACTIVITY_SNAPSHOT`：節點產出的內容（見下面的分級），帶節點 id 與第幾步
+      - 文字、工具呼叫、中斷
+      - `RUN_FINISHED`：狀態、outcome、總耗時、總 token、總步數、`version`；`RUN_ERROR` 同樣帶已走的步數
+    - AG-UI 的 `STEP_*` 事件只定義 `stepName`，其餘欄位放得進事件本身就放（照 `ag_ui.core` 型別允許的方式），放不進就改用同時送出的 `CUSTOM`，兩種做法擇一並寫進規範文件
+    - 所有事件不帶中文標籤，標籤由前端查 manifest；都帶 `version`（或由 `RUN_STARTED` 帶一次，規範文件寫明）
+    - **詳細程度依入口分三級**，由項目依入口注入，沒注入的入口一律「狀態」：
+      | 級 | 送什麼 |
+      |---|---|
+      | 狀態 | 上面的 STEP、RUN 事件，不送 `ACTIVITY_SNAPSHOT` |
+      | 內容 | 再加 manifest 標了 `emits` 的節點產出（`ACTIVITY_SNAPSHOT`） |
+      | 完整 | 每一步的輸入與結果都用 `ACTIVITY_SNAPSHOT` 送 |
+    - MCP 進度通知與同步入口不受分級影響：MCP 只送進度，同步只回最後結果
+    - `STEP_FINISHED` 的耗時與 token 和寫進紀錄的耗時摘要是同一份資料，不各算一次
 11. **三種入口只轉換，不執行**：
     - 串流（AG-UI SSE）：把核心事件轉成 AG-UI 事件送出，含 `STEP_STARTED`、`STEP_FINISHED`
     - 同步（新增 HTTP 端點，路徑照慣例）：收完核心事件流，回最後結果：回答文字、outcome、`version`、trace id、回答 id
@@ -72,6 +90,7 @@ authorized: 「要.這部分幾乎是一個新的定義. 是不是要定義類�
 - `STEP_STARTED` 與 `STEP_FINISHED` 沒配對：節點丟例外時也要送 `STEP_FINISHED`（或 `RUN_ERROR` 前先收尾），否則前端一直顯示「進行中」
 - 子圖節點：事件的 `stepName` 與紀錄裡的節點名、manifest 的節點 id 要是同一個值（子圖照既有 `外層/內層` 的寫法），三處對不上紀錄頁就配不到標籤
 - MCP 進度通知要遞增，執行結束後不得再送
+- 分級預設放錯：沒注入的入口送出完整內容，中間的檢索文件與送給模型的內容就給到一般使用者，畫面上看起來只是「資訊比較多」，不會報錯。預設一定是「狀態」，測試要驗沒注入的情況
 - 標籤檔解析搬家後 graphdoc 輸出要逐字相同，拿現有的 graphdoc 測試與一份範例專案的 facts 前後比對
 
 實際路徑：agent 定義（圖＋標籤檔＋id、name、examples、outcomes）→ 產生 manifest、驗證、存版本 → 使用者從某入口提問 → 核心跑圖、送事件流 → 入口轉成 AG-UI、同步結果或 MCP 進度與結果 → 核心寫一筆回答（含 version）→ 管理端單筆帶 version → 前端用 `/manifest?version=` 查標籤
@@ -94,7 +113,8 @@ authorized: 「要.這部分幾乎是一個新的定義. 是不是要定義類�
 2. `version`：同內容打亂順序算兩次相同；改一個標籤、一條提示、一個結果種類各自讓它改變。會紅：順序影響雜湊，或改了內容雜湊沒變
 3. JSON Schema 與 Python 型別改一邊不改另一邊，一致性測試紅
 4. `/manifest`：沒身分 401；回目前版本；`?version=` 回舊版、不存在的版本 404；注入判斷回看不到時 403。改圖重啟後存檔多一列、同版本重啟不多。會紅：舊版查不到、重複存檔
-5. 串流入口跑一輪：事件依序為 `RUN_STARTED`、每個走過的節點一對 `STEP_STARTED`／`STEP_FINISHED`（`stepName` 等於 manifest 節點 id）、文字、`RUN_FINISHED`（帶 outcome、`version`）；節點丟例外時該節點仍有收尾事件再 `RUN_ERROR`。會紅：沒有 STEP 事件、沒配對、事件帶了標籤
+5. 串流入口跑一輪：事件依序為 `RUN_STARTED`、每個走過的節點一對 `STEP_STARTED`／`STEP_FINISHED`（`stepName` 等於 manifest 節點 id，同一節點走兩次第幾步不同）、文字、`RUN_FINISHED`（狀態、outcome、總耗時、總 token、總步數、`version`）；`STEP_FINISHED` 的耗時與 token 等於那筆紀錄的耗時摘要；節點丟例外時該節點仍有 `STEP_FINISHED`（狀態失敗、只有錯誤代碼）再 `RUN_ERROR`。會紅：沒有 STEP 事件、沒配對、事件帶了標籤或例外內文、數字與紀錄不同
+5bis. 分級：同一輪在三個級各跑一次。「狀態」沒有任何 `ACTIVITY_SNAPSHOT`；「內容」只有標了 `emits` 的節點有；「完整」每一步都有，且內容等於 LangGraph `tasks` 給的輸入與結果。沒注入分級的入口等同「狀態」。會紅：狀態級漏出內容、內容級送了沒標 `emits` 的節點、沒注入時預設不是狀態
 6. 同一個假 agent 從串流、同步、MCP 三個入口各跑一次：各寫一筆回答（不多不少），除入口與時間外欄位相同，`version` 有值；同步回的文字等於串流文字串接。會紅：任一入口沒寫、寫兩筆、欄位不同
 7. MCP 入口帶 `progressToken` 收到遞增的進度通知、結束後沒有再送；不帶就一則都沒有。會紅：沒送、不遞增、結束後還送
 8. 斷線、同對話鎖、中斷續答、耗時收集丟例外四種既有行為，既有測試不改照綠
