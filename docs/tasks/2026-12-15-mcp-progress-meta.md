@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-mcp-meta
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-15T18:49:45
+---
 # MCP 進度通知讀不到 MCP SDK v2 的 meta
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -44,3 +52,4 @@ v0.12.0 的 `progress_from_context` 用 `getattr(meta, "progressToken")` 取 tok
 3. 3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 18:49 session-window：派出 backend-ak-mcp-meta
