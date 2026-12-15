@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-record-admin
 dispatched_at: 2026-12-15T15:22:54
+closed_at: 2026-12-15T15:43:52
+closed_sha: 11e987b
 ---
 # 對話紀錄加入口與耗時摘要，並提供依 agent 列出、看單筆的管理端查詢
 
@@ -83,3 +85,4 @@ authorized: 「共用要抽象到 agent kit .照理這邊介面只是顯示 agen
   - 暫定：舊表未補欄位（setup=False 先升 kit）時 `add_answer` 退回舊欄位照寫並記 warning，不讓紀錄斷掉
   - 權限突變（驗收 6）：f2ad03b 後拿掉單筆權限判斷 → 4 紅；拿掉列出權限判斷 → 4 紅；還原後兩端點都還在呼叫 `viewer()`，測試回綠
   - diff 審查：唯讀子代理，`python-expert` 本機找不到（已知），照一般 Python 實務審；必修 0。可修 1–7 全修：setup 先查欄位再 ALTER（避免每次啟動拿 ACCESS EXCLUSIVE 鎖）、舊表退回寫入、新方法拆到 `RecordAdminStore`、補「prompt | 串流模型」歸屬測試（突變只認直接父 run 會紅）、`RecordScope` 驗輸入、naive 時間 422、tool/retriever callback 包 try。不修：游標用 seq、未知 agent 先 404、同步平行節點 children 計數的理論 race（只影響包裝節點列不列）
+- 15:43 session-window：結案 backend-ak-record-admin @ 11e987b
