@@ -65,8 +65,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from fastapi import APIRouter, HTTPException, Request
@@ -74,10 +75,22 @@ from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from dev.chat.agui import namespaced_thread_id
+from dev.chat.confirm_gate import read_decision
 from dev.chat.declare.flywheel_signal import PendingSignal, collect_pending_signals
 from dev.chat.record_part import RecordPart, collect_record_part
 from dev.chat.turn_timing import TurnTimingCollector
-from dev.record import Actor, AgentVersion, Answer, NewAnswer, RecordStore, SignalKind, TurnKind, TurnTiming
+from dev.record import (
+    Actor,
+    AgentVersion,
+    Answer,
+    Decision,
+    DecisionAction,
+    NewAnswer,
+    RecordStore,
+    SignalKind,
+    TurnKind,
+    TurnTiming,
+)
 
 if TYPE_CHECKING:
     from dev.chat.agui import ChatAgent
@@ -136,6 +149,28 @@ def record_turns(
     return wrapped
 
 
+@dataclass(frozen=True)
+class DecisionDraft:
+    """續答那一輪在請求當下取得到的決定；誰回覆（角色可能由 agent 中途交）在寫入時才補上。"""
+
+    decided_at: datetime
+    interrupt_id: str | None
+    action: DecisionAction
+    edited: Any = None
+    reason: str | None = None
+
+    def complete(self, user_id: str, role: str) -> Decision:
+        return Decision(
+            user_id=user_id,
+            role=role,
+            decided_at=self.decided_at,
+            interrupt_id=self.interrupt_id,
+            action=self.action,
+            edited=self.edited,
+            reason=self.reason,
+        )
+
+
 class TimingSource(Protocol):
     """給得出這一輪耗時摘要的東西：`TurnTimingCollector`，或核心先算好的那一份。"""
 
@@ -155,6 +190,7 @@ class _Turn:
     question: str
     entry: str | None = None
     timing: TimingSource | None = None
+    decision: DecisionDraft | None = None
 
 
 @dataclass
@@ -265,11 +301,13 @@ async def write_turn(
     *,
     manifest_version: str | None = None,
     part: RecordPart | None = None,
+    interrupt_ids: Sequence[str] = (),
 ) -> str | None:
     """寫一輪回答與這一輪節點送出的系統訊號，回 `answer_id`；寫不進去或不寫回 `None`（不丟例外）。
 
     `part` 是 agent 交的那一部分（`dev.chat.record_part`），同一欄位以它為準；交了 `record=False`
-    就不寫、不記 error。`record_turns` 與執行核心（`dev.chat.core`）共用這一份。
+    就不寫、不記 error。`interrupt_ids` 是這一輪停在的中斷卡片；`turn.decision` 有值（續答）時，
+    以合併後的使用者與角色補成人的決定一起寫。`record_turns` 與執行核心（`dev.chat.core`）共用這一份。
     """
     part = part or RecordPart()
     if part.skipped:
@@ -298,6 +336,8 @@ async def write_turn(
                 entry=turn.entry,
                 timing=_timing_summary(turn),
                 manifest_version=manifest_version,
+                interrupt_ids=tuple(interrupt_ids),
+                decision=turn.decision.complete(turn.user_id, role) if turn.decision is not None else None,
             )
         )
     except Exception:  # noqa: BLE001 — 紀錄寫不進去不能讓使用者這一輪失敗
@@ -316,6 +356,27 @@ async def write_turn(
             logger.exception("[record] 系統訊號寫入失敗 | answer={} | subtype={}", answer.answer_id, signal.subtype)
     pending.clear()
     return answer.answer_id
+
+
+def decision_draft(decision: object, answered: Collection[str], decided_at: datetime) -> DecisionDraft:
+    """續答送來的值 → 人的決定。動作照 `read_decision`：只有 `{"confirmed": true}` 是確認，認不得的一律取消。
+
+    修改後的內容與理由讀 `edited`、`reason` 兩個鍵，有才帶。`answered` 是客戶端回應的中斷 id
+    （一次只會有一張卡片）。
+    """
+    edited: Any = None
+    reason: str | None = None
+    if isinstance(decision, Mapping):
+        edited = decision.get("edited")
+        raw_reason = decision.get("reason")
+        reason = str(raw_reason) if raw_reason not in (None, "") else None
+    return DecisionDraft(
+        decided_at=decided_at,
+        interrupt_id=min(answered) if answered else None,
+        action=DecisionAction.CONFIRM if read_decision(decision) else DecisionAction.CANCEL,
+        edited=edited,
+        reason=reason,
+    )
 
 
 def log_missing(role: object, tenant_id: object, user_id: object, conversation_key: object) -> None:

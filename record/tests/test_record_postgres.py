@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -21,6 +21,7 @@ from dev.record import (
     TurnKind,
     TurnTiming,
 )
+from dev.record.model import Decision, DecisionAction
 from dev.record.postgres import PostgresRecordStore, open_postgres_record_store
 
 SCHEMA = "kit_record"
@@ -524,3 +525,56 @@ async def test_archive_without_table_does_not_fail(scratch_db: str) -> None:
     async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
         assert await store.save_manifest("demo", "0123456789abcdef", {"id": "demo"}) is False
         assert await store.get_manifest("demo", "0123456789abcdef") is None
+
+
+DECISION = Decision(
+    user_id="user-a",
+    role="member",
+    decided_at=datetime(2026, 1, 2, 3, 4, 5, 678000, tzinfo=UTC),
+    interrupt_id="0123456789abcdef0123456789abcdef",
+    action=DecisionAction.CONFIRM,
+    edited={"note": "改過的內容"},
+    reason="確認過了",
+)
+
+
+async def test_interrupt_ids_and_decision_round_trip(store: PostgresRecordStore) -> None:
+    """中斷那筆的 interrupt_ids、續答那筆的 decision 寫進去讀得回；都沒帶時是空與 None。"""
+    paused = await store.add_answer(replace(_new(MEMBER_A, outcome="interrupt"), interrupt_ids=(DECISION.interrupt_id,)))
+    resumed = await store.add_answer(replace(_new(MEMBER_A), turn_kind=TurnKind.RESUME, decision=DECISION))
+    plain = await store.add_answer(_new(MEMBER_A))
+    assert (await store.get_answer(paused.answer_id)) == paused
+    assert (await store.get_answer(resumed.answer_id)) == resumed
+    read = await store.get_answer(plain.answer_id)
+    assert read is not None and (read.interrupt_ids, read.decision) == ((), None)
+    minimal = replace(DECISION, edited=None, reason=None, action=DecisionAction.CANCEL)
+    again = await store.add_answer(replace(_new(MEMBER_A), turn_kind=TurnKind.RESUME, decision=minimal))
+    assert (await store.get_answer(again.answer_id)).decision == minimal  # type: ignore[union-attr]
+
+
+async def test_missing_only_decision_columns_keeps_version(scratch_db: str) -> None:
+    """已補到 version、還沒補 interrupt_ids 與 decision 的舊表（setup=False）：只拿掉這兩欄，其餘照寫。"""
+    from psycopg import AsyncConnection
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(f"ALTER TABLE {SCHEMA}.answers ADD COLUMN entry text, ADD COLUMN timing jsonb, ADD COLUMN version text")
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
+        written = await store.add_answer(
+            replace(_new(MEMBER_A, entry="web"), manifest_version="0123456789abcdef", decision=DECISION)
+        )
+        assert (written.entry, written.manifest_version, written.decision) == ("web", "0123456789abcdef", None)
+
+
+async def test_setup_adds_decision_columns_with_triggers(scratch_db: str) -> None:
+    """舊庫跑 setup 補上 interrupt_ids、decision，新欄一樣只增不改。"""
+    from psycopg import AsyncConnection, errors
+
+    await _create_old_tables(scratch_db)
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, max_size=2) as store:
+        written = await store.add_answer(replace(_new(MEMBER_A), decision=DECISION, interrupt_ids=("x",)))
+        assert (await store.get_answer(written.answer_id)) == written
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        for statement in ("UPDATE {s}.answers SET decision = NULL", "UPDATE {s}.answers SET interrupt_ids = NULL"):
+            with pytest.raises(errors.RaiseException, match="append-only"):
+                await conn.execute(statement.format(s=SCHEMA))

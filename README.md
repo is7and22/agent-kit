@@ -75,7 +75,9 @@ pre-commit run --all-files
 
 ## 相容性變更
 
-### 下一版：agent 交紀錄的一部分（`dev.chat.record_part`）
+### 下一版：agent 交紀錄的一部分（`dev.chat.record_part`）、人的決定進紀錄
+
+`answers` 多兩欄 `interrupt_ids`、`decision`（jsonb）：`setup()` 會補；`setup=False` 的環境要由 migration 帳號跑一次 `setup()`，沒補之前回答照寫、只是不帶這兩欄。管理端單筆多 `interruptIds`、`decision`。`NewAnswer`、`Answer` 多的兩個欄位都帶預設值。
 
 只新增公開介面：節點呼叫 `submit_record_part(question=, tool_calls=, role=, record=)`，核心合併後寫一筆，見 `chat/README.md`「agent 交的那一部分」。都不交時紀錄與 v0.12.0 相同。唯一看得到的差別在 log：核心入口缺角色、租戶、使用者或對話鍵時那行 error 的前綴從 `[core]` 改成 `[record]`；缺角色的改在一輪結束要寫入時才記（角色可能由 agent 中途交），所以續答被拒（沒有跑圖、本來就不寫）的那一輪不再記這行。
 

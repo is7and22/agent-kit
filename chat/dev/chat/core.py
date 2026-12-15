@@ -73,7 +73,7 @@ from langgraph.errors import GraphInterrupt
 from loguru import logger
 from pydantic_core import to_jsonable_python
 
-from dev.chat.agui import AguiTranslator, ResumeRejected, _guarded_resume, _with_interrupt_ids
+from dev.chat.agui import AguiTranslator, ResumeRejected, _guarded_resume, _pending_interrupts, _with_interrupt_ids
 from dev.chat.declare.flywheel_signal import collect_pending_signals
 from dev.chat.record import (
     ANSWER_RECORDED_EVENT,
@@ -81,6 +81,7 @@ from dev.chat.record import (
     _observe,
     _RecordingAgent,
     _Turn,
+    decision_draft,
     log_missing,
     role_from_identity,
     write_turn,
@@ -391,6 +392,7 @@ def _recording_turn(turn: TurnInput, collector: TurnTimingCollector | None) -> _
         question=turn.question,
         entry=rec.entry,
         timing=collector,
+        decision=decision_draft(turn.resume, turn.answered, datetime.now(UTC)) if turn.resume is not None else None,
     )
 
 
@@ -437,7 +439,7 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
     started = translator.started()
     yield started.model_copy(update={"version": version}) if rich and version is not None else started
 
-    async def write(outcome: str, pending: list[Any]) -> str | None:
+    async def write(outcome: str, pending: list[Any], interrupt_ids: Sequence[str] = ()) -> str | None:
         nonlocal written
         if record is None or written or turn.recording is None:
             return None
@@ -453,6 +455,7 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
             pending,
             manifest_version=version,
             part=part.part,
+            interrupt_ids=interrupt_ids,
         )
 
     async def terminal(event: BaseEvent, pending: list[Any]) -> AsyncIterator[BaseEvent]:
@@ -461,7 +464,7 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
             for ev in steps.close_open("interrupted" if interrupted else "cancelled"):
                 yield ev
             outcome = declared or ("interrupt" if interrupted else "done")
-            answer_id = await write(outcome, pending)
+            answer_id = await write(outcome, pending, await _interrupt_ids(agent, turn) if interrupted else ())
             if answer_id is not None:
                 yield CustomEvent(name=ANSWER_RECORDED_EVENT, value={"answerId": answer_id})
             summary = {
@@ -538,6 +541,20 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
                         yield ev
                 else:
                     yield event
+
+
+async def _interrupt_ids(agent: ChatAgent, turn: TurnInput) -> list[str]:
+    """這一輪停在的中斷卡片 id（與送給客戶端的 `RUN_FINISHED.outcome.interrupts[].id` 同一個值）。
+
+    續答那筆的 `decision.interrupt_id` 靠它對回這一筆。不寫紀錄就不讀；讀不到記 warning、留空。
+    """
+    if turn.recording is None:
+        return []
+    try:
+        return list(await _pending_interrupts(agent, turn.thread_id) or ())
+    except Exception:  # noqa: BLE001 — 讀不到 id 只是對不回續答那筆，回答照寫
+        logger.opt(exception=True).warning("[core] 讀不到中斷 id，這一筆的 interrupt_ids 留空 | thread={}", turn.thread_id)
+        return []
 
 
 def _declared_outcome(item: Mapping[str, Any], manifest: Manifest | None) -> str | None:

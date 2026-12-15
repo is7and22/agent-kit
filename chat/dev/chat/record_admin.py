@@ -48,7 +48,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
 
 from dev.chat.record import RoleOf, VerifyToken, role_from_identity
-from dev.record import Actor, Answer, RecordAdminStore, TurnTiming
+from dev.record import Actor, Answer, Decision, RecordAdminStore, TurnTiming
 
 AdminStoreGetter = Callable[[Request], RecordAdminStore]
 
@@ -255,7 +255,27 @@ def _detail_wire(a: Answer) -> dict[str, Any]:
         # agent 宣告的版本，前端拿它查 `/agent/{id}/manifest?version=`。`version` 鍵已是 graph 與提示詞版本
         "manifestVersion": a.manifest_version,
         "timing": _timing_wire(a.timing),
+        # 這一輪停在的中斷卡片；續答那筆的 `decision.interruptId` 對得上同一段對話裡某筆的這一欄
+        "interruptIds": list(a.interrupt_ids),
+        "decision": _decision_wire(a.decision),
     }
+
+
+def _decision_wire(d: Decision | None) -> dict[str, Any] | None:
+    if d is None:
+        return None
+    out: dict[str, Any] = {
+        "userId": d.user_id,
+        "role": d.role,
+        "decidedAt": d.decided_at.isoformat(),
+        "interruptId": d.interrupt_id,
+        "action": d.action.value,
+    }
+    if d.edited is not None:
+        out["edited"] = d.edited
+    if d.reason is not None:
+        out["reason"] = d.reason
+    return out
 
 
 __all__ = ["RecordScope", "ScopeOf", "TraceLinks", "build_record_admin_router"]

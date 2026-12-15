@@ -186,6 +186,59 @@ class TurnTiming:
         return cls(total_ms=int(d["total_ms"]), nodes=tuple(NodeTiming.from_dict(n) for n in d.get("nodes") or ()))
 
 
+class DecisionAction(StrEnum):
+    """人對中斷卡片的回應。認不得的決定一律記成取消（與 `dev.chat.confirm_gate.read_decision` 同一個預設）。"""
+
+    CONFIRM = "confirm"
+    CANCEL = "cancel"
+
+
+@dataclass(frozen=True)
+class Decision:
+    """續答那一輪人的決定：誰（已驗身分與當下角色）、何時、回應哪個中斷、哪個動作，修改後的內容與理由有才帶。
+
+    `interrupt_id` 對得上中斷那一輪回答的 `interrupt_ids`（同一個對話鍵），兩筆查得出是同一件事。
+    """
+
+    user_id: str
+    role: str
+    decided_at: datetime
+    interrupt_id: str | None
+    action: DecisionAction
+    edited: Any = None
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.user_id or not self.role:
+            raise ValueError(f"Decision 的 user_id 與 role 都不得空：{self!r}")
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "user_id": self.user_id,
+            "role": self.role,
+            "decided_at": self.decided_at.isoformat(),
+            "interrupt_id": self.interrupt_id,
+            "action": self.action.value,
+        }
+        if self.edited is not None:
+            out["edited"] = self.edited
+        if self.reason is not None:
+            out["reason"] = self.reason
+        return out
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> Decision:
+        return cls(
+            user_id=str(d["user_id"]),
+            role=str(d["role"]),
+            decided_at=datetime.fromisoformat(str(d["decided_at"])),
+            interrupt_id=d.get("interrupt_id"),
+            action=DecisionAction(d["action"]),
+            edited=d.get("edited"),
+            reason=d.get("reason"),
+        )
+
+
 @dataclass(frozen=True)
 class NewAnswer:
     """要寫入的一輪回答。`agent` 從對話鍵取；租戶與使用者另外傳並核對對話鍵，兩邊對不上就拒收。"""
@@ -207,6 +260,10 @@ class NewAnswer:
     # 回答當下的 agent 宣告版本（`dev.manifest` 的 `version`，內容雜湊）；沒接 manifest 的為 None。
     # 欄名在資料表與管理端回應是 `version`；這裡的 `version` 已是 graph 與提示詞版本，所以另取名
     manifest_version: str | None = None
+    # 這一輪停在哪幾張中斷卡片（LangGraph `Interrupt.id`）；沒中斷是空的
+    interrupt_ids: tuple[str, ...] = ()
+    # 續答那一輪人的決定；不是續答是 None
+    decision: Decision | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -240,6 +297,8 @@ class Answer:
     entry: str | None = None
     timing: TurnTiming | None = None
     manifest_version: str | None = None
+    interrupt_ids: tuple[str, ...] = ()
+    decision: Decision | None = None
 
 
 @dataclass(frozen=True)

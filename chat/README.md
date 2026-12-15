@@ -232,6 +232,20 @@ async def answer(state):                    # 最後：引用了哪幾筆
 
 為什麼用 contextvars（同 `emit_flywheel_signal`）而不用其他形狀：graph 的 state 欄位要每個項目的 state 都加同名欄位，自己實作 `ChatAgent` 的也沒有 state 可讀；`CUSTOM` 事件會原樣送到前端，遮蔽前後的問題與引用明細都不該出去；給 `RecordingConfig` 一個回呼只拿得到請求與身分，拿不到節點跑出來的東西，而且 MCP 入口沒有 `RecordingConfig`。三個入口都經 `run_turn`，暫存在那裡開，走的是同一條路。
 
+### 人的決定：續答那一輪
+
+接了 `recording`（核心）時，中斷那一輪的回答記下停在哪幾張卡片（`interrupt_ids`，與送給客戶端的 `interruptId` 同一個值），續答那一輪記人的決定（`decision`）：
+
+| 欄位 | 從哪裡來 |
+|---|---|
+| `user_id`、`role` | 這一筆回答的行為者：已驗身分的使用者，角色是合併後的（agent 交了就用 agent 的） |
+| `decided_at` | 續答請求進來的時間（UTC） |
+| `interrupt_id` | 客戶端 `resume[].interruptId`，比對過才會跑圖 |
+| `action` | `confirm` 或 `cancel`，照 `dev.chat.confirm_gate.read_decision`：只有 `payload` 是 `{"confirmed": true}` 才算確認；`status: "cancelled"` 與認不得的形狀一律 `cancel` |
+| `edited`、`reason` | `payload` 的 `edited`、`reason` 鍵，有才帶 |
+
+中斷那筆與續答那筆查得出是同一件事：同一個對話鍵，續答的 `decision.interrupt_id` 在中斷那筆的 `interrupt_ids` 裡。`interruptId` 對不上被拒的續答沒有跑圖，照舊不寫。`record_turns`（舊接法）不記這兩欄：它拿不到客戶端回應的 `interruptId`。
+
 ### 管理端讀紀錄：`build_record_admin_router`
 
 依 agent 列出回答、看單筆，跟使用者自己的 `build_record_router` 分開掛（通常掛在另一個 prefix）：
@@ -261,7 +275,7 @@ app.include_router(
 | 路徑 | 做什麼 |
 |---|---|
 | `GET /agent/{id}/records` | 查詢參數 `entry`、`excludeEntry`、`outcome`（都可重複）、`since`、`until`（ISO 8601，要帶時區，沒帶回 422）、`cursor`、`limit`（1–200）。回 `{records: [{answerId, createdAt, tenantId, userId, role, entry, question, outcome, totalMs, traceId}], nextCursor}`，新的在前 |
-| `GET /agent/{id}/records/{answerId}` | 完整的一筆：上面那些加 `threadId`、`turnKind`、`answer`、`toolCalls`、`version`、`timing`、`traceLinks`。每讀一次寫一筆查看紀錄 |
+| `GET /agent/{id}/records/{answerId}` | 完整的一筆：上面那些加 `threadId`、`turnKind`、`answer`、`toolCalls`、`version`、`timing`、`traceLinks`、`interruptIds`、`decision`（`{userId, role, decidedAt, interruptId, action, edited?, reason?}`，續答才有）。每讀一次寫一筆查看紀錄 |
 
 - `scope_of(identity, agent_id)` 回 `RecordScope`：`None` 或 `RecordScope.none()` 看不到，兩條路徑都 403；`RecordScope.all_tenants()` 看全部租戶；`RecordScope.of("t1", ...)` 只看這些租戶。列出與單筆套同一個範圍，範圍外與不屬於這個 agent 的單筆一律 404，不透露存不存在。預設失敗是收窄：要看全部得明確回 `all_tenants()`
 - 查看紀錄寫不進去就回 500、不給內容

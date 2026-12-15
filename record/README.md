@@ -48,9 +48,15 @@ chat 那側的接法見 `chat/README.md`。
 
 - `version`（可空）：這一輪用的 manifest 版本，對到 `manifest_versions`。Python 型別上叫 `manifest_version`（`AgentVersion` 已經用了 `version` 這個名字），管理端單筆回應是 `manifestVersion`
 
+### 中斷與人的決定
+
+- `interrupt_ids`（jsonb，可空）：這一輪停在的中斷卡片 id（LangGraph `Interrupt.id`，與送給客戶端的 `interruptId` 同一個值）。沒中斷是 `NULL`，型別上是空 tuple
+- `decision`（jsonb，可空）：續答那一輪人的決定，`{"user_id", "role", "decided_at", "interrupt_id", "action", "edited"?, "reason"?}`。`action` 是 `confirm` 或 `cancel`（認不得的決定記成 `cancel`），`edited`、`reason` 有才帶。型別是 `Decision`、`DecisionAction`
+- 中斷那筆與續答那筆是同一件事：同一個 `conversation_key`，續答的 `decision.interrupt_id` 在中斷那筆的 `interrupt_ids` 裡
+
 ### 舊表升級
 
-`entry`、`timing`、`answers.version` 與 `access_log.answer_id` 是後來加的欄位，`manifest_versions` 是後來加的表（`CREATE TABLE IF NOT EXISTS`，建好就掛上同樣的觸發器）。`setup()` 先查缺哪些欄位才 `ALTER TABLE` 補上（`ALTER` 會拿 ACCESS EXCLUSIVE 鎖，欄位都在時就不跑，啟動時不會卡住讀寫），重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。
+`entry`、`timing`、`answers.version`、`answers.interrupt_ids`、`answers.decision` 與 `access_log.answer_id` 是後來加的欄位，`manifest_versions` 是後來加的表（`CREATE TABLE IF NOT EXISTS`，建好就掛上同樣的觸發器）。`setup()` 先查缺哪些欄位才 `ALTER TABLE` 補上（`ALTER` 會拿 ACCESS EXCLUSIVE 鎖，欄位都在時就不跑，啟動時不會卡住讀寫），重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。
 
 - `setup=False` 的環境要由 migration 帳號跑一次 `setup()`（或照 `dev.record.postgres._ADDED_COLUMNS`、`_ADDED_INDEXES` 補），agent 的帳號沒有 `ALTER` 權限
 - 先升 kit、還沒補欄位時，`add_answer` 退回舊欄位照寫（不帶入口、耗時摘要與 version），記 warning；管理端的新查詢要等補完欄位才能用

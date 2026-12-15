@@ -1,4 +1,4 @@
-"""端到端：agent 在節點裡交紀錄的那一部分，核心合併後寫進真的 Postgres，管理端單筆讀回。
+"""端到端：agent 在節點裡交紀錄的那一部分、續答那一輪人的決定，核心合併後寫進真的 Postgres，管理端單筆讀回。
 
 寫入端（`build_copilot_router(recording=...)` 經執行核心）與讀取端（`build_record_admin_router`
 的單筆）在同一條路上。要 `AGENT_KIT_TEST_PG_URL`，沒設就跳過。
@@ -18,6 +18,7 @@ from fastapi import FastAPI, Request
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 
 from dev.chat.agui import build_copilot_router
 from dev.chat.core import RecordingConfig
@@ -81,9 +82,23 @@ def _scope(identity: dict[str, Any], agent_id: str) -> RecordScope | None:
     return RecordScope.all_tenants() if identity["user_id"] == "admin-1" else None
 
 
-def _app(store: PostgresRecordStore) -> FastAPI:
+@text_reply_node
+async def _confirm(state: ChatState) -> dict[str, Any]:
+    decision = interrupt({"type": "confirm_card", "payload": {}})
+    return {"messages": [AIMessage(content="已確認" if isinstance(decision, dict) and decision.get("confirmed") else "已取消")]}
+
+
+def _confirm_flow() -> Any:
+    builder = StateGraph(ChatState)
+    builder.add_node("confirm", _confirm)
+    builder.add_edge(START, "confirm")
+    builder.add_edge("confirm", END)
+    return builder.compile()
+
+
+def _app(store: PostgresRecordStore, flow: Any = None) -> FastAPI:
     app = FastAPI()
-    agent = IntentRouter(flows={"main": _flow()}, default_flow="main", checkpointer=MemorySaver())
+    agent = IntentRouter(flows={"main": flow or _flow()}, default_flow="main", checkpointer=MemorySaver())
     app.include_router(
         build_copilot_router(
             get_agent=lambda r: agent,
@@ -167,3 +182,36 @@ async def test_record_false_leaves_table_empty(store: PostgresRecordStore, scrat
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=_app(store)), base_url="http://testserver") as client:
         assert await _ask(client, "請擋下這一輪") is None
     assert await _rows(scratch_db) == []
+
+
+async def test_decision_reaches_table_and_matches_interrupt_row(store: PostgresRecordStore) -> None:
+    """驗收 5 走到資料表：續答那筆的決定由管理端單筆讀得到，`interruptId` 對得上中斷那筆的 `interruptIds`。"""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app(store, _confirm_flow())), base_url="http://testserver"
+    ) as client:
+        body: dict[str, Any] = {"threadId": "thread-9", "runId": "r1", "messages": [{"role": "user", "content": "開始"}]}
+        first = await client.post(f"/agui/agent/{AGENT_ID}/run", json=body)
+        events = [json.loads(line[5:]) for line in first.text.splitlines() if line.startswith("data:")]
+        (card,) = events[-1]["outcome"]["interrupts"]
+        paused_id = next(e["value"]["answerId"] for e in events if e["type"] == "CUSTOM" and e["name"] == ANSWER_RECORDED_EVENT)
+        payload = {"confirmed": True, "reason": "確認過了"}
+        second = await client.post(
+            f"/agui/agent/{AGENT_ID}/run",
+            json={**body, "runId": "r2", "resume": [{"interruptId": card["id"], "status": "resolved", "payload": payload}]},
+        )
+        events = [json.loads(line[5:]) for line in second.text.splitlines() if line.startswith("data:")]
+        resumed_id = next(e["value"]["answerId"] for e in events if e["type"] == "CUSTOM" and e["name"] == ANSWER_RECORDED_EVENT)
+        admin = {"x-user": "admin-1"}
+        paused = (await client.get(f"/admin/agent/{AGENT_ID}/records/{paused_id}", headers=admin)).json()
+        resumed = (await client.get(f"/admin/agent/{AGENT_ID}/records/{resumed_id}", headers=admin)).json()
+
+    assert paused["outcome"] == "interrupt" and paused["interruptIds"] == [card["id"]] and paused["decision"] is None
+    decision = resumed["decision"]
+    assert resumed["turnKind"] == "resume" and resumed["threadId"] == paused["threadId"]
+    assert {k: decision[k] for k in ("userId", "role", "interruptId", "action")} == {
+        "userId": "user-a",
+        "role": "member",
+        "interruptId": card["id"],
+        "action": "confirm",
+    }
+    assert decision["reason"] == "確認過了" and "edited" not in decision and decision["decidedAt"]
