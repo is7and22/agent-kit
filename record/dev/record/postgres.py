@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from collections.abc import AsyncIterator, Collection, Mapping
@@ -52,6 +53,8 @@ from dev.record.model import (
     check_signal,
 )
 from dev.record.store import CaseConflict
+
+logger = logging.getLogger(__name__)
 
 _SCHEMA_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _DRIVER_PREFIXES = ("postgresql+asyncpg://", "postgresql+psycopg://", "postgresql+psycopg2://")
@@ -126,19 +129,28 @@ CREATE TABLE IF NOT EXISTS {s}.access_log (
 );
 CREATE INDEX IF NOT EXISTS access_log_by_conversation ON {s}.access_log (conversation_key, seq);
 
--- 後來加的欄位：舊表也要補上，所以用 ADD COLUMN IF NOT EXISTS 而不寫進 CREATE TABLE。
--- 加欄位不觸發 UPDATE 觸發器，舊列的新欄位是 NULL
-ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS entry text;
-ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS timing jsonb;
-ALTER TABLE {s}.access_log ADD COLUMN IF NOT EXISTS answer_id text REFERENCES {s}.answers (answer_id);
-CREATE INDEX IF NOT EXISTS answers_by_agent ON {s}.answers (agent, seq);
-CREATE INDEX IF NOT EXISTS access_log_by_answer ON {s}.access_log (answer_id, seq) WHERE answer_id IS NOT NULL;
-
 CREATE OR REPLACE FUNCTION {s}.reject_record_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
     RAISE EXCEPTION 'append-only: % on %.% rejected', TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME;
 END
 $fn$;
+"""
+
+# 後來加的欄位：舊表也要補上，所以不寫進 CREATE TABLE。加欄位不觸發 UPDATE 觸發器，舊列的新欄位是 NULL。
+# ALTER TABLE 就算 IF NOT EXISTS 也會先拿 ACCESS EXCLUSIVE 鎖、排在長查詢後面卡住所有讀寫，所以先查缺哪些才補
+_ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("answers", "entry", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS entry text"),
+    ("answers", "timing", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS timing jsonb"),
+    (
+        "access_log",
+        "answer_id",
+        "ALTER TABLE {s}.access_log ADD COLUMN IF NOT EXISTS answer_id text REFERENCES {s}.answers (answer_id)",
+    ),
+)
+# 第一次在大表上建索引會擋寫入；表已經很大時，由 migration 先用 CREATE INDEX CONCURRENTLY 建好同名索引
+_ADDED_INDEXES = """
+CREATE INDEX IF NOT EXISTS answers_by_agent ON {s}.answers (agent, seq);
+CREATE INDEX IF NOT EXISTS access_log_by_answer ON {s}.access_log (answer_id, seq) WHERE answer_id IS NOT NULL;
 """
 
 _TRIGGERS = """
@@ -189,6 +201,15 @@ class PostgresRecordStore:
                 # 多個副本同時啟動時，CREATE ... IF NOT EXISTS 會互撞（pg_type 唯一鍵）；同一個 schema 排隊建
                 await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"dev_record_setup:{self._schema}",))
                 await conn.execute(self._q(_DDL))
+                cur = await conn.execute(
+                    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = %s",
+                    (self._schema,),
+                )
+                existing = {(r["table_name"], r["column_name"]) for r in await cur.fetchall()}
+                for table, column, alter in _ADDED_COLUMNS:
+                    if (table, column) not in existing:
+                        await conn.execute(self._q(alter))
+                await conn.execute(self._q(_ADDED_INDEXES))
                 for table in TABLES:
                     await conn.execute(
                         self._q(
@@ -221,15 +242,22 @@ class PostgresRecordStore:
             "entry": new.entry,
             "timing": Jsonb(new.timing.to_dict()) if new.timing is not None else None,
         }
-        columns = list(params)
-        query = sql.SQL("INSERT INTO {s}.answers ({cols}) VALUES ({vals}) RETURNING *").format(
+        async with self._pool.connection() as conn:
+            try:
+                cur = await conn.execute(self._insert_answer(list(params)), params)
+            except errors.UndefinedColumn:
+                # `setup=False` 的部署先升了 kit、migration 還沒補欄位：照舊欄位寫，紀錄不能因此斷掉
+                logger.warning("answers 表還沒有 entry、timing 欄位，這筆不寫入口與耗時摘要；請跑 setup() 補欄位")
+                legacy = [c for c in params if c not in ("entry", "timing")]
+                cur = await conn.execute(self._insert_answer(legacy), params)
+            return _answer(await _one(cur))
+
+    def _insert_answer(self, columns: list[str]) -> sql.Composed:
+        return sql.SQL("INSERT INTO {s}.answers ({cols}) VALUES ({vals}) RETURNING *").format(
             s=self._s,
             cols=sql.SQL(", ").join(map(sql.Identifier, columns)),
             vals=sql.SQL(", ").join(sql.Placeholder(c) for c in columns),
         )
-        async with self._pool.connection() as conn:
-            cur = await conn.execute(query, params)
-            return _answer(await _one(cur))
 
     async def add_signal(
         self,

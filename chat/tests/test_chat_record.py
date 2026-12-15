@@ -17,8 +17,9 @@ import pytest
 from fastapi import FastAPI, Request
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatGeneration, ChatResult, LLMResult
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult, LLMResult
+from langchain_core.prompts import ChatPromptTemplate
 from langgraph.graph import END, START, StateGraph
 
 from dev.chat.agui import namespaced_thread_id, to_agui_events
@@ -555,3 +556,40 @@ async def test_entry_of_failure_keeps_answer() -> None:
 def test_usage_falls_back_to_llm_output() -> None:
     result = LLMResult(generations=[[]], llm_output={"token_usage": {"prompt_tokens": 7, "completion_tokens": 3}})
     assert _usage(result) == (7, 3)
+
+
+class _StreamingUsageModel(_UsageModel):
+    """串流的假模型：用量放在最後一塊，像多數供應商串流時那樣。"""
+
+    async def _astream(self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kw: Any) -> Any:
+        yield ChatGenerationChunk(message=AIMessageChunk(content="o"))
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(
+                content="k",
+                usage_metadata={"input_tokens": IN_TOKENS, "output_tokens": OUT_TOKENS, "total_tokens": IN_TOKENS + OUT_TOKENS},
+            )
+        )
+
+
+async def _chain_node(state: _S) -> dict[str, Any]:
+    # 模型包在 prompt | model 裡：模型 run 的父 run 是 RunnableSequence，不是節點，要往上找
+    chain = ChatPromptTemplate.from_messages([("human", "{q}")]) | _StreamingUsageModel()
+    await chain.ainvoke({"q": "問"})
+    return {"log": ["chain"]}
+
+
+async def test_model_inside_chain_and_streaming_is_attributed() -> None:
+    """模型不是節點的直接子 run（包在 chain 裡）、而且串流：token 仍歸到那個節點。
+
+    會紅：只認直接父 run 時 model_calls 與 token 為 0。
+    """
+    b = StateGraph(_S)
+    b.add_node("compose", _chain_node)
+    b.add_edge(START, "compose")
+    b.add_edge("compose", END)
+    store = FakeStore()
+    await _run(b.compile(), store)
+    timing = store.answers[0].timing
+    assert timing is not None
+    (node,) = timing.nodes
+    assert (node.node, node.model_calls, node.input_tokens, node.output_tokens) == ("compose", 1, IN_TOKENS, OUT_TOKENS)

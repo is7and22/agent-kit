@@ -358,22 +358,15 @@ async def test_answer_access_log(store: PostgresRecordStore) -> None:
         await store.record_answer_access(REVIEWER, "no-such-answer")
 
 
-async def test_setup_upgrades_old_tables(scratch_db: str) -> None:
-    """驗收 7：沒有新欄位的舊表跑 `setup()` 後補上，跑兩次不出錯，觸發器還在。
-
-    會紅：補欄位失敗或觸發器不見。
-    """
-    from psycopg import AsyncConnection, errors, sql
+async def _create_old_tables(conninfo: str) -> None:
+    """建加欄位之前的表：同一份 CREATE TABLE，不跑補欄位，掛同樣的觸發器。"""
+    from psycopg import AsyncConnection, sql
 
     from dev.record.postgres import _DDL, _TRIGGERS, TABLES
 
-    # 加欄位之前的 DDL：同一份 CREATE TABLE，去掉後來加的那段
-    head, marker, tail = _DDL.partition("-- 後來加的欄位")
-    assert marker, "_DDL 找不到補欄位那段的標記"
-    old_ddl = head + tail[tail.index("CREATE OR REPLACE FUNCTION") :]
-    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+    async with await AsyncConnection.connect(conninfo, autocommit=True) as conn:
         await conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(SCHEMA)))
-        await conn.execute(sql.SQL(old_ddl).format(s=sql.Identifier(SCHEMA)))  # type: ignore[arg-type]
+        await conn.execute(sql.SQL(_DDL).format(s=sql.Identifier(SCHEMA)))  # type: ignore[arg-type]
         for table in TABLES:
             await conn.execute(
                 sql.SQL(_TRIGGERS).format(  # type: ignore[arg-type]
@@ -383,6 +376,26 @@ async def test_setup_upgrades_old_tables(scratch_db: str) -> None:
                     truncate_trigger=sql.Identifier(f"{table}_no_truncate"),
                 )
             )
+
+
+async def test_old_tables_without_setup_still_record(scratch_db: str) -> None:
+    """`setup=False` 的部署先升 kit、還沒補欄位：回答照寫（不帶入口與摘要），不會每一輪都失敗。"""
+    await _create_old_tables(scratch_db)
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
+        written = await store.add_answer(_new(MEMBER_A, entry="web", timing=TIMING))
+        assert (written.entry, written.timing) == (None, None)
+        assert (await store.get_answer(written.answer_id)) == written
+
+
+async def test_setup_upgrades_old_tables(scratch_db: str) -> None:
+    """驗收 7：沒有新欄位的舊表跑 `setup()` 後補上，跑兩次不出錯，觸發器還在。
+
+    會紅：補欄位失敗或觸發器不見。
+    """
+    from psycopg import AsyncConnection, errors, sql
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
         cur = await conn.execute(
             "SELECT count(*) FROM information_schema.columns WHERE table_schema = %s AND column_name IN ('entry', 'timing')",
             (SCHEMA,),

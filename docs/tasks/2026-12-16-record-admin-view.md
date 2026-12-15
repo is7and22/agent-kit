@@ -75,3 +75,11 @@ authorized: 「共用要抽象到 agent kit .照理這邊介面只是顯示 agen
 
 ## 進度
 - 15:22 session-window：派出 backend-ak-record-admin
+- 15:42 backend-ak-record-admin：實作完成，驗收 1–8 自驗綠（3.11、3.14 各 697 passed，含 Postgres；mypy、lint-imports、pre-commit 綠）
+  - 做法：`record_turns` 加選填 `entry_of`；每輪帶 `TurnTimingCollector`（`chat/dev/chat/turn_timing.py`）進 callbacks，沿 parent_run_id 把模型呼叫歸給最近的節點，子圖節點寫 `外層/內層`；`NewAnswer`／`Answer` 加 `entry`、`timing`，`AccessRecord` 加 `answer_id`（都有預設值）；新查詢 `answers_of_agent`（游標＝seq）、`record_answer_access`、`accesses_of_answer` 放在新 Protocol `RecordAdminStore`，既有 `RecordStore` 不變；管理端 router `chat/dev/chat/record_admin.py`
+  - 暫定：租戶範圍照協調裁定改由項目注入 `scope_of` 回 `RecordScope`（None／none() 403、all_tenants()、of(...)），列出與單筆都套，範圍外單筆 404；加測「單一租戶範圍讀別租戶單筆 404」
+  - 暫定：查看紀錄寫不進去回 500、不給內容（看了卻沒留紀錄說不出誰看過）
+  - 暫定：`since`／`until` 沒帶時區回 422
+  - 暫定：舊表未補欄位（setup=False 先升 kit）時 `add_answer` 退回舊欄位照寫並記 warning，不讓紀錄斷掉
+  - 權限突變（驗收 6）：f2ad03b 後拿掉單筆權限判斷 → 4 紅；拿掉列出權限判斷 → 4 紅；還原後兩端點都還在呼叫 `viewer()`，測試回綠
+  - diff 審查：唯讀子代理，`python-expert` 本機找不到（已知），照一般 Python 實務審；必修 0。可修 1–7 全修：setup 先查欄位再 ALTER（避免每次啟動拿 ACCESS EXCLUSIVE 鎖）、舊表退回寫入、新方法拆到 `RecordAdminStore`、補「prompt | 串流模型」歸屬測試（突變只認直接父 run 會紅）、`RecordScope` 驗輸入、naive 時間 422、tool/retriever callback 包 try。不修：游標用 seq、未知 agent 先 404、同步平行節點 children 計數的理論 race（只影響包裝節點列不列）

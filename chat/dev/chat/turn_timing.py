@@ -114,15 +114,21 @@ class TurnTimingCollector(BaseCallbackHandler):
         self._end(run_id)
 
     # ── 其他 run：只記父子關係，模型呼叫可能包在工具或 chain 裡 ──
+    def _link(self, run_id: UUID, parent_run_id: UUID | None) -> None:
+        try:
+            self._parents[run_id] = parent_run_id
+        except Exception:  # noqa: BLE001
+            self._guard("link")
+
     def on_tool_start(
         self, serialized: Any, input_str: Any, *, run_id: UUID, parent_run_id: UUID | None = None, **kwargs: Any
     ) -> None:
-        self._parents[run_id] = parent_run_id
+        self._link(run_id, parent_run_id)
 
     def on_retriever_start(
         self, serialized: Any, query: Any, *, run_id: UUID, parent_run_id: UUID | None = None, **kwargs: Any
     ) -> None:
-        self._parents[run_id] = parent_run_id
+        self._link(run_id, parent_run_id)
 
     # ── 模型呼叫 ──────────────────────────────────────────────────
     def _llm_start(self, run_id: UUID, parent_run_id: UUID | None) -> None:

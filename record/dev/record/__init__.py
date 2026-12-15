@@ -27,7 +27,7 @@ from dev.record.model import (
     TurnKind,
     TurnTiming,
 )
-from dev.record.store import CaseConflict, RecordStore
+from dev.record.store import CaseConflict, RecordAdminStore, RecordStore
 
 __all__ = [
     "REVIEW_KINDS",
@@ -43,6 +43,7 @@ __all__ = [
     "ConversationSummary",
     "NewAnswer",
     "NodeTiming",
+    "RecordAdminStore",
     "RecordStore",
     "ReviewItem",
     "Signal",

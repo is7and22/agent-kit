@@ -12,7 +12,7 @@ LangGraph 對話 agent 的共用機制層：AG-UI 端點與事件轉換、interr
 | `IntentRouter(...)` | `flows`、`default_flow`、`checkpointer`（必填）、`intent_classifier`、`callbacks` |
 | `build_copilot_router(...)` | `get_agent`、`verify_token`、`agent_id`、`get_checkpointer`、`callbacks` |
 | `record_turns(...)`、`build_record_router(...)` | `dev.record.RecordStore`（`store(request)`）、`verify_token`、`version`、`trace_id_of`、選填的 `entry_of`，見「對話紀錄與訊號」 |
-| `build_record_admin_router(...)` | `store`、`verify_token`、`agent_ids`、`scope_of`（誰看得到哪些租戶）、選填的 `trace_links`、`trace_retention_days`，見「管理端讀紀錄」 |
+| `build_record_admin_router(...)` | `store`（`dev.record.RecordAdminStore`）、`verify_token`、`agent_ids`、`scope_of`（誰看得到哪些租戶）、選填的 `trace_links`、`trace_retention_days`，見「管理端讀紀錄」 |
 | `LLMIntentClassifier(...)` | `llm`（要有 `with_config`：trace 靠它帶 kit 提示詞 `chat.intent_classifier` 的指紋） |
 | `build_react_subgraph(...)` | `llm`、`tools`、`system_prompt`（字串，或 `dev.prompts` 載入的提示詞；後者 trace 帶 `prompt.name`、`prompt.sha`） |
 
@@ -166,7 +166,7 @@ app.include_router(
 
 | 路徑 | 做什麼 |
 |---|---|
-| `GET /agent/{id}/records` | 查詢參數 `entry`、`excludeEntry`、`outcome`（都可重複）、`since`、`until`（ISO 8601）、`cursor`、`limit`（1–200）。回 `{records: [{answerId, createdAt, tenantId, userId, role, entry, question, outcome, totalMs, traceId}], nextCursor}`，新的在前 |
+| `GET /agent/{id}/records` | 查詢參數 `entry`、`excludeEntry`、`outcome`（都可重複）、`since`、`until`（ISO 8601，要帶時區，沒帶回 422）、`cursor`、`limit`（1–200）。回 `{records: [{answerId, createdAt, tenantId, userId, role, entry, question, outcome, totalMs, traceId}], nextCursor}`，新的在前 |
 | `GET /agent/{id}/records/{answerId}` | 完整的一筆：上面那些加 `threadId`、`turnKind`、`answer`、`toolCalls`、`version`、`timing`、`traceLinks`。每讀一次寫一筆查看紀錄 |
 
 - `scope_of(identity, agent_id)` 回 `RecordScope`：`None` 或 `RecordScope.none()` 看不到，兩條路徑都 403；`RecordScope.all_tenants()` 看全部租戶；`RecordScope.of("t1", ...)` 只看這些租戶。列出與單筆套同一個範圍，範圍外與不屬於這個 agent 的單筆一律 404，不透露存不存在。預設失敗是收窄：要看全部得明確回 `all_tenants()`

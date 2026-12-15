@@ -47,7 +47,11 @@ chat 那側的接法見 `chat/README.md`。
 
 ### 舊表升級
 
-`entry`、`timing` 與 `access_log.answer_id` 是後來加的欄位。`setup()` 用 `ADD COLUMN IF NOT EXISTS` 補上，已存在的表跑一次就有，重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。`setup=False` 的環境要由 migration 帳號跑一次 `setup()`（或照 `dev.record.postgres._DDL` 補欄位與索引），agent 的帳號沒有 `ALTER` 權限。
+`entry`、`timing` 與 `access_log.answer_id` 是後來加的欄位。`setup()` 先查缺哪些欄位才 `ALTER TABLE` 補上（`ALTER` 會拿 ACCESS EXCLUSIVE 鎖，欄位都在時就不跑，啟動時不會卡住讀寫），重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。
+
+- `setup=False` 的環境要由 migration 帳號跑一次 `setup()`（或照 `dev.record.postgres._ADDED_COLUMNS`、`_ADDED_INDEXES` 補），agent 的帳號沒有 `ALTER` 權限
+- 先升 kit、還沒補欄位時，`add_answer` 退回舊欄位照寫（不帶入口與耗時摘要），記 warning；管理端的新查詢要等補完欄位才能用
+- 表已經很大時，`answers_by_agent` 第一次建會擋寫入；先由 migration 用 `CREATE INDEX CONCURRENTLY` 建好同名索引，`setup()` 就會略過
 
 ### 規則
 
@@ -70,6 +74,8 @@ chat 那側的接法見 `chat/README.md`。
 | `accesses_of(conversation_key)` | 這段對話被誰看過（含依單筆記的） |
 | `answers_of_agent(agent, tenant_ids=, entries=, exclude_entries=, outcomes=, since=, until=, cursor=, limit=)` | 管理端依 agent 列出回答，新的在前，回 `AnswerPage(answers, next_cursor)`。`exclude_entries` 不會濾掉沒有入口的回答；`since` 含、`until` 不含；游標是不透明字串 |
 | `accesses_of_answer(answer_id)` | 這筆回答被誰看過 |
+
+後兩個查詢與 `record_answer_access` 在另一個 Protocol `RecordAdminStore`（繼承 `RecordStore`）。只實作 `RecordStore` 的既有 store 照舊能交給 `record_turns`、`build_record_router`；管理端 router 要的是 `RecordAdminStore`，`PostgresRecordStore` 兩個都滿足。
 
 誰看得到什麼由項目決定，本套件只提供依使用者、依 agent、依租戶篩選。項目讓某人看別人的對話之前，呼叫 `record_access` 留紀錄；看某一筆回答時呼叫 `record_answer_access`。
 

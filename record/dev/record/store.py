@@ -78,12 +78,6 @@ class RecordStore(Protocol):
         """記一次「查看他人對話」。"""
         ...
 
-    async def record_answer_access(
-        self, viewer: Actor, answer_id: str, *, reason: str | None = None
-    ) -> AccessRecord:
-        """記一次「查看某一筆回答」，對話鍵取自那筆回答。回答不存在丟 `LookupError`。"""
-        ...
-
     # ── 查詢 ──────────────────────────────────────────────────────
     async def get_answer(self, answer_id: str) -> Answer | None: ...
 
@@ -128,6 +122,20 @@ class RecordStore(Protocol):
 
     async def accesses_of(self, conversation_key: str) -> list[AccessRecord]:
         """某段對話被他人查看的紀錄（含依單筆回答記的）。"""
+        ...
+
+
+class RecordAdminStore(RecordStore, Protocol):
+    """管理端讀紀錄要的另外幾個方法，給 `dev.chat.record_admin`。
+
+    分開一個 Protocol：只實作 `RecordStore` 的既有 store（例如項目自己的記憶體版）照舊能交給
+    `record_turns`、`build_record_router`，不必跟著補這幾個方法。
+    """
+
+    async def record_answer_access(
+        self, viewer: Actor, answer_id: str, *, reason: str | None = None
+    ) -> AccessRecord:
+        """記一次「查看某一筆回答」，對話鍵取自那筆回答。回答不存在丟 `LookupError`。"""
         ...
 
     async def accesses_of_answer(self, answer_id: str) -> list[AccessRecord]:

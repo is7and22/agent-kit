@@ -251,3 +251,17 @@ def test_router_rejects_bad_config() -> None:
             scope_of=_scope,
             trace_retention_days=-1,
         )
+
+
+def test_record_scope_normalizes_and_rejects_string() -> None:
+    assert RecordScope(["t1", "t2"]).tenants == frozenset({"t1", "t2"})  # type: ignore[arg-type]
+    assert RecordScope.of("t1").covers("t1") and not RecordScope.of("t1").covers("t")
+    with pytest.raises(TypeError):
+        RecordScope("t1")  # type: ignore[arg-type]
+
+
+async def test_naive_time_range_is_rejected() -> None:
+    store = FakeStore([_answer("ans-1")])
+    resp = await _get(_app(store), "/admin/agent/demo/records", since="2026-01-01T00:00:00")
+    assert resp.status_code == 422
+    assert store.list_calls == []

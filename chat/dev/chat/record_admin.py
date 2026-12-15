@@ -47,8 +47,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
 
-from dev.chat.record import RoleOf, StoreGetter, VerifyToken, role_from_identity
-from dev.record import Actor, Answer, TurnTiming
+from dev.chat.record import RoleOf, VerifyToken, role_from_identity
+from dev.record import Actor, Answer, RecordAdminStore, TurnTiming
+
+AdminStoreGetter = Callable[[Request], RecordAdminStore]
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,14 @@ class RecordScope:
     """看得到哪些租戶。`tenants` 是 `None` 代表全部租戶；空集合代表看不到。"""
 
     tenants: frozenset[str] | None
+
+    def __post_init__(self) -> None:
+        if self.tenants is None:
+            return
+        if isinstance(self.tenants, str):
+            # 字串會被當成一串字元：covers() 變子字串比對、SQL 端拆成單字元
+            raise TypeError(f"tenants 要是租戶 id 的集合，不是字串：{self.tenants!r}；單一租戶用 RecordScope.of(...)")
+        object.__setattr__(self, "tenants", frozenset(str(t) for t in self.tenants))
 
     @classmethod
     def all_tenants(cls) -> RecordScope:
@@ -85,7 +95,7 @@ _LIST_MAX = 200
 
 def build_record_admin_router(
     *,
-    store: StoreGetter,
+    store: AdminStoreGetter,
     verify_token: VerifyToken,
     agent_ids: Collection[str],
     scope_of: ScopeOf,
@@ -97,7 +107,7 @@ def build_record_admin_router(
     """管理端讀紀錄的兩條路徑。見模組 docstring。
 
     - `GET /agent/{id}/records`：查詢參數 `entry`（可重複，只列這些入口）、`excludeEntry`
-      （可重複，排除這些入口）、`outcome`（可重複）、`since`、`until`（ISO 8601，`since` 含、
+      （可重複，排除這些入口）、`outcome`（可重複）、`since`、`until`（ISO 8601 要帶時區，`since` 含、
       `until` 不含）、`cursor`、`limit`（1–200，預設 50）。回 `{records: [...], nextCursor}`
     - `GET /agent/{id}/records/{answerId}`：完整的一筆，並留一筆查看紀錄
     - `scope_of(identity, agent_id)`：回 `RecordScope`，可以是 async
@@ -141,6 +151,9 @@ def build_record_admin_router(
         limit: int = 50,
     ) -> dict[str, Any]:
         _, scope = await viewer(request, requested_agent_id)
+        for value in (since, until):
+            if value is not None and value.tzinfo is None:
+                raise HTTPException(status_code=422, detail="since/until must include a timezone offset")
         try:
             page = await store(request).answers_of_agent(
                 requested_agent_id,
@@ -153,8 +166,8 @@ def build_record_admin_router(
                 cursor=cursor,
                 limit=max(1, min(limit, _LIST_MAX)),
             )
-        except ValueError as e:
-            raise HTTPException(status_code=422, detail="invalid cursor") from e
+        except ValueError as e:  # 目前只有游標會丟
+            raise HTTPException(status_code=422, detail=f"invalid query: {e}") from e
         return {"records": [_summary_wire(a) for a in page.answers], "nextCursor": page.next_cursor}
 
     async def get_record(request: Request, requested_agent_id: str, answer_id: str) -> dict[str, Any]:
