@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-mcp-meta
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-15T18:49:45
+closed_at: 2026-12-15T18:53:13
+closed_sha: ca4e78e
 ---
 # MCP 進度通知讀不到 MCP SDK v2 的 meta
 
@@ -59,3 +61,4 @@ v0.12.0 的 `progress_from_context` 用 `getattr(meta, "progressToken")` 取 tok
 - 18:52 backend-ak-mcp-meta：會紅已驗：換回 v0.12.0 寫法，新測試 4 支紅；拿掉物件那條，既有物件測試紅。沒 token 不送由既有 `test_mcp_without_token_sends_nothing` 與新的無 token 案例守
 - 18:52 backend-ak-mcp-meta：3.14、3.11 各 739 passed／52 skipped，mypy、lint-imports（13 kept）、pre-commit 綠
 - 18:52 backend-ak-mcp-meta：diff 審查：風險低，不開子代理。另記：開工指令要載的 `python-expert` skill 在本機找不到（Skill 工具回 Unknown skill，~/.claude/skills 與 dave 都沒有），照 repo 既有寫法進行
+- 18:53 session-window：結案 backend-ak-mcp-meta @ ca4e78e
