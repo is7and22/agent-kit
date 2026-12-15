@@ -48,7 +48,7 @@ def _doc(labels_path: Path) -> dict[str, Any]:
 def test_build_matches_graph_and_labels(labels_path: Path) -> None:
     doc = _doc(labels_path)
     jsonschema.validate(doc, load_schema())
-    assert doc["schemaVersion"] == 1
+    assert doc["schemaVersion"] == 2
     assert doc["groups"] == [{"id": "intake", "label": "接收"}, {"id": "answer", "label": "回答"}]
     assert {n["id"]: n["metadata"] for n in doc["nodes"]} == {
         "classify": {"label": "判斷問題", "domain": "通用", "group": "intake"},
@@ -250,3 +250,35 @@ def test_label_file_parse_is_shared_with_graphdoc() -> None:
     assert parsed.nodes["reply"]["emits"] == ["user"]
     legacy = parse_labels(data, "node_labels.toml")
     assert legacy is not None
+
+
+# ── 開放出口：schemaVersion 1 → 2 ───────────────────────────────────
+
+
+def _hand_made(schema_version: int | None, **meta: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {"id": "demo", "name": "示範", "nodes": [{"id": "a", "metadata": {"label": "甲", **meta}}]}
+    if schema_version is not None:
+        data["schemaVersion"] = schema_version
+    return {**data, "version": compute_version(data)}
+
+
+def test_old_manifest_without_new_field_still_validates() -> None:
+    """存檔裡的 1 版（沒有 open_exit）照樣過 schema 與型別。"""
+    old = _hand_made(1)
+    jsonschema.validate(old, load_schema())
+    assert validate_manifest(old).schema_version == 1
+
+
+def test_open_exit_marks_a_node_and_needs_version_2() -> None:
+    new = _hand_made(2, open_exit=True)
+    jsonschema.validate(new, load_schema())
+    assert validate_manifest(new).nodes[0].metadata.open_exit is True
+    assert make_manifest({k: v for k, v in new.items() if k != "schemaVersion"}).schema_version == 2
+    with pytest.raises(ValidationError, match="open_exit"):
+        validate_manifest(_hand_made(1, open_exit=True))
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(_hand_made(1, open_exit=True), load_schema())
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(_hand_made(2, open_exit=False), load_schema())
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(_hand_made(3), load_schema())

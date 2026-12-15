@@ -75,6 +75,12 @@ pre-commit run --all-files
 
 ## 相容性變更
 
+### 下一版：Routing 的開放出口、manifest 格式升到 2 版
+
+新增 `dev.chat.open_exit.build_react_open_exit`，見 `chat/README.md`「Routing 的開放出口」。既有公開函式的簽名與行為不變。
+
+manifest 的節點宣告多一個選填的 `metadata.open_exit`，`schemaVersion` 從 `1` 升到 `2`：新產的 manifest 一律帶 `2`，沒用開放出口的 agent 也一樣（`version` 雜湊不含 `schemaVersion`，內容沒變的 agent 版本雜湊不變）。驗證同時收 `1` 和 `2`，存檔裡的 1 版照樣讀得回來。拿 `manifest.schema.json` 產型別的前端要重產；寫死 `schemaVersion === 1` 的讀取端要改成也收 `2`。
+
 ### 下一版：`submit_record_part` 多一個選填的 `answer`
 
 只加帶預設值的參數，既有呼叫照常；不交 `answer` 時回答欄照 v0.13.1（只收 text 事件）。以 interrupt 結束的一輪要在回答欄存卡片上那句話時，節點在 `interrupt()` 前交 `answer`。

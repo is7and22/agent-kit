@@ -15,6 +15,7 @@ LangGraph 對話 agent 的共用機制層：AG-UI 端點與事件轉換、interr
 | `build_record_admin_router(...)` | `store`（`dev.record.RecordAdminStore`）、`verify_token`、`agent_ids`、`scope_of`（誰看得到哪些租戶）、選填的 `trace_links`、`trace_retention_days`，見「管理端讀紀錄」 |
 | `LLMIntentClassifier(...)` | `llm`（要有 `with_config`：trace 靠它帶 kit 提示詞 `chat.intent_classifier` 的指紋） |
 | `build_react_subgraph(...)` | `llm`、`tools`、`system_prompt`（字串，或 `dev.prompts` 載入的提示詞；後者 trace 帶 `prompt.name`、`prompt.sha`） |
+| `build_react_open_exit(...)` | 同上，加必填的 `after`（後段節點）；`tools` 每個都要宣告唯讀，見「Routing 的開放出口」 |
 
 - `verify_token(request)` 驗不過自己丟 `HTTPException(401)`，驗過回 `{"tenant_id", "user_id", "user_token"}`。`dev.infra.security.JwtVerifier.verify_bearer` 是現成的一種
 - `callbacks` 是 LangChain callback handler 的序列，原樣放進每一輪 graph 的 config。建構時給的在前，單次請求給的在後
@@ -61,6 +62,47 @@ app.include_router(
 ```
 
 interrupt 與 resume 的完整走法見 repo 根目錄 `tests/test_e2e_interrupt_resume.py`。
+
+## Routing 的開放出口
+
+用 `IntentRouter` 的 agent，已知用途走固定流程。分流認不出的問題（一句問兩件事、不在已知用途內）可以接一個開放出口：由模型從唯讀工具裡自己挑著答。出口做成共用元件 `dev.chat.open_exit.build_react_open_exit`，接在 `default_flow`：
+
+```python
+from dev.chat.open_exit import build_react_open_exit
+
+open_exit = build_react_open_exit(
+    llm=llm,
+    tools=[lookup],                         # 每個都要宣告唯讀
+    system_prompt=load_prompt("open_exit.system", PROMPTS),
+    after=[("redact", redact), ("cite", check_citations)],   # 必填，依序跑
+)
+router = IntentRouter(
+    flows={"create_record": create_flow, "open": open_exit},
+    default_flow="open",
+    intent_classifier=classifier,
+    checkpointer=checkpointer,
+)
+```
+
+圖的形狀：`exit_agent ⇄ exit_tools`，回答後依序跑 `after` 的節點，最後 `exit_reply` 送出，再到結束。節點名刻意不用 `agent`、`reply` 這類常見名字：回覆白名單只認節點名、跨 flow 取聯集。`IntentRouter` 建構時會擋出口節點與別的 flow 的回覆節點同名。
+
+### 何時用
+
+agent 已有分流、固定流程只涵蓋已知用途，而使用者常問流程外的問題，又有現成的唯讀查詢工具可以回答。出口是可選的：不接就是沒有出口，認不出的問題照舊走你給的 `default_flow`。
+
+回答一定要有依據的 agent 可以不用，例如每句都要對得到來源、答錯有實際代價。出口的回答由模型自己挑工具湊，可預期的程度比固定流程低。
+
+### 三個條件
+
+1. 工具只能唯讀。建構時逐一看工具的宣告：本 kit 的 `@domain_tool(effect=Effect.READ)`（`metadata["effect"] == "read"`），或 MCP 工具的 `readOnlyHint: true`（`langchain-mcp-adapters` 放在 `metadata["readOnlyHint"]`）。沒宣告、宣告不是唯讀、兩種宣告互相矛盾，一律丟 `NotReadOnlyToolError`，訊息列出是哪幾個工具、該怎麼改。只看宣告，不看名稱或描述：叫 `get_*` 的工具照樣可能寫入。用戶端宣告的工具（`client_tools`）出口不綁，它們在建構時驗不到；模型照歷史喊出的未綁定呼叫會從回覆拿掉。宣告只保證有宣告，不保證宣告為真（見 `dev.chat.declare` 的「邊界」）
+2. 回答先過後段檢查才送出。`after` 必填、沒有預設；真的不要後段檢查寫 `after=()`，讓讀程式的人看得到這個決定。後段節點要改回答，回傳同一個 `id` 的 `AIMessage`（`add_messages` 依 id 取代）。另加一則會讓原文留在對話歷史，`exit_reply` 發現就丟錯。送給使用者的是後段跑完後最後一則 `AIMessage`
+3. 紀錄看得出這一輪走了出口。出口的 `exit_agent` 是圖節點，照核心既有路徑出現在 `STEP_*` 事件與紀錄的 `timing.nodes`（`<flow>/exit_agent`）；它帶開放出口宣告，`build_manifest` 寫成該節點的 `metadata.open_exit: true`（見 `manifest/README.md`）
+
+### 不串流的理由
+
+出口的模型 token 不串給使用者（`exit_agent` 不貼 `@llm_reply_node`）。使用者收到的是後段節點處理過的完整回答，由出口自帶的 `exit_reply`（`@text_reply_node`）一次送出，content block 只送文字。串流的話，使用者在後段檢查跑之前就收到原文：遮蔽、引用檢查改得到 state 與紀錄，改不到已經送出去的字。等待期間的進度由步驟事件提供。
+
+所以後段節點不得自己宣告成回覆節點（`@text_reply_node`、`@llm_reply_node`），建構時會擋：那會讓使用者收到兩份，或收到未經檢查的原文。
 
 ## 續跑的保證
 

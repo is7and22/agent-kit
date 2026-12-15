@@ -10,8 +10,10 @@ from __future__ import annotations
 from dev.manifest.archive import InMemoryManifestArchive, ManifestArchive, archive_manifest
 from dev.manifest.build import build_manifest, node_id
 from dev.manifest.labels import LabelFile, parse_label_file, read_label_file
+from dev.manifest.flowread import OPEN_EXIT_MARKER
 from dev.manifest.model import (
     SCHEMA_VERSION,
+    SUPPORTED_SCHEMA_VERSIONS,
     Edge,
     EdgeData,
     Group,
@@ -27,7 +29,9 @@ from dev.manifest.router import build_manifest_router
 from dev.manifest.schema import generate_schema, load_schema, schema_path
 
 __all__ = [
+    "OPEN_EXIT_MARKER",
     "SCHEMA_VERSION",
+    "SUPPORTED_SCHEMA_VERSIONS",
     "Edge",
     "EdgeData",
     "Group",

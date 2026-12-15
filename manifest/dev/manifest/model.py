@@ -30,8 +30,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-#: 格式版本。欄位加、刪、改意思都要升（schema 不收未知欄位，舊讀取端會拒收新欄位），同時改 README 與重新產生 JSON Schema
-SCHEMA_VERSION: Literal[1] = 1
+#: 格式版本。欄位加、刪、改意思都要升（schema 不收未知欄位，舊讀取端會拒收新欄位），同時改 README 與重新產生 JSON Schema。
+#: 新產的 manifest 一律帶這個值；驗證收 `SUPPORTED_SCHEMA_VERSIONS` 裡的每一版，存檔裡的舊版照樣讀得回來
+SCHEMA_VERSION: Literal[2] = 2
+#: 讀得懂的格式版本。1 → 2：節點宣告加選填的 `open_exit`
+SUPPORTED_SCHEMA_VERSIONS: tuple[int, ...] = (1, 2)
+#: 第一個有 `nodes[].metadata.open_exit` 的格式版本
+OPEN_EXIT_SINCE = 2
 
 #: 每一層的開始與結束。邊可以接到它們，它們不列在 `nodes`
 START = "__start__"
@@ -62,6 +67,9 @@ class NodeMetadata(BaseModel):
     group: str | None = Field(default=None, min_length=1)
     parallel_group: str | None = Field(default=None, min_length=1)
     emits: list[str] | None = Field(default=None, min_length=1)
+    #: 這個節點是 Routing 的開放出口（分流認不出的問題由模型從唯讀工具自己挑著答）。
+    #: 只寫 `true` 或不寫；紀錄與畫面靠它認出「這一輪走了出口」
+    open_exit: Literal[True] | None = None
 
 
 class Node(BaseModel):
@@ -118,9 +126,18 @@ class Manifest(BaseModel):
         extra="forbid",
         populate_by_name=True,
         title="AgentManifest",
+        # 1 版沒有 `open_exit`：寫進 JSON Schema，只用 schema 驗證的讀取端也擋得到（Python 另由 cross_field_errors 擋）
+        json_schema_extra={
+            "if": {"properties": {"schemaVersion": {"const": 1}}, "required": ["schemaVersion"]},
+            "then": {
+                "properties": {
+                    "nodes": {"items": {"properties": {"metadata": {"not": {"required": ["open_exit"]}}}}}
+                }
+            },
+        },
     )
 
-    schema_version: Literal[1] = Field(default=SCHEMA_VERSION, alias="schemaVersion")
+    schema_version: Literal[1, 2] = Field(default=SCHEMA_VERSION, alias="schemaVersion")
     id: str = _TEXT
     name: str = _TEXT
     version: str = Field(pattern=r"^[0-9a-f]{16}$")
@@ -165,6 +182,13 @@ def cross_field_errors(manifest: Manifest) -> list[str]:
         group = node.metadata.group
         if group is not None and group not in known_groups:
             errors.append(f"節點 {node.id} 的 group {group!r} 不在頂層 groups 的 id 裡（分組名稱只放頂層）")
+    if manifest.schema_version < OPEN_EXIT_SINCE:
+        old = [n.id for n in manifest.nodes if n.metadata.open_exit]
+        if old:
+            errors.append(
+                f"節點 {old} 寫了 open_exit，但 schemaVersion 是 {manifest.schema_version}："
+                f"這個欄位從 {OPEN_EXIT_SINCE} 版才有"
+            )
     allowed = _endpoints(set(ids))
     for edge in manifest.edges:
         for end in (edge.source, edge.target):
@@ -242,8 +266,10 @@ def validate_manifest(data: dict[str, Any]) -> Manifest:
 
 __all__ = [
     "END",
+    "OPEN_EXIT_SINCE",
     "SCHEMA_VERSION",
     "SEP",
+    "SUPPORTED_SCHEMA_VERSIONS",
     "START",
     "Edge",
     "EdgeData",

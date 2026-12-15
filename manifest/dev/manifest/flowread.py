@@ -18,6 +18,11 @@ from langgraph.graph import StateGraph
 #: 只展開一層子圖，與 `get_graph(xray=1)` 一致
 _MAX_DEPTH = 1
 
+#: 節點函式上的宣告：「這個節點是 Routing 的開放出口」。`dev.chat.open_exit.build_react_open_exit`
+#: 貼上，`open_exit_ids` 讀出，`build_manifest` 寫成 `metadata.open_exit`。由程式宣告，不從標籤檔讀：
+#: 出口是建構函式造的，作者不必記得另外標
+OPEN_EXIT_MARKER = "__open_exit__"
+
 
 def _builder_of(runnable: Any) -> StateGraph | None:
     builder = getattr(runnable, "builder", None)  # 動態取值：已編譯圖才有 builder
@@ -88,6 +93,27 @@ def flow_structure(compiled: Any) -> dict[str, Any] | None:
     """整張圖的流程結構；不是 `StateGraph` 編出來的圖（例：functional API）回 None。"""
     builder = _builder_of(compiled)
     return _level(builder, "", 0) if builder is not None else None
+
+
+def _node_function(runnable: Any) -> Any:
+    return getattr(runnable, "afunc", None) or getattr(runnable, "func", None)  # 動態取值：RunnableCallable 才有
+
+
+def open_exit_ids(compiled: Any) -> list[str]:
+    """帶 `OPEN_EXIT_MARKER` 的節點 id（寫法同 `node_ids`，子圖內是 `子圖:節點`），展開深度與 `flow_structure` 相同。"""
+
+    def walk(builder: StateGraph, prefix: str, depth: int) -> list[str]:
+        out: list[str] = []
+        for name, spec in builder.nodes.items():
+            if getattr(_node_function(spec.runnable), OPEN_EXIT_MARKER, False) is True:  # 動態取值：自家標記屬性
+                out.append(prefix + name)
+            sub = _builder_of(spec.runnable) if depth < _MAX_DEPTH else None
+            if sub is not None:
+                out += walk(sub, f"{prefix}{name}:", depth + 1)
+        return out
+
+    builder = _builder_of(compiled)
+    return walk(builder, "", 0) if builder is not None else []
 
 
 def node_ids(level: dict[str, Any]) -> list[str]:

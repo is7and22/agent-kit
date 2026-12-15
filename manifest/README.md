@@ -48,12 +48,13 @@ app.include_router(
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "assistant",
   "name": "助手",
   "version": "3f9c0a1b2c3d4e5f",
   "groups":   [{"id": "intake", "label": "接收"}],
-  "nodes":    [{"id": "flow/reply", "metadata": {"label": "回覆", "domain": "N1", "group": "intake", "emits": ["user"]}}],
+  "nodes":    [{"id": "flow/reply", "metadata": {"label": "回覆", "domain": "N1", "group": "intake", "emits": ["user"]}},
+             {"id": "open/exit_agent", "metadata": {"label": "開放出口", "open_exit": true}}],
   "edges":    [{"source": "classify", "target": "flow", "conditional": true, "data": {"label": "走哪個流程？"}}],
   "examples": ["怎麼查一筆資料？"],
   "outcomes": [{"id": "answered", "label": "已回答"}]
@@ -62,7 +63,7 @@ app.include_router(
 
 | 欄位 | 意思 |
 |---|---|
-| `schemaVersion` | 格式版本，整數。目前是 `1` |
+| `schemaVersion` | 格式版本，整數。目前是 `2`；驗證也收 `1`（存檔裡的舊版） |
 | `id` | agent id，與 `/agent/{id}/...` 路徑上的相同 |
 | `name` | 給人看的 agent 名稱 |
 | `version` | 內容雜湊，16 個小寫十六進位字元，算法見下一節 |
@@ -73,6 +74,7 @@ app.include_router(
 | `nodes[].metadata.group` | 選填：`groups[].id` 之一，不放分組名稱 |
 | `nodes[].metadata.parallel_group` | 選填：同值的節點會並行跑，畫面可以並排 |
 | `nodes[].metadata.emits` | 選填：這個節點會產出給誰看的內容（例 `["user"]`）。內容本身在執行時用 `ACTIVITY_SNAPSHOT` 送，不放 manifest |
+| `nodes[].metadata.open_exit` | 選填，只寫 `true` 或不寫（2 版起）：這個節點是 Routing 的開放出口。`build_manifest` 從節點上的宣告產生（`dev.chat.open_exit.build_react_open_exit` 貼的），不從標籤檔讀。這個節點出現在 `STEP_*` 事件或紀錄的 `timing.nodes`，就是這一輪走了出口 |
 | `edges[]` | `source`、`target` 是節點 id，或保留的 `__start__`、`__end__`（子圖內是 `<外層>/__start__`、`<外層>/__end__`） |
 | `edges[].conditional` | 條件邊為 `true`。一個路由函式有幾個去向就有幾條 |
 | `edges[].data.label` | 條件邊必填，菱形裡的判斷文字；一般邊有標籤才帶 |
@@ -82,7 +84,7 @@ app.include_router(
 驗證分兩層：
 
 - JSON Schema 擋結構錯誤：少欄位、多出未知欄位、條件邊沒有 `data`、`version` 格式不對
-- Python 型別另外擋跨欄位的錯誤：節點或分組 id 重複、`group` 指到不存在的分組、邊接到不存在的節點、outcome id 重複
+- Python 型別另外擋跨欄位的錯誤：節點或分組 id 重複、`group` 指到不存在的分組、邊接到不存在的節點、outcome id 重複。`schemaVersion` 是 `1` 卻寫了 `open_exit`，兩層都擋
 
 ### JSON Schema 檔
 
@@ -113,6 +115,13 @@ uv run python -m dev.manifest.schema --check   # 檔案與型別不一致時結�
 ### `schemaVersion`：格式版本
 
 欄位有任何增減或改變意思就升，包括只多一個選填欄位：schema 與型別都不收未知欄位，用舊 schema 驗證的讀取端會拒收新欄位。升了以後舊版存檔照原樣保留，讀取端依 `schemaVersion` 判斷怎麼讀。
+
+| 版 | 變了什麼 |
+|---|---|
+| 1 | 初版 |
+| 2 | 節點宣告加選填的 `metadata.open_exit` |
+
+新產的 manifest 一律帶目前的版號（`dev.manifest.SCHEMA_VERSION`），不論有沒有用到新欄位；驗證收 `dev.manifest.SUPPORTED_SCHEMA_VERSIONS` 裡的每一版。
 
 ## 標籤檔
 

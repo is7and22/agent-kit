@@ -17,6 +17,7 @@
 | `edges`（一般） | builder 的邊與 `Command(goto=)` 的去向，`conditional: false` |
 | `edges`（條件） | builder 的條件分支，每個去向一條，`conditional: true`，`data.label` 是標籤檔 `[routes.<路由函式>]` |
 | `groups` | 標籤檔 `[groups]`；沒寫時取節點 `group` 的值，id 與名稱相同 |
+| `nodes[].metadata.open_exit` | 節點函式上的開放出口宣告（`build_react_open_exit` 貼的），不從標籤檔讀 |
 
 正式環境要的是完整的名字：圖上有節點或路由函式沒在標籤檔宣告就 raise，列出是哪幾個。
 """
@@ -27,7 +28,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from dev.manifest.flowread import flow_structure, node_ids, route_names
+from dev.manifest.flowread import flow_structure, node_ids, open_exit_ids, route_names
 from dev.manifest.labels import LabelFile, check_against_graph, read_label_file
 from dev.manifest.model import SEP, Manifest, make_manifest
 
@@ -96,7 +97,8 @@ def build_manifest(
     outcomes: Iterable[Mapping[str, str]] | None = None,
 ) -> Manifest:
     """產生並驗證 manifest。見模組 docstring。`labels` 給路徑就讀檔，給 `LabelFile` 就直接用。"""
-    structure = flow_structure(_compiled(agent))
+    compiled = _compiled(agent)
+    structure = flow_structure(compiled)
     if structure is None:
         raise ValueError("圖不是 StateGraph 編出來的，讀不到節點與路由函式；請自己組 manifest 並用 make_manifest 驗證")
     source = labels.name if isinstance(labels, Path) else "標籤檔"
@@ -113,12 +115,16 @@ def build_manifest(
         )
 
     groups, group_of = _group_ids(label_file)
+    exits = set(open_exit_ids(compiled))
     route_labels = {r: e["label"] for r, e in label_file.routes.items()}
     data: dict[str, Any] = {
         "id": id,
         "name": name,
         "groups": groups,
-        "nodes": [{"id": node_id(i), "metadata": _metadata(label_file.nodes[i], group_of)} for i in graph_ids],
+        "nodes": [
+            {"id": node_id(i), "metadata": _metadata(label_file.nodes[i], group_of) | ({"open_exit": True} if i in exits else {})}
+            for i in graph_ids
+        ],
         "edges": _edges(structure, route_labels),
         "examples": list(examples),
     }

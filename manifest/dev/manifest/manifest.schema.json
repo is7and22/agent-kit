@@ -160,6 +160,19 @@
           "title": "Label",
           "type": "string"
         },
+        "open_exit": {
+          "anyOf": [
+            {
+              "const": true,
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Open Exit"
+        },
         "parallel_group": {
           "anyOf": [
             {
@@ -207,6 +220,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "一個 agent 的宣告。欄位意思見 README。",
+  "if": {
+    "properties": {
+      "schemaVersion": {
+        "const": 1
+      }
+    },
+    "required": [
+      "schemaVersion"
+    ]
+  },
   "properties": {
     "edges": {
       "items": {
@@ -263,8 +286,11 @@
       "title": "Outcomes"
     },
     "schemaVersion": {
-      "const": 1,
-      "default": 1,
+      "default": 2,
+      "enum": [
+        1,
+        2
+      ],
       "title": "Schemaversion",
       "type": "integer"
     },
@@ -280,6 +306,23 @@
     "version",
     "nodes"
   ],
+  "then": {
+    "properties": {
+      "nodes": {
+        "items": {
+          "properties": {
+            "metadata": {
+              "not": {
+                "required": [
+                  "open_exit"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "title": "AgentManifest",
   "type": "object"
 }

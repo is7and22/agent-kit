@@ -11,7 +11,8 @@ Flow 標準介面：
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, SystemMessage
@@ -43,6 +44,43 @@ def build_react_subgraph(
     `RenderedPrompt`）時，每次模型呼叫的 trace metadata 帶 `prompt.name`、`prompt.sha`。
     給字串照舊可用，trace 不帶指紋。
     """
+    builder = StateGraph(ChatState)
+    _add_react_loop(
+        builder,
+        llm=llm,
+        tools=tools,
+        system_prompt=system_prompt,
+        name_for_log=name_for_log,
+        answered=END,
+        client_tools=True,
+        stream=True,
+    )
+    return builder.compile()   # subgraph 不掛 checkpointer（parent 已有）
+
+
+def _add_react_loop(
+    builder: StateGraph,
+    *,
+    llm: BaseChatModel,
+    tools: Sequence[BaseTool],
+    system_prompt: str | Prompt | RenderedPrompt,
+    name_for_log: str,
+    answered: str,
+    client_tools: bool,
+    stream: bool,
+    agent_name: str = "agent",
+    tools_name: str = "tools",
+) -> Callable[..., Any]:
+    """在 `builder` 加上模型與工具兩個節點（預設名 `agent`、`tools`）與它們之間的邊，回傳模型節點函式。
+
+    `build_react_subgraph` 與 `build_react_open_exit` 共用這一份：模型回答（沒有要呼叫
+    伺服器工具）之後走到 `answered`，前者是 `END`，後者是呼叫端的後段節點。
+
+    `client_tools=False` 時不綁用戶端宣告的工具：開放出口只准用建構時驗過唯讀的工具。模型若照歷史
+    喊出不在伺服器工具裡的呼叫，從回覆裡拿掉：沒有人會執行它，留著會讓下一輪 provider 報錯。
+    `stream=False` 時 `agent` 不貼 `@llm_reply_node`，模型 token 不串給使用者：開放出口的
+    回答要先過後段節點才送出。
+    """
     if isinstance(system_prompt, Prompt):
         system_prompt = system_prompt.render()   # 有變數沒代入就在建構時 raise，不等到第一輪
     trace_prompt = system_prompt if isinstance(system_prompt, RenderedPrompt) else None
@@ -51,10 +89,6 @@ def build_react_subgraph(
     server_tool_names = {t.name for t in server_tools}
     llm_with_tools = llm.bind_tools(server_tools)
 
-    # 這個節點的 LLM 輸出**就是**要給使用者看的回覆，所以要宣告。沒宣告的話
-    # `IntentRouter._stream` 的白名單會把它的 token 丟掉（fail closed，見
-    # `declare/llm_reply.py`），症狀是 ReAct flow 完全不回話。
-    @llm_reply_node
     async def agent_node(state: ChatState):
         msgs = list(state["messages"])
         if not msgs or not isinstance(msgs[0], SystemMessage):
@@ -73,13 +107,15 @@ def build_react_subgraph(
         # 執行的工具，症狀是「它說要做某件事然後沒下文」。
         #
         # 沒有用戶端工具時用建構時那一份（`llm_with_tools`）。
-        client_decls = parse_client_tools(state.get("client_tools"))
+        client_decls = parse_client_tools(state.get("client_tools")) if client_tools else []
         turn_tools: list[BaseTool | dict] = [*server_tools, *client_decls]
         model = llm.bind_tools(turn_tools) if client_decls else llm_with_tools
         if trace_prompt is not None:
             model = trace_prompt.traced(model)
 
         response = await model.ainvoke(msgs)
+        if not client_tools:
+            response = _drop_unknown_calls(response, server_tool_names, name_for_log)
         calls = getattr(response, "tool_calls", []) or []  # 動態取值：LangChain 的 message／tool_call 可能是 dict 或物件
         logger.debug(
             f"[Flow:{name_for_log}] agent → tool_calls={len(calls)}"
@@ -87,9 +123,13 @@ def build_react_subgraph(
         )
         return {"messages": [response]}
 
-    builder = StateGraph(ChatState)
-    builder.add_node("agent", agent_node)
-    builder.add_node("tools", ToolNode(list(tools)))
+    if stream:
+        # 這個節點的 LLM 輸出**就是**要給使用者看的回覆，所以要宣告。沒宣告的話
+        # `IntentRouter._stream` 的白名單會把它的 token 丟掉（fail closed，見
+        # `declare/llm_reply.py`），症狀是 ReAct flow 完全不回話。
+        llm_reply_node(agent_node)
+    builder.add_node(agent_name, agent_node)
+    builder.add_node(tools_name, ToolNode(list(tools)))
     def route_after_agent(state: ChatState):
         """agent 之後往哪走：**用戶端工具與伺服器工具要分開。**
 
@@ -111,11 +151,32 @@ def build_react_subgraph(
                  for c in calls}
         return "tools" if (names & server_tool_names) else END
 
-    builder.add_edge(START, "agent")
-    builder.add_conditional_edges("agent", route_after_agent, {"tools": "tools", END: END})
-    builder.add_edge("tools", "agent")
+    builder.add_edge(START, agent_name)
+    builder.add_conditional_edges(agent_name, route_after_agent, {"tools": tools_name, END: answered})
+    builder.add_edge(tools_name, agent_name)
+    return agent_node
 
-    return builder.compile()   # subgraph 不掛 checkpointer（parent 已有）
+
+def _drop_unknown_calls(response: Any, known: set[str], name_for_log: str) -> Any:
+    """拿掉不在 `known` 裡的工具呼叫。都認得就原樣回傳。"""
+    calls = getattr(response, "tool_calls", None) or []  # 動態取值：LangChain 的 message／tool_call 可能是 dict 或物件
+    kept = [c for c in calls if c.get("name") in known]
+    if len(kept) == len(calls) or not isinstance(response, AIMessage):
+        return response
+    dropped = sorted({str(c.get("name")) for c in calls} - known)
+    logger.warning(f"[Flow:{name_for_log}] 模型呼叫了沒綁定的工具，已拿掉：{dropped}")
+    kwargs = {k: v for k, v in response.additional_kwargs.items() if k != "tool_calls"}
+    update: dict[str, Any] = {"tool_calls": kept, "additional_kwargs": kwargs}
+    if isinstance(response.content, list):
+        # 部分 provider 的呼叫同時放在 content 的 block 裡（`tool_use`、`function_call`），一併拿掉，
+        # 不然下一輪 provider 會報「呼叫沒有對應的結果」
+        gone = {c.get("id") for c in calls} - {c.get("id") for c in kept}
+        update["content"] = [
+            b for b in response.content
+            if not (isinstance(b, dict) and b.get("type") in ("tool_use", "function_call")
+                    and (b.get("id") in gone or b.get("call_id") in gone))
+        ]
+    return response.model_copy(update=update)
 
 
 def build_static_reply_subgraph(reply: str, *, label: str, name_for_log: str = "static", phase: str | None = None):

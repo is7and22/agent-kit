@@ -23,6 +23,7 @@ intent／flow 名稱都不屬於這裡，只能由組裝處以參數傳進來。
 - `agui`：AG-UI 端點與事件轉換、`namespaced_thread_id`
 - `intent_router`：分類 → flow 路由、事件映射、interrupt 與 resume
 - `flow_builders`：可重用的 subgraph（ReAct 迴圈、固定回覆）
+- `open_exit`：Routing 的開放出口（分流認不出的問題由模型從唯讀工具挑著答，先過後段檢查才送出）
 - `state`：跨 flow 共用的 `ChatState`
 - `history`：唯讀的對話歷史
 - `intent_classifier`：意圖分類器介面與實作

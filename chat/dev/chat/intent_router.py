@@ -58,6 +58,7 @@ from dev.chat.declare import (
 from dev.chat import introspection
 from dev.chat.form_escape import FormEscapeDetector
 from dev.chat.intent_classifier import IntentClassifier
+from dev.chat.open_exit import assert_open_exit_names_isolated
 from dev.chat.state import ChatState
 from dev.chat.turn_interceptor import TurnInterceptor
 from dev.contracts.graph import EdgeSpec, NodeSpec
@@ -289,6 +290,8 @@ class IntentRouter:
             raise ValueError(
                 f"escape_margin_threshold 必須介於 0.0 與 1.0 之間（含），收到 {escape_margin_threshold!r}"
             )
+        # 開放出口的節點與別的 flow 的回覆節點同名時，出口未經檢查的內容會被白名單放行
+        assert_open_exit_names_isolated(flows)
         self._flows = flows
         self._default_flow = default_flow
         self._classifier = intent_classifier
@@ -1230,7 +1233,9 @@ class IntentRouter:
                         # 只取 AIMessage（不重複 emit human message）
                         if msg.__class__.__name__ != "AIMessage":
                             continue
-                        content = getattr(msg, "content", None)  # 動態取值：LangChain 的 message／tool_call 可能是 dict 或物件
+                        # `.content` 可能是 content block 清單（模型輸出接到樣板回覆節點時，例：開放出口），
+                        # 只送文字，不送 block 原形（thinking 這類 block 不該到前端）
+                        content = extract_text(getattr(msg, "content", None))  # 動態取值：LangChain 的 message／tool_call 可能是 dict 或物件
                         if content:
                             text_emitted = True
                             yield {
