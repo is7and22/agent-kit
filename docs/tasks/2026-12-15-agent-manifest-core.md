@@ -104,3 +104,4 @@ authorized: 「要.這部分幾乎是一個新的定義. 是不是要定義類�
 
 ## 進度
 - 17:29 session-window：派出 backend-ak-manifest
+- 17:34 backend-ak-manifest：開工。python-expert skill 在本機載不到（skill 清單與各 skill 目錄都沒有），照 repo 既有寫法與 mypy、import-linter 守。收到協調：節點事件形狀待裁定，先做 manifest、存檔、同步、MCP、紀錄寫一次，節點事件內容集中在一處組，不寫死
