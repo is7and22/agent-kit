@@ -18,6 +18,7 @@ members = [
     "dev-eval",
     "dev-graphdoc",
     "dev-infra",
+    "dev-manifest",
     "dev-prompts",
     "dev-record",
     "dev-trace",
@@ -45,6 +46,7 @@ dependencies = [
     { name = "dev-eval", extra = ["langfuse"] },
     { name = "dev-graphdoc" },
     { name = "dev-infra", extra = ["google", "mcp"] },
+    { name = "dev-manifest" },
     { name = "dev-prompts" },
     { name = "dev-record", extra = ["postgres"] },
 ]
@@ -67,6 +69,7 @@ requires-dist = [
     { name = "dev-eval", extras = ["langfuse"], editable = "eval" },
     { name = "dev-graphdoc", editable = "graphdoc" },
     { name = "dev-infra", extras = ["google", "mcp"], editable = "infra" },
+    { name = "dev-manifest", editable = "manifest" },
     { name = "dev-prompts", editable = "prompts" },
     { name = "dev-record", extras = ["postgres"], editable = "record" },
 ]
@@ -737,6 +740,7 @@ source = { editable = "chat" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "dev-contracts" },
+    { name = "dev-manifest" },
     { name = "dev-prompts" },
     { name = "dev-record" },
     { name = "fastapi" },
@@ -752,6 +756,7 @@ dependencies = [
 requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=1.0.0" },
     { name = "dev-contracts", editable = "contracts" },
+    { name = "dev-manifest", editable = "manifest" },
     { name = "dev-prompts", editable = "prompts" },
     { name = "dev-record", editable = "record" },
     { name = "fastapi", specifier = ">=0.117.1" },
@@ -801,6 +806,7 @@ source = { editable = "graphdoc" }
 dependencies = [
     { name = "dev-chat" },
     { name = "dev-contracts" },
+    { name = "dev-manifest" },
     { name = "dev-prompts" },
     { name = "langchain-core" },
     { name = "langgraph" },
@@ -810,6 +816,7 @@ dependencies = [
 requires-dist = [
     { name = "dev-chat", editable = "chat" },
     { name = "dev-contracts", editable = "contracts" },
+    { name = "dev-manifest", editable = "manifest" },
     { name = "dev-prompts", editable = "prompts" },
     { name = "langchain-core", specifier = ">=1.0.0" },
     { name = "langgraph", specifier = ">=1.0.0" },
@@ -860,6 +867,23 @@ requires-dist = [
     { name = "pyjwt", specifier = ">=2.8" },
 ]
 provides-extras = ["google", "mcp"]
+
+[[package]]
+name = "dev-manifest"
+version = "0.1.0"
+source = { editable = "manifest" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "langgraph" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.117.1" },
+    { name = "langgraph", specifier = ">=1.0.0" },
+    { name = "pydantic", specifier = ">=2.11" },
+]
 
 [[package]]
 name = "dev-prompts"
