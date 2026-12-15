@@ -77,7 +77,7 @@ pre-commit run --all-files
 
 ### 下一版：agent 交紀錄的一部分（`dev.chat.record_part`）
 
-只新增公開介面：節點呼叫 `submit_record_part(question=, tool_calls=, role=, record=)`，核心合併後寫一筆，見 `chat/README.md`「agent 交的那一部分」。都不交時紀錄與 v0.12.0 相同。唯一看得到的差別在 log：核心入口缺角色時那行 error 的前綴從 `[core]` 改成 `[record]`，而且改在一輪結束要寫入時才記（角色可能由 agent 中途交）。
+只新增公開介面：節點呼叫 `submit_record_part(question=, tool_calls=, role=, record=)`，核心合併後寫一筆，見 `chat/README.md`「agent 交的那一部分」。都不交時紀錄與 v0.12.0 相同。唯一看得到的差別在 log：核心入口缺角色、租戶、使用者或對話鍵時那行 error 的前綴從 `[core]` 改成 `[record]`；缺角色的改在一輪結束要寫入時才記（角色可能由 agent 中途交），所以續答被拒（沒有跑圖、本來就不寫）的那一輪不再記這行。
 
 ### 下一版：`dev-chat`、`dev-graphdoc` 多依賴 `dev-manifest`
 

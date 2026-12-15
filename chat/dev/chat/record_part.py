@@ -31,6 +31,8 @@
   的那一輪照常寫一筆失敗紀錄，帶上失敗前已經交的部分
 - 交了 `record=False` 的那一輪一筆都不寫（失敗紀錄也不寫），也不記 error log
 - 沒有接紀錄時呼叫不會出錯，交的東西直接丟掉（記 debug log）
+- 核心與 `record_turns` 都接時，核心只拆得掉直接包在外面的那一層 `record_turns`。中間又包了別的
+  wrapper 時拆不掉，會寫兩筆，而且 agent 交的部分只進 `record_turns` 那一筆；這時記一行 warning
 
 ## 為什麼用 contextvars
 
@@ -49,6 +51,7 @@ context 裡跑，拿到同一個暫存物件，append 進去的東西核心看�
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -84,9 +87,12 @@ class RecordPartBucket:
 
     def __init__(self) -> None:
         self.part = RecordPart()
+        # 同步節點在執行緒池裡跑，同一步的兩個節點可能同時交：先讀後寫要上鎖
+        self._lock = threading.Lock()
 
     def add(self, part: RecordPart) -> None:
-        self.part = self.part.merged(part)
+        with self._lock:
+            self.part = self.part.merged(part)
 
 
 _BUCKET: ContextVar[RecordPartBucket | None] = ContextVar("dev_chat_record_part", default=None)
@@ -125,9 +131,9 @@ def submit_record_part(
 def _tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(call, Mapping):
         raise TypeError(f"tool_calls 的每一筆要是 dict：{type(call).__name__}")
-    out = dict(call)
     try:
-        json.dumps(out)
+        # 走一次 JSON 來回：驗證之外也做深拷貝，節點交出後再改自己的 list，紀錄不跟著變
+        out: dict[str, Any] = json.loads(json.dumps(dict(call)))
     except (TypeError, ValueError) as e:
         raise TypeError(f"tool_calls 的每一筆要能轉成 JSON：{e}") from e
     return out
@@ -136,6 +142,10 @@ def _tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
 @contextmanager
 def collect_record_part() -> Iterator[RecordPartBucket]:
     """開一輪的暫存。給核心與 `record_turns` 用；項目不必直接呼叫。"""
+    if _BUCKET.get() is not None:
+        # 例：record_turns 包過的 agent 外面又包了一層，核心拆不掉。內層的暫存會遮住外層，
+        # 節點交的東西只進內層，外層那筆會寫成核心的值（例：問題原文）
+        logger.warning("[record] 這一輪已經開了紀錄暫存，又開一個：agent 交的部分只進內層那一個")
     bucket = RecordPartBucket()
     token = _BUCKET.set(bucket)
     try:

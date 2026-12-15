@@ -275,7 +275,7 @@ async def test_record_false_then_exception_writes_no_failure_row(logs: list[str]
     resp = await _post(_app(_agent(_Plan(skip=True, fail=True)), store))
     assert "RUN_ERROR" in resp.text
     assert store.answers == []
-    assert not [line for line in _errors(logs) if "[record]" in line or "[core]" in line]
+    assert not [line for line in _errors(logs) if line.startswith(("ERROR [record]", "ERROR [core]"))]
 
 
 # ── 驗收 5：中途失敗、取消 ───────────────────────────────────────────
@@ -289,10 +289,12 @@ async def test_failure_mid_turn_carries_part_given_so_far() -> None:
     assert (a.outcome, a.question, a.actor_role, a.tool_calls) == ("error", MASKED, AGENT_ROLE, ())
 
 
-async def test_cancelled_turn_is_one_failure_row_with_part_given_so_far() -> None:
-    """中途取消：恰好一筆 cancelled，帶到取消前已交的遮蔽與角色；引用還沒交，用核心的值。"""
+@pytest.mark.parametrize("skip", [False, True])
+async def test_cancelled_turn_is_one_failure_row_with_part_given_so_far(skip: bool, logs: list[str]) -> None:
+    """中途取消：恰好一筆 cancelled，帶到取消前已交的遮蔽與角色；引用還沒交，用核心的值。
+    交了 record=False 的：零筆、不記 error。"""
     store = FakeStore()
-    plan = _Plan(reached=asyncio.Event())
+    plan = _Plan(reached=asyncio.Event(), skip=skip)
     agent = _agent(plan)
     thread_id = namespaced_thread_id(AGENT_ID, "tenant-a", "user-a", "thread-1")
     turn = TurnInput(
@@ -314,6 +316,10 @@ async def test_cancelled_turn_is_one_failure_row_with_part_given_so_far() -> Non
             break
         await asyncio.sleep(0.01)
     await asyncio.sleep(0.05)
+    if skip:
+        assert store.answers == []
+        assert _errors(logs) == []
+        return
     (a,) = store.answers
     assert (a.outcome, a.question, a.actor_role, a.tool_calls) == ("cancelled", MASKED, AGENT_ROLE, ())
     assert RAW not in _dump(a)
@@ -341,7 +347,7 @@ async def test_record_turns_record_false_writes_nothing(logs: list[str]) -> None
     await _post(_legacy_app(_agent(_Plan(skip=True, role=None)), store, _Identity(role=None)))
     await _post(_legacy_app(_agent(_Plan(skip=True, fail=True)), store, _Identity()))
     assert store.answers == []
-    assert not [line for line in _errors(logs) if "[record]" in line]
+    assert not [line for line in _errors(logs) if line.startswith("ERROR [record]")]
 
 
 # ── 介面本身 ─────────────────────────────────────────────────────────
@@ -374,3 +380,17 @@ def test_submission_outside_a_turn_is_dropped(logs: list[str]) -> None:
 def test_bad_values_raise(kwargs: dict[str, Any]) -> None:
     with collect_record_part(), pytest.raises((TypeError, ValueError)):
         submit_record_part(**kwargs)
+
+
+def test_tool_calls_are_copied_at_submission() -> None:
+    cited = ["doc-1"]
+    with collect_record_part() as bucket:
+        submit_record_part(tool_calls=[{"name": "cite", "cited": cited}])
+    cited.append("doc-2")
+    assert bucket.part.tool_calls == ({"name": "cite", "cited": ["doc-1"]},)
+
+
+def test_nested_collection_warns(logs: list[str]) -> None:
+    with collect_record_part(), collect_record_part():
+        pass
+    assert any(line.startswith("WARNING") and "又開一個" in line for line in logs)
