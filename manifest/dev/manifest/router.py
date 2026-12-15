@@ -41,10 +41,16 @@ def build_manifest_router(
     can_view: CanView | None = None,
 ) -> APIRouter:
     """見模組 docstring。`manifests` 給 `{agent_id: Manifest}`，或從 request 取它的函式。"""
+    if not callable(manifests):
+        _check_keys(manifests)
     router = APIRouter()
 
     def current(request: Request) -> Mapping[str, Manifest]:
-        return manifests(request) if callable(manifests) else manifests
+        if callable(manifests):
+            found = manifests(request)
+            _check_keys(found)
+            return found
+        return manifests
 
     async def get_manifest(request: Request, requested_agent_id: str, version: str | None = None) -> dict[str, Any]:
         identity = verify_token(request)
@@ -67,6 +73,13 @@ def build_manifest_router(
 
     router.add_api_route("/agent/{requested_agent_id}/manifest", get_manifest, methods=["GET"])
     return router
+
+
+def _check_keys(manifests: Mapping[str, Manifest]) -> None:
+    """存檔以 `manifest.id` 為鍵、端點以路徑的 agent id 查：兩者不同時舊版會一律 404，建立時就擋。"""
+    wrong = {key: m.id for key, m in manifests.items() if key != m.id}
+    if wrong:
+        raise ValueError(f"manifests 的鍵必須等於 manifest.id：{wrong}")
 
 
 __all__ = ["build_manifest_router"]

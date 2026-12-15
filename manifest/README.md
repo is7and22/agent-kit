@@ -112,7 +112,7 @@ uv run python -m dev.manifest.schema --check   # 檔案與型別不一致時結�
 
 ### `schemaVersion`：格式版本
 
-欄位的意思或必填與否改變時才升，例如新增必填欄位、改名、改型別、改 `version` 算法。只多一個選填欄位時不升，舊的讀取端照樣讀得懂。升了以後舊版存檔照原樣保留，讀取端依 `schemaVersion` 判斷怎麼讀。
+欄位有任何增減或改變意思就升，包括只多一個選填欄位：schema 與型別都不收未知欄位，用舊 schema 驗證的讀取端會拒收新欄位。升了以後舊版存檔照原樣保留，讀取端依 `schemaVersion` 判斷怎麼讀。
 
 ## 標籤檔
 
@@ -133,7 +133,7 @@ emits = ["user"]                # 選填：字串清單
 label = "走哪個流程？"           # 必填
 ```
 
-沒寫 `[groups]` 時，分組 id 和分組名稱都取節點 `group` 的值。正式環境的畫面要每個名字都有，所以 `build_manifest` 遇到圖上有、標籤檔沒宣告的節點或路由函式會直接 raise，並列出是哪幾個。
+沒寫 `[groups]` 時，分組 id 和分組名稱都取節點 `group` 的值。圖上有、標籤檔沒宣告的節點或路由函式，`build_manifest` 會直接 raise 並列出是哪幾個（正式環境的畫面每個名字都要有）。
 
 ## 端點與存檔
 
@@ -166,7 +166,7 @@ label = "走哪個流程？"           # 必填
 - `stepIndex` 是這一輪的第幾步，從 1 起算；同一節點走兩次，兩步的 `stepIndex` 不同。只送 manifest 裡有的節點
 - `status`：`success`、`error`、`interrupted`、`cancelled`。`errorCode` 只放例外類別名，不帶內文與堆疊。節點丟例外或被中斷時，還沒結束的步驟在終結事件前一定會補上 `STEP_FINISHED`
 - `durationMs`、`modelCalls`、token 與寫進紀錄的耗時摘要是同一份資料（`TurnTimingCollector`）
-- outcome：agent 在串流裡送 `{"event": "outcome", "data": {"id": "<outcomes[].id>"}}` 宣告；沒宣告時是 `done`、`interrupt`、`error`、`cancelled`、`incomplete` 之一
+- outcome：agent 在串流裡送 `{"event": "outcome", "data": {"id": "<outcomes[].id>"}}` 宣告；沒宣告時是 `done`、`interrupt`、`error`、`cancelled`、`incomplete` 之一。目前只有自己實作 `ChatAgent` 的 agent 送得出這個事件，`IntentRouter` 的節點還沒有宣告管道，結果只會是預設種類
 
 ### 詳細程度
 
@@ -178,4 +178,4 @@ label = "走哪個流程？"           # 必填
 | `content` | `emits` 有值的節點，每步結束送一則 `step_result` |
 | `full` | 每一步開始送 `step_input`、結束送 `step_result`，內容是 LangGraph `tasks` 串流給的輸入與結果 |
 
-沒注入、判斷丟例外或回了不認得的值，一律用 `status`。入口通常來自請求標頭，用戶端自己就能改，所以判斷要看已驗身分，不能只看入口。同步入口只回最後結果，MCP 入口只送進度，兩者都不受分級影響。
+沒注入、判斷丟例外或回了不認得的值，一律用 `status`。判斷要看已驗身分，不能只看入口：入口通常來自請求標頭，用戶端自己就能改。同步入口只回最後結果，MCP 入口只送進度，兩者都不受分級影響。

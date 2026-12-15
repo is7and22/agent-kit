@@ -30,7 +30,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-#: 格式版本。欄位改了（加、刪、改意思）才升，同時要改 README 與重新產生 JSON Schema
+#: 格式版本。欄位加、刪、改意思都要升（schema 不收未知欄位，舊讀取端會拒收新欄位），同時改 README 與重新產生 JSON Schema
 SCHEMA_VERSION: Literal[1] = 1
 
 #: 每一層的開始與結束。邊可以接到它們，它們不列在 `nodes`

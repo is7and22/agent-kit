@@ -489,13 +489,14 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
         try:
             async for item in _source(turn, agent, kwargs):
                 name = item.get("event")
-                if name == STEP_EVENT:
+                # 只在自己要了步驟／新事件時才攔這兩個名字：舊接法下照舊交給 translator（轉成 CUSTOM）
+                if name == STEP_EVENT and streams_steps:
                     data = item.get("data")
                     if isinstance(data, Mapping):
                         for ev in steps.handle(data):
                             yield ev
                     continue
-                if name == OUTCOME_EVENT:
+                if name == OUTCOME_EVENT and rich:
                     declared = _declared_outcome(item, turn.manifest) or declared
                     continue
                 if not translator.finished:

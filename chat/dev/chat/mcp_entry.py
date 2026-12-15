@@ -25,6 +25,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -68,7 +69,7 @@ async def run_mcp_turn(
     turn = TurnInput(
         agent=agent,
         thread_id=thread_id,
-        run_id=run_id or f"mcp-{thread_id[-16:]}",
+        run_id=run_id or f"mcp-{uuid.uuid4().hex}",
         common={
             "thread_id": thread_id,
             "binding_ref": client_thread_id,

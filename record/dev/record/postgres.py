@@ -255,15 +255,18 @@ class PostgresRecordStore:
             "version": new.manifest_version,
         }
         async with self._pool.connection() as conn:
-            try:
-                cur = await conn.execute(self._insert_answer(list(params)), params)
-            except errors.UndefinedColumn:
-                # `setup=False` 的部署先升了 kit、migration 還沒補欄位：照舊欄位寫，紀錄不能因此斷掉
-                logger.warning(
-                    "answers 表還沒有 entry、timing 或 version 欄位，這筆只寫舊欄位；請跑 setup() 補欄位"
-                )
-                legacy = [c for c in params if c not in ("entry", "timing", "version")]
-                cur = await conn.execute(self._insert_answer(legacy), params)
+            # `setup=False` 的部署先升了 kit、migration 還沒補欄位：一次拿掉一批後補的欄位重試，
+            # 先只拿掉最新的 version，已經補好的 entry、timing 照寫。紀錄不能因缺欄位斷掉
+            columns = list(params)
+            for missing in (("version",), ("entry", "timing")):
+                try:
+                    cur = await conn.execute(self._insert_answer(columns), params)
+                    break
+                except errors.UndefinedColumn:
+                    logger.warning("answers 表缺 %s 欄位，這筆不寫它們；請跑 setup() 補欄位", "、".join(missing))
+                    columns = [c for c in columns if c not in missing]
+            else:
+                cur = await conn.execute(self._insert_answer(columns), params)
             return _answer(await _one(cur))
 
     def _insert_answer(self, columns: list[str]) -> sql.Composed:
@@ -566,21 +569,33 @@ class PostgresRecordStore:
 
     # ── agent 宣告依版本存檔（`dev.manifest.ManifestArchive` 的形狀）────────
     async def save_manifest(self, agent: str, version: str, manifest: dict[str, Any]) -> bool:
-        """存一份 agent 宣告；這個 agent 的這個版本已經存過就不動，回 `False`。"""
+        """存一份 agent 宣告；這個 agent 的這個版本已經存過就不動，回 `False`。
+
+        `setup=False` 且還沒建 `manifest_versions` 表時記 warning、回 `False`：啟動不能因此失敗。
+        """
         async with self._pool.connection() as conn:
-            cur = await conn.execute(
-                self._q(
-                    "INSERT INTO {s}.manifest_versions (agent, version, manifest) VALUES (%s, %s, %s)"
-                    " ON CONFLICT (agent, version) DO NOTHING RETURNING seq"
-                ),
-                (agent, version, Jsonb(manifest)),
-            )
+            try:
+                cur = await conn.execute(
+                    self._q(
+                        "INSERT INTO {s}.manifest_versions (agent, version, manifest) VALUES (%s, %s, %s)"
+                        " ON CONFLICT (agent, version) DO NOTHING RETURNING seq"
+                    ),
+                    (agent, version, Jsonb(manifest)),
+                )
+            except errors.UndefinedTable:
+                logger.warning("還沒有 manifest_versions 表，這一版沒存；請跑 setup() 建表")
+                return False
             return await cur.fetchone() is not None
 
     async def get_manifest(self, agent: str, version: str) -> dict[str, Any] | None:
-        rows = await self._fetch(
-            "SELECT manifest FROM {s}.manifest_versions WHERE agent = %s AND version = %s", (agent, version)
-        )
+        """取某一版；沒有這一版，或還沒建 `manifest_versions` 表，回 `None`。"""
+        try:
+            rows = await self._fetch(
+                "SELECT manifest FROM {s}.manifest_versions WHERE agent = %s AND version = %s", (agent, version)
+            )
+        except errors.UndefinedTable:
+            logger.warning("還沒有 manifest_versions 表，查不到舊版；請跑 setup() 建表")
+            return None
         return dict(rows[0]["manifest"]) if rows else None
 
     async def _fetch(self, text: str, params: Any) -> list[dict[str, Any]]:

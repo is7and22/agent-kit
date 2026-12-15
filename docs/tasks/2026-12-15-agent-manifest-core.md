@@ -125,3 +125,12 @@ authorized: 「要.這部分幾乎是一個新的定義. 是不是要定義類�
 ## 進度
 - 17:29 session-window：派出 backend-ak-manifest
 - 17:34 backend-ak-manifest：開工。python-expert skill 在本機載不到（skill 清單與各 skill 目錄都沒有），照 repo 既有寫法與 mypy、import-linter 守。收到協調：節點事件形狀待裁定，先做 manifest、存檔、同步、MCP、紀錄寫一次，節點事件內容集中在一處組，不寫死
+- 18:03 backend-ak-manifest：完成待併。新子套件 `dev.manifest`（型別手寫、schema 產生並隨套件發布、`build_manifest`、`version` 雜湊、存檔、`/manifest` 端點）；`dev.chat.core` 執行核心（tasks 串流的 STEP 事件、三級 ACTIVITY_SNAPSHOT、紀錄寫一次），`/run` 改走核心、`sync_endpoint=True` 掛 `/invoke`，`dev.chat.mcp_entry` 轉接 MCP；record 加 `answers.version` 與 `manifest_versions` 表。3.11 與 3.14 各 748 passed（含 Postgres）、lint-imports、mypy、pre-commit 綠；graphdoc golden 照綠
+  - 暫定：`build_copilot_router` 只在給了 `manifest`（同步、MCP 一律）時送 STEP 事件與新欄位，不給時事件逐字不變（既有 e2e 斷言 RUN_STARTED、RUN_FINISHED 完全相等）
+  - 暫定：同步端點預設不掛，`sync_endpoint=True` 才掛（既有測試斷言 openapi 路徑集合）
+  - 暫定：Python 欄位 `manifest_version`、資料表欄 `version`、管理端單筆回應 `manifestVersion`（既有 `version` 鍵是 graph 與提示詞版本，測試完全相等斷言）
+  - 暫定：`version` 取 SHA-256 前 16 碼；`schemaVersion` 整數 1，欄位有任何增減就升（schema 不收未知欄位）
+  - 暫定：標籤檔新增 `[groups.<id>]`、`parallel_group`、`emits`；圖上節點或路由沒宣告時 `build_manifest` 直接 raise
+  - 暫定：STEP 額外欄位直接放事件本身（camelCase）；`RUN_FINISHED` 摘要放 `result`；`version` 由 `RUN_STARTED` 帶一次，`RUN_FINISHED.result` 與 `RUN_ERROR` 也帶
+  - 待協調：`IntentRouter` 的節點目前沒有宣告 outcome 的管道，manifest 的 `outcomes` 只有自訂 `ChatAgent` 用得到（README 已寫明）；要不要開單補
+  - diff 審查：唯讀子代理，python-expert 載不到（本機沒有這個 skill），照 repo 寫法與 mypy、import-linter 審。必修 0；可修已修：舊表退回寫入只拿掉缺的欄位、`manifest_versions` 未建表時存回 False 查回 None、舊接法下 `step`／`outcome` 事件名照舊轉 CUSTOM、`manifests` 鍵須等於 `manifest.id`、MCP run_id 每輪唯一、補核心取消測試、schemaVersion 規則兩處統一。不修：RetryPolicy／並行 Send 時步驟與耗時可能錯位（邊角，要改收集器的鍵）；端點 404 先於 403（照單子順序）

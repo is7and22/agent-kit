@@ -112,3 +112,10 @@ def test_can_view_denies_with_403(tmp_path: Path, is_async: bool) -> None:
 def test_without_can_view_any_verified_identity_reads(tmp_path: Path) -> None:
     client = _client(_manifest(tmp_path / "node_labels.toml"), None)
     assert client.get("/agui/agent/demo/manifest", headers={**AUTH, "x-user": "user-9"}).status_code == 200
+
+
+def test_manifest_keys_must_match_ids(tmp_path: Path) -> None:
+    """存檔以 manifest.id 為鍵：dict 鍵不同時舊版會一律 404，建立時就擋。"""
+    manifest = _manifest(tmp_path / "node_labels.toml")
+    with pytest.raises(ValueError, match="manifest.id"):
+        build_manifest_router(manifests={"other": manifest}, verify_token=_verify)

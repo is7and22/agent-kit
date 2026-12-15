@@ -500,3 +500,27 @@ async def test_old_answers_table_without_setup_drops_version(scratch_db: str) ->
     async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
         cur = await conn.execute(f"SELECT count(*) FROM {SCHEMA}.answers")
         assert (await cur.fetchone())[0] == 1  # type: ignore[index]
+
+
+async def test_missing_only_version_keeps_entry_and_timing(scratch_db: str) -> None:
+    """已補 entry、timing、還沒補 version 的舊表（setup=False）：只拿掉 version，入口與摘要照寫。"""
+    from psycopg import AsyncConnection
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(f"ALTER TABLE {SCHEMA}.answers ADD COLUMN entry text, ADD COLUMN timing jsonb")
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
+        written = await store.add_answer(replace(_new(MEMBER_A, entry="web", timing=TIMING), manifest_version="0123456789abcdef"))
+        assert (written.entry, written.timing, written.manifest_version) == ("web", TIMING, None)
+
+
+async def test_archive_without_table_does_not_fail(scratch_db: str) -> None:
+    """setup=False、還沒建 manifest_versions：存回 False、查回 None，不丟例外（啟動不能因此失敗）。"""
+    from psycopg import AsyncConnection
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(f"DROP TABLE {SCHEMA}.manifest_versions")
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
+        assert await store.save_manifest("demo", "0123456789abcdef", {"id": "demo"}) is False
+        assert await store.get_manifest("demo", "0123456789abcdef") is None

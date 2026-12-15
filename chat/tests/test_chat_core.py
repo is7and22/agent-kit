@@ -650,3 +650,54 @@ def test_identity_without_tenant_is_rejected() -> None:
                 message="問一題",
             )
         )
+
+
+# ── 取消與舊接法 ────────────────────────────────────────────────────
+
+
+async def test_cancelled_core_turn_is_recorded_once(tmp_path: Path) -> None:
+    """核心串流到一半被關掉：紀錄恰好一筆 cancelled。"""
+    from dev.chat.core import TurnInput, TurnRecording, run_turn
+    from dev.chat.agui import namespaced_thread_id
+
+    agent = _agent(_Behaviour())
+    store = FakeStore()
+    thread_id = namespaced_thread_id(AGENT_ID, "tenant-a", "user-a", "thread-1")
+    turn = TurnInput(
+        agent=agent,
+        thread_id=thread_id,
+        run_id="run-1",
+        common={"thread_id": thread_id, "binding_ref": "thread-1", "tenant_id": "tenant-a", "user_id": "user-a"},
+        message="問一題",
+        manifest=_manifest(tmp_path, agent),
+        recording=TurnRecording(store=store, version=VERSION, role="member", trace_id=None, entry="agui"),
+    )
+    events = run_turn(turn)
+    async for event in events:
+        if event.type.value == "STEP_STARTED":
+            break
+    await events.aclose()  # type: ignore[attr-defined]
+    for _ in range(20):
+        if store.answers:
+            break
+        await asyncio.sleep(0.01)
+    assert [a.outcome for a in store.answers] == ["cancelled"]
+
+
+class _LegacyAgent:
+    """自己實作的 ChatAgent，送了名叫 step、outcome 的事件：舊接法下照舊轉成 CUSTOM。"""
+
+    async def astream_events(self, message: str | None, **kwargs: Any) -> Any:
+        assert "stream_steps" not in kwargs
+        yield {"event": "step", "data": json.dumps({"n": 1})}
+        yield {"event": "outcome", "data": json.dumps({"id": "x"})}
+        yield {"event": "done", "data": "{}"}
+
+    async def aresume_events(self, decision: Any, **kwargs: Any) -> Any:
+        yield {"event": "done", "data": "{}"}
+
+
+async def test_legacy_event_names_pass_through_without_manifest() -> None:
+    events = await _stream(_app(_LegacyAgent()))
+    customs = [e["name"] for e in events if e["type"] == "CUSTOM"]
+    assert customs == ["step", "outcome"]
