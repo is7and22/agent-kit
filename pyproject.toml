@@ -9,6 +9,7 @@ dependencies = [
     "dev-eval[langfuse]",
     "dev-graphdoc",
     "dev-infra[google,mcp]",
+    "dev-manifest",
     "dev-prompts",
     "dev-record[postgres]",
 ]
@@ -28,7 +29,7 @@ dev = [
 package = false
 
 [tool.uv.workspace]
-members = ["chat", "contracts", "eval", "graphdoc", "infra", "prompts", "record", "trace"]
+members = ["chat", "contracts", "eval", "graphdoc", "infra", "manifest", "prompts", "record", "trace"]
 
 [tool.uv.sources]
 dev-chat = { workspace = true }
@@ -36,6 +37,7 @@ dev-contracts = { workspace = true }
 dev-eval = { workspace = true }
 dev-graphdoc = { workspace = true }
 dev-infra = { workspace = true }
+dev-manifest = { workspace = true }
 dev-prompts = { workspace = true }
 dev-record = { workspace = true }
 dev-trace = { workspace = true }
@@ -43,15 +45,15 @@ dev-trace = { workspace = true }
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["chat/tests", "contracts/tests", "eval/tests", "graphdoc/tests", "infra/tests", "prompts/tests", "record/tests", "trace/tests", "tests"]
+testpaths = ["chat/tests", "contracts/tests", "eval/tests", "graphdoc/tests", "infra/tests", "manifest/tests", "prompts/tests", "record/tests", "trace/tests", "tests"]
 addopts = "--import-mode=importlib"
 
 [tool.mypy]
 python_version = "3.11"
 namespace_packages = true
 explicit_package_bases = true
-mypy_path = ["chat", "contracts", "eval", "graphdoc", "infra", "prompts", "record", "trace"]
-files = ["chat/dev", "contracts/dev", "eval/dev", "graphdoc/dev", "infra/dev", "prompts/dev", "record/dev", "trace/dev"]
+mypy_path = ["chat", "contracts", "eval", "graphdoc", "infra", "manifest", "prompts", "record", "trace"]
+files = ["chat/dev", "contracts/dev", "eval/dev", "graphdoc/dev", "infra/dev", "manifest/dev", "prompts/dev", "record/dev", "trace/dev"]
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_unused_ignores = false
