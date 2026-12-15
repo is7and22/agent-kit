@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-record-part
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-15T18:14:46
+closed_at: 2026-12-15T18:42:54
+closed_sha: 9e4fbfc
 ---
 # 紀錄由核心與 agent 各給一部分，核心合併後寫一次
 
@@ -76,3 +78,4 @@ v0.12.0 的核心寫紀錄時，問題取請求原文、toolCalls 只收工具�
   - 觀察（非本單造成，未處理）：一輪失敗時 `IntentRouter` 的 `logger.exception` 在 loguru 預設 stderr handler（diagnose=True）下會印出區域變數，包含問題原文；用 `dev.infra.log.bridge_loguru` 拿掉預設 handler 的服務不會。單子「不得寫進 log」若要涵蓋這裡要另開單
   - 觀察：用 `task.cancel()` 取消跑著 IntentRouter 的核心 task 時，CancelledError 沒有往外傳，task 等節點跑完才正常結束；`aclose()`（客戶端斷線那條路）正常。沒在 main 上另外驗證，取消測試照既有做法用 `aclose()`
   - diff 審查：開唯讀子代理兩次（36cb89e 一次、規則 6 的 1b24f80..e8803c5 一次），CLAUDE.md 指定的 `python-expert` 在本機找不到、兩次都沒載到，改以一般 Python、async、Postgres 正確性審。兩次都必修 0。已修：巢狀暫存記 warning、暫存加執行緒鎖、`tool_calls` 深拷貝、取消路徑補 `record=False` 測試、根 README 相容性說明補齊、讀中斷 id 移到寫入判斷之後、沒值的新欄不放進 INSERT（只缺兩欄的舊表不撞缺欄位）、`read_decision` 措辭、`reason` 非字串轉 JSON、record/README 補欄位。不修：中斷那一輪讀兩次 checkpoint（要動 `_with_interrupt_ids` 的結構，留著並在 docstring 寫明）；`interrupt_id` 只取一個（422 與比對已保證最多一筆）；`\u0000` 寫不進 jsonb（既有 question 欄同樣問題，另開單才合理）
+- 18:42 session-window：結案 backend-ak-record-part @ 9e4fbfc
