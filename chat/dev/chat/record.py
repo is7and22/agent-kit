@@ -359,9 +359,9 @@ async def write_turn(
 
 
 def decision_draft(decision: object, answered: Collection[str], decided_at: datetime) -> DecisionDraft:
-    """續答送來的值 → 人的決定。動作照 `read_decision`：只有 `{"confirmed": true}` 是確認，認不得的一律取消。
+    """續答送來的值 → 人的決定。動作照 `read_decision`：dict 且 `confirmed` 為真值才是確認，其餘一律取消。
 
-    修改後的內容與理由讀 `edited`、`reason` 兩個鍵，有才帶。`answered` 是客戶端回應的中斷 id
+    修改後的內容與理由讀 `edited`、`reason` 兩個鍵，有才帶；`reason` 不是字串時轉成 JSON 字串。`answered` 是客戶端回應的中斷 id
     （一次只會有一張卡片）。
     """
     edited: Any = None
@@ -369,7 +369,10 @@ def decision_draft(decision: object, answered: Collection[str], decided_at: date
     if isinstance(decision, Mapping):
         edited = decision.get("edited")
         raw_reason = decision.get("reason")
-        reason = str(raw_reason) if raw_reason not in (None, "") else None
+        if isinstance(raw_reason, str):
+            reason = raw_reason or None
+        elif raw_reason is not None:
+            reason = json.dumps(raw_reason, ensure_ascii=False, default=str)
     return DecisionDraft(
         decided_at=decided_at,
         interrupt_id=min(answered) if answered else None,

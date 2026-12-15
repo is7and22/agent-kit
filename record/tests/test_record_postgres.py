@@ -578,3 +578,18 @@ async def test_setup_adds_decision_columns_with_triggers(scratch_db: str) -> Non
         for statement in ("UPDATE {s}.answers SET decision = NULL", "UPDATE {s}.answers SET interrupt_ids = NULL"):
             with pytest.raises(errors.RaiseException, match="append-only"):
                 await conn.execute(statement.format(s=SCHEMA))
+
+
+async def test_plain_answer_on_table_without_decision_columns_needs_no_fallback(
+    scratch_db: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """不中斷、不續答的回答不帶這兩欄：只缺這兩欄的舊表上一次就寫進去，不記缺欄位的 warning。"""
+    from psycopg import AsyncConnection
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(f"ALTER TABLE {SCHEMA}.answers ADD COLUMN entry text, ADD COLUMN timing jsonb, ADD COLUMN version text")
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
+        written = await store.add_answer(replace(_new(MEMBER_A, entry="web"), manifest_version="0123456789abcdef"))
+    assert (written.entry, written.manifest_version) == ("web", "0123456789abcdef")
+    assert not [r for r in caplog.records if "缺" in r.getMessage()]

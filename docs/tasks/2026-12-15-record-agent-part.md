@@ -69,3 +69,10 @@ v0.12.0 的核心寫紀錄時，問題取請求原文、toolCalls 只收工具�
 - 18:14 session-window：派出 backend-ak-record-part
 - 18:16 backend-ak-record-part：開工。python-expert skill 在本機找不到（Skill 工具回 Unknown skill，檔案系統也沒有），照 repo 既有風格寫；審查子代理同樣載不到
 - 18:32 backend-ak-record-part：併入單子規則 6（人的決定進紀錄），接著做
+- 18:42 backend-ak-record-part：完成。介面 `dev.chat.record_part.submit_record_part(question=, tool_calls=, role=, record=)`：節點在跑的過程中交，contextvars 暫存（同 `emit_flywheel_signal`），核心在 `run_turn` 開暫存、整輪跑完寫入時合併，同欄位以 agent 為準；`record=False` 三條路（結束、例外、取消）都零筆、不記 error；角色檢查從開頭移到寫入時。規則 6：中斷那筆記 `interrupt_ids`，續答那筆記 `decision`（userId、role、decidedAt、interruptId、action、edited?、reason?），`answers` 加兩欄 jsonb（setup 補、缺欄位退回），管理端單筆多 `interruptIds`、`decision`。驗收 1–7 自驗：3.11、3.14 各 785 passed（含 Postgres，本機暫起 postgres:16）、mypy、lint-imports 13 條、pre-commit 綠
+  - 暫定：選 contextvars 不選 state 欄位、CUSTOM 事件或回呼（理由寫在 chat/README「agent 交的那一部分」）；`tool_calls` 交了整份取代核心收的，不逐筆合併（規則 3「以 agent 給的為準」最直接的讀法）
+  - 暫定：決定的修改內容與理由讀 payload 的 `edited`、`reason` 鍵（kit 原本沒有這兩個鍵的慣例）；`record_turns` 舊接法不記決定與中斷 id（拿不到客戶端回應的 interruptId）
+  - 暫定：核心入口缺角色的那行 error 前綴從 `[core]` 改 `[record]`，記在根 README 相容性變更
+  - 觀察（非本單造成，未處理）：一輪失敗時 `IntentRouter` 的 `logger.exception` 在 loguru 預設 stderr handler（diagnose=True）下會印出區域變數，包含問題原文；用 `dev.infra.log.bridge_loguru` 拿掉預設 handler 的服務不會。單子「不得寫進 log」若要涵蓋這裡要另開單
+  - 觀察：用 `task.cancel()` 取消跑著 IntentRouter 的核心 task 時，CancelledError 沒有往外傳，task 等節點跑完才正常結束；`aclose()`（客戶端斷線那條路）正常。沒在 main 上另外驗證，取消測試照既有做法用 `aclose()`
+  - diff 審查：開唯讀子代理兩次（36cb89e 一次、規則 6 的 1b24f80..e8803c5 一次），CLAUDE.md 指定的 `python-expert` 在本機找不到、兩次都沒載到，改以一般 Python、async、Postgres 正確性審。兩次都必修 0。已修：巢狀暫存記 warning、暫存加執行緒鎖、`tool_calls` 深拷貝、取消路徑補 `record=False` 測試、根 README 相容性說明補齊、讀中斷 id 移到寫入判斷之後、沒值的新欄不放進 INSERT（只缺兩欄的舊表不撞缺欄位）、`read_decision` 措辭、`reason` 非字串轉 JSON、record/README 補欄位。不修：中斷那一輪讀兩次 checkpoint（要動 `_with_interrupt_ids` 的結構，留著並在 docstring 寫明）；`interrupt_id` 只取一個（422 與比對已保證最多一筆）；`\u0000` 寫不進 jsonb（既有 question 欄同樣問題，另開單才合理）

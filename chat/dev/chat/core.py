@@ -439,11 +439,13 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
     started = translator.started()
     yield started.model_copy(update={"version": version}) if rich and version is not None else started
 
-    async def write(outcome: str, pending: list[Any], interrupt_ids: Sequence[str] = ()) -> str | None:
+    async def write(outcome: str, pending: list[Any], *, interrupted: bool = False) -> str | None:
         nonlocal written
         if record is None or written or turn.recording is None:
             return None
         written = True
+        # 不寫的那一輪（agent 交了 record=False）不必去讀 checkpoint
+        interrupt_ids = await _interrupt_ids(agent, turn) if interrupted and not part.part.skipped else []
         fixed = replace(record, timing=_Fixed(steps.snapshot())) if record.timing is not None else record
         return await write_turn(
             turn.recording.store,
@@ -464,7 +466,7 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
             for ev in steps.close_open("interrupted" if interrupted else "cancelled"):
                 yield ev
             outcome = declared or ("interrupt" if interrupted else "done")
-            answer_id = await write(outcome, pending, await _interrupt_ids(agent, turn) if interrupted else ())
+            answer_id = await write(outcome, pending, interrupted=interrupted)
             if answer_id is not None:
                 yield CustomEvent(name=ANSWER_RECORDED_EVENT, value={"answerId": answer_id})
             summary = {
@@ -546,10 +548,9 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
 async def _interrupt_ids(agent: ChatAgent, turn: TurnInput) -> list[str]:
     """這一輪停在的中斷卡片 id（與送給客戶端的 `RUN_FINISHED.outcome.interrupts[].id` 同一個值）。
 
-    續答那筆的 `decision.interrupt_id` 靠它對回這一筆。不寫紀錄就不讀；讀不到記 warning、留空。
+    續答那筆的 `decision.interrupt_id` 靠它對回這一筆。只在真的要寫時讀；讀不到記 warning、留空。
+    外層 `_with_interrupt_ids` 換 id 時會再讀一次，中斷那一輪多一次 checkpoint 讀取。
     """
-    if turn.recording is None:
-        return []
     try:
         return list(await _pending_interrupts(agent, turn.thread_id) or ())
     except Exception:  # noqa: BLE001 — 讀不到 id 只是對不回續答那筆，回答照寫

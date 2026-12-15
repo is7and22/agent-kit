@@ -135,6 +135,7 @@ async def test_resume_row_carries_decision_matching_interrupt_row(path: str) -> 
         {"status": "cancelled"},
         {"status": "resolved", "payload": {"approve": "yes"}},
         {"status": "resolved", "payload": "ok"},
+        {"status": "resolved", "payload": {"confirmed": False, "reason": {"code": 1}}},
     ],
 )
 async def test_unrecognized_or_cancelled_decision_is_recorded_as_cancel(entry: dict[str, Any]) -> None:
@@ -144,7 +145,9 @@ async def test_unrecognized_or_cancelled_decision_is_recorded_as_cancel(entry: d
         await _turn(c, "run", resume=[{"interruptId": interrupt_id, **entry}])
     d = store.answers[1].decision
     assert d is not None and d.action is DecisionAction.CANCEL and d.interrupt_id == interrupt_id
-    assert (d.edited, d.reason) == (None, None)
+    payload = entry.get("payload")
+    expected_reason = '{"code": 1}' if isinstance(payload, dict) and "reason" in payload else None
+    assert (d.edited, d.reason) == (None, expected_reason)
 
 
 async def test_decision_role_follows_agent_part() -> None:

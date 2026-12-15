@@ -256,9 +256,12 @@ class PostgresRecordStore:
             "entry": new.entry,
             "timing": Jsonb(new.timing.to_dict()) if new.timing is not None else None,
             "version": new.manifest_version,
-            "interrupt_ids": Jsonb(list(new.interrupt_ids)) if new.interrupt_ids else None,
-            "decision": Jsonb(new.decision.to_dict()) if new.decision is not None else None,
         }
+        # 沒值就不放進 INSERT（資料庫預設 NULL）：一般回答在還沒補這兩欄的舊表上不必撞一次缺欄位
+        if new.interrupt_ids:
+            params["interrupt_ids"] = Jsonb(list(new.interrupt_ids))
+        if new.decision is not None:
+            params["decision"] = Jsonb(new.decision.to_dict())
         async with self._pool.connection() as conn:
             # `setup=False` 的部署先升了 kit、migration 還沒補欄位：一次拿掉一批後補的欄位重試，
             # 先只拿掉最新的一批，已經補好的照寫。紀錄不能因缺欄位斷掉

@@ -241,8 +241,8 @@ async def answer(state):                    # 最後：引用了哪幾筆
 | `user_id`、`role` | 這一筆回答的行為者：已驗身分的使用者，角色是合併後的（agent 交了就用 agent 的） |
 | `decided_at` | 續答請求進來的時間（UTC） |
 | `interrupt_id` | 客戶端 `resume[].interruptId`，比對過才會跑圖 |
-| `action` | `confirm` 或 `cancel`，照 `dev.chat.confirm_gate.read_decision`：只有 `payload` 是 `{"confirmed": true}` 才算確認；`status: "cancelled"` 與認不得的形狀一律 `cancel` |
-| `edited`、`reason` | `payload` 的 `edited`、`reason` 鍵，有才帶 |
+| `action` | `confirm` 或 `cancel`，照 `dev.chat.confirm_gate.read_decision`：`payload` 是 dict 且 `confirmed` 為真值才算確認；`status: "cancelled"` 與認不得的形狀一律 `cancel` |
+| `edited`、`reason` | `payload` 的 `edited`、`reason` 鍵，有才帶；`reason` 不是字串時存成 JSON 字串 |
 
 中斷那筆與續答那筆查得出是同一件事：同一個對話鍵，續答的 `decision.interrupt_id` 在中斷那筆的 `interrupt_ids` 裡。`interruptId` 對不上被拒的續答沒有跑圖，照舊不寫。`record_turns`（舊接法）不記這兩欄：它拿不到客戶端回應的 `interruptId`。
 
