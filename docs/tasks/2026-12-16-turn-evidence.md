@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-turn-evidence
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-15T23:43:19
+---
 # 一輪結果的共同形狀：依據與追問
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -51,3 +59,4 @@ authorized: 「討論一個議題. pm agent 和 tp1999 問答. 都是 agent . �
 4. 3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 23:43 session-window：派出 backend-ak-turn-evidence
