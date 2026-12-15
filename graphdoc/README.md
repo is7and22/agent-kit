@@ -64,6 +64,7 @@ graphdoc --project my_agent.docs:PROJECT --out docs/graph --check --require-decl
 [nodes."request:collect"]
 label = "收集欄位"   # 必填
 domain = "N1"        # 選填：設計節點代號，圖上前置，也原樣進 facts JSON 的 flowchart.labels
+group = "甲區"       # 選填：節點屬於哪一區，進 facts JSON；一個節點寫了，每個圖節點都要寫
 
 [routes.route_after_collect]   # 路由函式名（add_conditional_edges 的分支名）
 label = "欄位齊了嗎"           # 必填：菱形裡寫要判斷什麼
@@ -72,6 +73,23 @@ label = "欄位齊了嗎"           # 必填：菱形裡寫要判斷什麼
 - 宣告了圖上沒有的節點 id 或路由函式：產生器直接報錯並列出是哪些
 - 圖上有而沒宣告的節點顯示 id、路由函式顯示函式名，列在圖下的「未宣告」；設定了 `node_labels` 時 `--require-declared` 會擋
 - 沒有 `node_labels` 的設定檔照舊可用：流程圖顯示 id，其他段落不變，`--require-declared` 不因標籤擋
+
+### 區（`group`）
+
+節點多的流程一張圖看不清楚，項目的文件頁可以先畫幾個區、再畫每區的節點。區的歸屬記在標籤檔的 `group`，graphdoc 只輸出，不畫分區圖；`[routes.*]` 沒有 `group`，判斷屬於哪一區由畫面依來源節點推。
+
+標籤檔有任何一個節點寫了 `group`，facts JSON 的 `flowchart` 多三樣：
+
+| 鍵 | 內容 |
+|---|---|
+| `labels.<節點 id>.group` | 區名；這個節點沒寫是 `null` |
+| `groups` | 區清單 `[{"name": 區名, "nodes": [節點 id, ...]}]`。區依在標籤檔第一次出現的順序，區內節點依標籤檔順序 |
+| `ungrouped` | 圖上沒有區的節點 id（含標籤檔整節沒寫的），依圖上順序 |
+
+markdown 的流程圖段下多一張「節點與區」表。
+
+- 一致性：同一個標籤檔只要有一個節點寫了 `group`，每個圖節點都要寫。帶 `--check` 或 `--require-declared` 時，`ungrouped` 裡每個節點各報一行錯，結束碼 1
+- 一個都沒寫的標籤檔不出上面三樣，facts 與 markdown 跟加這一欄之前逐字相同，也不檢查
 
 ## 「未宣告」與「無法判定」
 

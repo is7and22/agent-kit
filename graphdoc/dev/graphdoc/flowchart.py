@@ -7,6 +7,8 @@
 | 分支線上的字 | 路由函式的 `@route_labels`；沒宣告用路由鍵，鍵等於目標名時省略 |
 | 開始、結束 | 每一層各一組圓角節點，有邊接到才畫 |
 
+標籤檔寫了 `group` 時，圖下多一張節點表（節點、名稱、區）。圖本身不分區：分區呈現是各項目畫面的事。
+
 不帶 classDef、不輸出 `&nbsp;`。Mermaid 節點 id 一律由產生器編號（`n0`、`d0`），
 使用者的文字只出現在引號裡，並經 `mermaid_text` 跳脫：引號、尖括號沒跳脫時
 整張圖不顯示，也沒有錯誤訊息。
@@ -14,6 +16,8 @@
 from __future__ import annotations
 
 from typing import Any
+
+from dev.graphdoc.text import NONE, table
 
 _ESCAPES = (("#", "#35;"), ("&", "#amp;"), ('"', "#quot;"), ("<", "#lt;"), (">", "#gt;"),
             ("|", "#124;"), ("`", "#96;"))
@@ -101,4 +105,15 @@ def flowchart_section(flowchart: dict[str, Any]) -> list[str]:
         undeclared = "、".join(f"`{i}`" for i in flowchart["undeclared"]) or "無"
         routes = "、".join(f"`{r}`" for r in flowchart["undeclared_routes"]) or "無"
         out += ["", f"未宣告標籤的節點：{undeclared}", "", f"未宣告判斷的路由函式：{routes}"]
+    if "groups" in flowchart:
+        out += ["", *_group_table(flowchart)]
     return out
+
+
+def _group_table(flowchart: dict[str, Any]) -> list[str]:
+    """節點表：依區清單的順序逐區列，沒有區的節點（`--check` 會擋）列在最後。"""
+    labels = flowchart["labels"]
+    rows = [(f"`{i}`", _display(i, labels), group["name"])
+            for group in flowchart["groups"] for i in group["nodes"]]
+    rows += [(f"`{i}`", _display(i, labels), NONE) for i in flowchart["ungrouped"]]
+    return ["### 節點與區", "", *table(["節點", "名稱", "區"], rows)]

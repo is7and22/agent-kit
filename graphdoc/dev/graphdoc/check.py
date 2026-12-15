@@ -51,3 +51,11 @@ def undeclared_errors(facts: dict[str, Any]) -> list[str]:
         errors += [f"路由判斷未宣告（{flow['labels_file']} 沒有 [routes.{r}]）：{r}"
                    for r in flow["undeclared_routes"]]
     return errors
+
+
+def group_errors(facts: dict[str, Any]) -> list[str]:
+    """標籤檔有節點寫了 group，每個圖節點都要寫：漏一個，畫面就少一個框而沒有錯誤訊息。
+    一個都沒寫的檔沒有 `ungrouped`，不檢查。"""
+    flow = facts["flowchart"]
+    return [f"節點沒有寫區（{flow['labels_file']} 有節點寫了 group，每個圖節點都要寫）：{n}"
+            for n in flow.get("ungrouped", [])]

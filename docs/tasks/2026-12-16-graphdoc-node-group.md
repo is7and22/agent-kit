@@ -59,3 +59,9 @@ authorized: 「應該記錄在 agent 代碼的標注上」「畫面只是呈現�
 
 ## 進度
 - 11:41 session-window：派出 backend-ak-node-group
+- 11:46 backend-ak-node-group：完成。`[nodes.*]` 收選填 `group`；facts `flowchart` 在有 group 的檔多 `labels.*.group`（沒寫為 null）、`groups`（區名＋節點 id，依標籤檔順序）、`ungrouped`；一個都沒寫的檔不出這些鍵，既有 golden（`sample_agent_labeled.*`、v0.6.0）逐字不變；`[routes.*] group` 照舊報不認得的欄位。測試 `graphdoc/tests/test_graphdoc_groups.py`
+- 11:46 backend-ak-node-group：暫定：漏寫 group 的錯誤在帶 `--check` 或 `--require-declared` 時都報（單子這一點兩處寫法不同：驗收寫 `--check`，範圍寫 `--require-declared`；兩個都報能滿足兩邊，要收窄只改 `cli.py` 一行）
+- 11:46 backend-ak-node-group：暫定：.md 原本沒有以標籤為主的節點表（3.1 矩陣只列最外層節點），改成在流程圖段下加一張「節點與區」表（節點、名稱、區），只在有 group 時出
+- 11:46 backend-ak-node-group：暫定：版本號不升。各子套件 pyproject 一直是 0.1.0，repo 版本只靠 tag，也沒有 CHANGELOG；tag 由協調打
+- 11:46 backend-ak-node-group：驗證：Python 3.11、3.14 皆 635 passed／30 skipped；lint-imports、mypy、pre-commit --all-files 綠。會紅：拿掉 cli 的 group 檢查，`test_missing_group_turns_check_red_and_names_the_node` 紅。--check 輸出：`節點沒有寫區（node_labels.toml 有節點寫了 group，每個圖節點都要寫）：request:ask_missing`，結束碼 1
+- 11:46 backend-ak-node-group：diff 審查：風險低，依規定不開審查子代理；python-expert skill 這台載不到（skills 與 plugins 都找不到），照現有程式風格寫

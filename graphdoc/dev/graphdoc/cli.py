@@ -5,6 +5,8 @@
 | （無） | 產出 `<slug>.md` 與 `<slug>.facts.json` | — |
 | `--check` | 重產並與目錄中的兩份逐位元比對，另查不變量回歸 | 結束碼 1 |
 | `--require-declared` | 任何節點、tool、檢查點是「未宣告」 | 結束碼 1 |
+
+帶 `--check` 或 `--require-declared` 時另查節點標籤的 group：標籤檔有節點寫了，每個圖節點都要寫。
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from dev.graphdoc.check import check_files, generate, undeclared_errors
+from dev.graphdoc.check import check_files, generate, group_errors, undeclared_errors
 from dev.graphdoc.facts import default_paths
 from dev.graphdoc.project import load_project
 
@@ -39,6 +41,8 @@ def run(argv: Sequence[str] | None = None) -> int:
         json_path.write_text(json_text, encoding="utf-8")
     if args.require_declared:
         errors += undeclared_errors(facts)
+    if args.check or args.require_declared:
+        errors += group_errors(facts)
 
     for line in errors:
         print(line, file=sys.stderr)
