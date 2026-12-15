@@ -443,7 +443,7 @@ async def _run(graph: Any, store: FakeStore, **overrides: Any) -> None:
         pass
 
 
-async def test_two_nodes_order_tokens_and_entry() -> None:
+async def test_two_nodes_sequence_tokens_and_entry() -> None:
     """驗收 1。會紅：摘要空、順序錯、token 歸到別的節點、入口沒寫。"""
     store = FakeStore()
     await _run(_two_nodes(), store, entry_of=lambda r: "playground")

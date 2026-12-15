@@ -138,9 +138,9 @@ async def _access_rows(conninfo: str, answer_id: str) -> list[tuple[str, str]]:
 
     async with await AsyncConnection.connect(conninfo) as conn:
         cur = await conn.execute(
-            f"SELECT answer_id, viewer_id FROM {SCHEMA}.access_log WHERE answer_id = %s ORDER BY seq", (answer_id,)
+            f"SELECT seq, answer_id, viewer_id FROM {SCHEMA}.access_log WHERE answer_id = %s", (answer_id,)
         )
-        return [(r[0], r[1]) for r in await cur.fetchall()]
+        return [(r[1], r[2]) for r in sorted(await cur.fetchall())]
 
 
 @pytest.fixture

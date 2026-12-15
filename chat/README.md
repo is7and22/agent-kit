@@ -11,7 +11,8 @@ LangGraph 對話 agent 的共用機制層：AG-UI 端點與事件轉換、interr
 |---|---|
 | `IntentRouter(...)` | `flows`、`default_flow`、`checkpointer`（必填）、`intent_classifier`、`callbacks` |
 | `build_copilot_router(...)` | `get_agent`、`verify_token`、`agent_id`、`get_checkpointer`、`callbacks` |
-| `record_turns(...)`、`build_record_router(...)` | `dev.record.RecordStore`（`store(request)`）、`verify_token`、`version`、`trace_id_of`，見「對話紀錄與訊號」 |
+| `record_turns(...)`、`build_record_router(...)` | `dev.record.RecordStore`（`store(request)`）、`verify_token`、`version`、`trace_id_of`、選填的 `entry_of`，見「對話紀錄與訊號」 |
+| `build_record_admin_router(...)` | `store`、`verify_token`、`agent_ids`、`scope_of`（誰看得到哪些租戶）、選填的 `trace_links`、`trace_retention_days`，見「管理端讀紀錄」 |
 | `LLMIntentClassifier(...)` | `llm`（要有 `with_config`：trace 靠它帶 kit 提示詞 `chat.intent_classifier` 的指紋） |
 | `build_react_subgraph(...)` | `llm`、`tools`、`system_prompt`（字串，或 `dev.prompts` 載入的提示詞；後者 trace 帶 `prompt.name`、`prompt.sha`） |
 
@@ -108,6 +109,7 @@ app.include_router(
             version=AgentVersion(graph=GRAPH_VERSION, prompt=PROMPT_SHA),
             verify_token=verify,
             trace_id_of=current_trace_id,   # 取不到回 None
+            entry_of=lambda r: r.headers.get("x-entry"),  # 選填：這一輪從哪個入口來
         ),
         verify_token=verify,
         agent_id="assistant",
@@ -123,6 +125,8 @@ app.include_router(
 - 角色預設讀已驗身分的 `role`，別的位置用 `role_of=` 換。取不到角色的那一輪不寫，記 error log
 - 每一輪看到終結事件（`done`、`interrupt`、`error`）時先寫回答，再送 `CUSTOM` 事件 `answer_recorded`（`value={"answerId": ...}`），最後才送 `RUN_FINISHED`。前端拿 `answerId` 送回饋
 - 寫入失敗不中斷對話，只記 error log、不送 `answer_recorded`。客戶端中途斷線的那一輪不寫
+- `entry_of(request)` 給了，每筆回答記入口；沒給或丟例外就是空
+- 每一輪另帶一個 `TurnTimingCollector`（`dev.chat.turn_timing`）進 graph 的 `callbacks`，接在原本的後面，在行程內收各節點耗時與模型呼叫的 token，寫回答時一起寫成耗時摘要。不事後向追蹤服務查：span 是批次送出的，一輪結束那一刻多半還沒到。節點是 run 名稱等於 `langgraph_node` 的那些；模型呼叫沿 `parent_run_id` 往上歸給最近的節點，子圖內的節點寫成 `外層/內層`。收集出錯時摘要留空，回答照寫。token 取模型回應的 `usage_metadata`，沒有再看 `llm_output["token_usage"]`；模型串流時不回用量的，token 就是 0
 
 `build_record_router` 的三條路徑都只碰呼叫者自己的資料：
 
@@ -132,7 +136,43 @@ app.include_router(
 | `GET /agent/{id}/conversations` | 自己在這個 agent 的對話列表，給「過去的對話」 |
 | `GET /agent/{id}/answers?threadId=` | 自己某段對話的回答與 `answerId`，給接回對話時替舊回答掛回饋按鈕。訊息原文照舊從 `/history` 讀 |
 
-待確認佇列、轉評估案例、看別人的對話是管理端的事，誰能做由項目決定，本套件不開路徑。項目直接用 `RecordStore`，看別人的對話前呼叫 `record_access` 留紀錄。
+待確認佇列、轉評估案例是管理端的事，誰能做由項目決定，本套件不開路徑。項目直接用 `RecordStore`，看別人的對話前呼叫 `record_access` 留紀錄。
+
+### 管理端讀紀錄：`build_record_admin_router`
+
+依 agent 列出回答、看單筆，跟使用者自己的 `build_record_router` 分開掛（通常掛在另一個 prefix）：
+
+```python
+from dev.chat.record_admin import RecordScope, build_record_admin_router
+
+
+def scope_of(identity, agent_id):
+    # 項目自己的權限規則：看不到回 None；平台管理者回 all_tenants()；其餘回自己租戶
+    ...
+
+
+app.include_router(
+    build_record_admin_router(
+        store=lambda r: r.app.state.record_store,
+        verify_token=verify,
+        agent_ids=["assistant"],
+        scope_of=scope_of,                       # 可以是 async
+        trace_links=lambda tid: {"traces": f"{TRACE_UI}/{tid}"},  # 選填
+        trace_retention_days=30,                 # 選填
+    ),
+    prefix="/admin",
+)
+```
+
+| 路徑 | 做什麼 |
+|---|---|
+| `GET /agent/{id}/records` | 查詢參數 `entry`、`excludeEntry`、`outcome`（都可重複）、`since`、`until`（ISO 8601）、`cursor`、`limit`（1–200）。回 `{records: [{answerId, createdAt, tenantId, userId, role, entry, question, outcome, totalMs, traceId}], nextCursor}`，新的在前 |
+| `GET /agent/{id}/records/{answerId}` | 完整的一筆：上面那些加 `threadId`、`turnKind`、`answer`、`toolCalls`、`version`、`timing`、`traceLinks`。每讀一次寫一筆查看紀錄 |
+
+- `scope_of(identity, agent_id)` 回 `RecordScope`：`None` 或 `RecordScope.none()` 看不到，兩條路徑都 403；`RecordScope.all_tenants()` 看全部租戶；`RecordScope.of("t1", ...)` 只看這些租戶。列出與單筆套同一個範圍，範圍外與不屬於這個 agent 的單筆一律 404，不透露存不存在。預設失敗是收窄：要看全部得明確回 `all_tenants()`
+- 查看紀錄寫不進去就回 500、不給內容
+- `traceLinks` 是 `{名稱: {url, expired}}`。給了 `trace_retention_days`，回答超過保留天數時 `expired: true`、`url: null`。沒注入 `trace_links` 或回答沒有 trace id 時是 `null`
+- 角色預設讀已驗身分的 `role`（`role_of=` 換），寫進查看紀錄；取不到回 403
 
 ### 系統訊號：`@flywheel_signal`
 

@@ -20,10 +20,11 @@ checkpoint 是 LangGraph 的內部格式，graph 改版就可能讀不回來，�
 
 ## 實際路徑
 
-1. agent 每一輪結束，`dev.chat.record.record_turns` 寫一筆回答
+1. agent 每一輪結束，`dev.chat.record.record_turns` 寫一筆回答，連同入口與耗時摘要
 2. 前端送回饋（`POST /agent/{id}/feedback`），或節點用 `emit_flywheel_signal` 送系統訊號，寫一筆訊號
 3. 管理端查待確認佇列（`review_queue`），挑出來用 `create_case` 轉成評估案例，確認後 `set_case_status(..., ACCEPTED)`
 4. `dev.eval.recorded.load_recorded_cases(store)` 讀已收的案例，交給 `run_cases` 跑
+5. 管理端依 agent 列出回答（`answers_of_agent`），點進單筆時用 `record_answer_access` 留查看紀錄。`dev.chat.record_admin.build_record_admin_router` 是現成的兩條路徑
 
 chat 那側的接法見 `chat/README.md`。
 
@@ -31,12 +32,22 @@ chat 那側的接法見 `chat/README.md`。
 
 | 表 | 一列是 | 誰寫 |
 |---|---|---|
-| `answers` | 一輪回答：對話鍵、前端 threadId、agent、租戶、使用者、角色、graph 與提示詞版本、trace id、這一輪怎麼開始、問題、回答、工具呼叫摘要、結局 | `record_turns`，每一輪結束 |
+| `answers` | 一輪回答：對話鍵、前端 threadId、agent、租戶、使用者、角色、graph 與提示詞版本、trace id、這一輪怎麼開始、問題、回答、工具呼叫摘要、結局、入口、耗時摘要 | `record_turns`，每一輪結束 |
 | `signals` | 一個訊號：回答 id、種類、子類、來源、行為者、角色、備註 | 回饋端點、`record_turns`（系統訊號） |
 | `eval_cases` | 評估案例的一個版本：案例 id、來源回答、狀態、`expected_output`、正解原文、確認人與角色、取代哪一版 | 管理端，經 `create_case`、`set_case_status` |
-| `access_log` | 有人看了別人的對話：誰、什麼角色、哪段對話、理由 | 管理端，經 `record_access` |
+| `access_log` | 有人看了別人的對話：誰、什麼角色、哪段對話、理由，看的是單筆時另記回答 id | 管理端，經 `record_access`、`record_answer_access` |
 
 每一列都有 `created_at`（`timestamptz(3)`，毫秒，由資料庫給）。
+
+### 入口與耗時摘要
+
+- `entry`：這一輪從哪個入口來，值由項目定（例 `playground`、`web`、`mcp`），可空。測試入口的紀錄照存，顯不顯示由列出時的篩選決定
+- `timing`（jsonb，可空）：`{"total_ms", "nodes": [{"node", "duration_ms", "model_calls", "input_tokens", "output_tokens"}]}`。節點依走過的順序，同一節點走兩次就是兩項；子圖內的節點寫成 `外層/內層`。型別是 `TurnTiming`、`NodeTiming`
+- 耗時摘要在寫回答的當下於行程內收（`dev.chat.turn_timing`），不事後查追蹤服務；收不到就寫空，回答照寫
+
+### 舊表升級
+
+`entry`、`timing` 與 `access_log.answer_id` 是後來加的欄位。`setup()` 用 `ADD COLUMN IF NOT EXISTS` 補上，已存在的表跑一次就有，重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。`setup=False` 的環境要由 migration 帳號跑一次 `setup()`（或照 `dev.record.postgres._DDL` 補欄位與索引），agent 的帳號沒有 `ALTER` 權限。
 
 ### 規則
 
@@ -56,9 +67,11 @@ chat 那側的接法見 `chat/README.md`。
 | `review_queue(agent=)` | 待確認佇列：有倒讚或系統訊號、還沒轉成案例的回答。重新產生不進佇列 |
 | `case_history(case_id)`、`current_cases(agent=, status=)` | 管理評估案例 |
 | `accepted_cases(agent=)` | `dev.eval` 讀已收案例，回純 dict |
-| `accesses_of(conversation_key)` | 這段對話被誰看過 |
+| `accesses_of(conversation_key)` | 這段對話被誰看過（含依單筆記的） |
+| `answers_of_agent(agent, tenant_ids=, entries=, exclude_entries=, outcomes=, since=, until=, cursor=, limit=)` | 管理端依 agent 列出回答，新的在前，回 `AnswerPage(answers, next_cursor)`。`exclude_entries` 不會濾掉沒有入口的回答；`since` 含、`until` 不含；游標是不透明字串 |
+| `accesses_of_answer(answer_id)` | 這筆回答被誰看過 |
 
-誰看得到什麼由項目決定，本套件只提供依使用者與依 agent 篩選。項目讓某人看別人的對話之前，呼叫 `record_access` 留紀錄。
+誰看得到什麼由項目決定，本套件只提供依使用者、依 agent、依租戶篩選。項目讓某人看別人的對話之前，呼叫 `record_access` 留紀錄；看某一筆回答時呼叫 `record_answer_access`。
 
 ## 最小用法
 

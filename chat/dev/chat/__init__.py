@@ -28,6 +28,8 @@ intent／flow 名稱都不屬於這裡，只能由組裝處以參數傳進來。
 - `intent_classifier`：意圖分類器介面與實作
 - `turn_interceptor`、`form_escape`、`confirm_gate`、`client_context`、`client_tools`：
   每輪攔截、表單逃生、客戶端工具確認閘門、客戶端畫面狀態與工具
+- `record`、`record_admin`、`turn_timing`：每一輪寫對話紀錄、使用者的回饋與查詢端點、管理端讀紀錄端點、
+  每一輪的節點耗時與模型用量
 - `declare`：節點宣告（`@implements`、`@domain_tool`、`@text_reply_node`、`@llm_reply_node`）
 """
 

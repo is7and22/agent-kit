@@ -134,11 +134,11 @@ async def test_detail_records_access_and_returns_full_answer() -> None:
 
 async def test_expired_trace_link_has_no_url() -> None:
     """驗收 5（過期）。會紅：過期還給網址。"""
-    store = FakeStore([_answer("old", age_days=31), _answer("fresh", age_days=29)])
+    store = FakeStore([_answer("old", age_days=31), _answer("recent", age_days=29)])
     old = (await _get(_app(store), "/admin/agent/demo/records/old")).json()
-    fresh = (await _get(_app(store), "/admin/agent/demo/records/fresh")).json()
+    recent = (await _get(_app(store), "/admin/agent/demo/records/recent")).json()
     assert old["traceLinks"] == {"traces": {"url": None, "expired": True}}
-    assert fresh["traceLinks"]["traces"]["expired"] is False
+    assert recent["traceLinks"]["traces"]["expired"] is False
 
 
 async def test_no_trace_links_when_not_injected() -> None:
