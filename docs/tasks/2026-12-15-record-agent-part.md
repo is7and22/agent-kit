@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-record-part
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-15T18:14:46
+---
 # 紀錄由核心與 agent 各給一部分，核心合併後寫一次
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -56,3 +64,4 @@ v0.12.0 的核心寫紀錄時，問題取請求原文、toolCalls 只收工具�
 6. 3.11、3.14 全部測試（含 Postgres）、mypy、lint-imports、pre-commit 綠；diff 審查寫進進度；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 18:14 session-window：派出 backend-ak-record-part
