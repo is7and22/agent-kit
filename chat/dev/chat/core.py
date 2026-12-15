@@ -8,16 +8,17 @@
 
 | 事件 | 帶什麼 |
 |---|---|
-| `RUN_STARTED` | 接了 manifest 時多帶 `version`（之後的事件不再重複帶） |
-| `STEP_STARTED` | `stepName`（manifest 節點 id，子圖內 `外層/內層`）、`stepIndex`（這一輪第幾步，從 1 起）、`startedAt` |
-| `STEP_FINISHED` | `stepName`、`stepIndex`、`status`（`success`、`error`、`interrupted`、`cancelled`）、`durationMs`、`modelCalls`、`inputTokens`、`outputTokens`、失敗時 `errorCode`（例外類別名，不帶內文與堆疊） |
+| `RUN_STARTED` | 接了 manifest 時 `metadata.version`（之後的事件不再重複帶） |
+| `STEP_STARTED` | `stepName`（manifest 節點 id，子圖內 `外層/內層`）；`metadata` 是 `{stepIndex, startedAt}`（`stepIndex` 是這一輪第幾步，從 1 起） |
+| `STEP_FINISHED` | `stepName`；`metadata` 是 `{stepIndex, status, durationMs, modelCalls, inputTokens, outputTokens, errorCode?}`（`status` 是 `success`、`error`、`interrupted`、`cancelled`；`errorCode` 只在失敗時有，是例外類別名，不帶內文與堆疊） |
 | `ACTIVITY_SNAPSHOT` | 依分級送；`activityType` 是 `step_input` 或 `step_result`，`content` 是 `{stepName, stepIndex, data}` |
 | 文字、工具呼叫、`CUSTOM` | 同 `to_agui_events` |
 | `RUN_FINISHED` | `outcome` 照 AG-UI（成功或中斷）；`result` 是 `{status, outcome, totalMs, modelCalls, inputTokens, outputTokens, stepCount, version?, answerId?, traceId?}` |
 | `RUN_ERROR` | 多帶 `stepCount`、`version?` |
 
-STEP 的其餘欄位直接放在事件本身（`ag_ui.core` 的事件允許額外欄位）。`RUN_FINISHED` 的 AG-UI
-`outcome` 欄已有固定型別，所以摘要放 `result`。事件一律不帶中文標籤，標籤由前端查 manifest。
+STEP 與 `RUN_STARTED` 的其餘欄位放各事件的 `metadata`，不放事件本身：JS 的 `@ag-ui/client` 會剝掉
+事件上它認不得的欄位，`metadata` 是協定留給呼叫端的開放物件，轉送後還在（`ag-ui` 這個鍵保留給協定，
+不用）。`RUN_FINISHED` 的 AG-UI `outcome` 欄已有固定型別，所以摘要放 `result`。事件一律不帶中文標籤，標籤由前端查 manifest。
 
 每一步的開始與結果取自 LangGraph 的 `tasks` 串流（agent 有 `streams_steps` 屬性時帶
 `stream_steps=True` 給它）；耗時與 token 取自同一輪的 `TurnTimingCollector`，與寫進紀錄的耗時
@@ -277,12 +278,12 @@ class _Steps:
         step = _OpenStep(self.count, path, occurrence)
         self._open[task_id] = step
         out: list[BaseEvent] = [
-            StepStartedEvent.model_validate(
-                {
-                    "stepName": path,
+            StepStartedEvent(
+                step_name=path,
+                metadata={
                     "stepIndex": step.index,
                     "startedAt": datetime.now(UTC).isoformat(timespec="milliseconds"),
-                }
+                },
             )
         ]
         if self.detail is Detail.FULL:
@@ -322,7 +323,7 @@ class _Steps:
 
     def _finished(self, step: _OpenStep, status: str, code: str | None) -> StepFinishedEvent:
         stat = self._stat(step)
-        extra: dict[str, Any] = {
+        meta: dict[str, Any] = {
             "stepIndex": step.index,
             "status": status,
             "durationMs": stat.duration_ms if stat else None,
@@ -331,8 +332,8 @@ class _Steps:
             "outputTokens": stat.output_tokens if stat else None,
         }
         if code is not None:
-            extra["errorCode"] = code
-        return StepFinishedEvent.model_validate({"stepName": step.path, **extra})
+            meta["errorCode"] = code
+        return StepFinishedEvent(step_name=step.path, metadata=meta)
 
     def _snapshot(self, step: _OpenStep, kind: str, value: Any) -> ActivitySnapshotEvent:
         return ActivitySnapshotEvent(
@@ -437,7 +438,9 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
     written = False
 
     started = translator.started()
-    yield started.model_copy(update={"version": version}) if rich and version is not None else started
+    if rich and version is not None:
+        started = started.model_copy(update={"metadata": {**(started.metadata or {}), "version": version}})
+    yield started
 
     async def write(outcome: str, pending: list[Any], *, interrupted: bool = False) -> str | None:
         nonlocal written
@@ -586,7 +589,7 @@ async def collect_turn(events: AsyncIterator[BaseEvent]) -> TurnResult:
         kind = getattr(event, "type", None)
         value = kind.value if kind is not None else ""
         if value == "RUN_STARTED":
-            version = getattr(event, "version", None)
+            version = (getattr(event, "metadata", None) or {}).get("version")
         elif value == "TEXT_MESSAGE_CONTENT":
             texts.append(str(getattr(event, "delta", "")))
         elif isinstance(event, CustomEvent) and event.name == ANSWER_RECORDED_EVENT:

@@ -130,6 +130,7 @@ app.include_router(
 - `recording` 取代 `record_turns`：每一輪寫一筆回答，多記 manifest 的 `version`；入口沒給 `entry_of` 時分別是 `agui`、`sync`，MCP 由呼叫端在 `TurnRecording.entry` 給。兩個都接時核心會拆掉 `record_turns` 那層，只寫一筆
 - `detail_of` 決定串流送多少 `ACTIVITY_SNAPSHOT`。沒給一律 `status`。入口用戶端改得了，判斷要看身分
 - `IntentRouter` 有 `streams_steps = True`，核心會叫它多送 LangGraph `tasks` 串流的步驟；自己實作 `ChatAgent` 的不必改，只是沒有 STEP 事件
+- `RUN_STARTED`、`STEP_STARTED`、`STEP_FINISHED` 的額外欄位（`version`、`stepIndex`、耗時、token 等）放在事件的 `metadata`：JS 的 `@ag-ui/client` 會剝掉事件上認不得的欄位，放事件本身到不了瀏覽器
 - 事件欄位、分級與 outcome 的定義見 `manifest/README.md` 最後一節
 
 MCP 的接法（本套件不 import `mcp`）：

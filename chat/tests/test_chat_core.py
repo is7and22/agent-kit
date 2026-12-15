@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
+import ag_ui.core as ag_ui_core
 import httpx
 import pytest
 from fastapi import FastAPI, Request
@@ -261,6 +262,21 @@ async def _invoke(app: FastAPI, headers: dict[str, str] | None = None, **body: A
         return dict(resp.json())
 
 
+# `@ag-ui/client` 收事件時照 schema 剝掉事件上認不得的欄位（`[ag-ui][enforce]`），沒有選項關。
+# 這裡照同一規則只留各事件型別宣告的欄位：留下來的才是前端拿得到的。欄位清單取自 Python 的
+# ag-ui-protocol，與 JS client 的 schema 版本不同，是近似。
+_DECLARED: dict[str, set[str]] = {
+    cls.model_fields["type"].default.value: {f.alias or name for name, f in cls.model_fields.items()}
+    for cls in vars(ag_ui_core).values()
+    if isinstance(cls, type) and issubclass(cls, ag_ui_core.BaseEvent) and "type" in cls.model_fields
+    and isinstance(cls.model_fields["type"].default, ag_ui_core.EventType)
+}
+
+
+def _as_js_client(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in e.items() if k in _DECLARED[e["type"]]} for e in events]
+
+
 def _types(events: list[dict[str, Any]]) -> list[str]:
     return [e["type"] for e in events]
 
@@ -276,34 +292,46 @@ async def test_stream_events_steps_and_record_agree(tmp_path: Path) -> None:
     agent = _agent(_Behaviour())
     manifest = _manifest(tmp_path, agent)
     store = FakeStore()
-    events = await _stream(
+    sent = await _stream(
         _app(agent, manifest=manifest, recording=_recording(store), sync_endpoint=True),
         headers={"x-trace-id": "trace-1"},
     )
+    # 額外欄位只在 metadata，不在事件本身留第二份；metadata 不用協定保留的 `ag-ui` 鍵
+    assert set(sent[0]) == {"type", "threadId", "runId", "metadata"}
+    for e in sent:
+        if e["type"] in ("STEP_STARTED", "STEP_FINISHED"):
+            assert set(e) == {"type", "stepName", "metadata"}, e
+        if "metadata" in e:
+            assert "ag-ui" not in e["metadata"]
+    # 以下全部只讀 JS client 留得下來的欄位
+    events = _as_js_client(sent)
     types = _types(events)
 
-    assert types[0] == "RUN_STARTED" and events[0]["version"] == manifest.version
+    assert types[0] == "RUN_STARTED" and events[0]["metadata"] == {"version": manifest.version}
     assert types[-1] == "RUN_FINISHED"
     assert "TEXT_MESSAGE_CONTENT" in types
     assert types.index("STEP_STARTED") < types.index("TEXT_MESSAGE_CONTENT")
 
     started, finished = _steps(events, "STEP_STARTED"), _steps(events, "STEP_FINISHED")
+    for s in started:
+        assert set(s["metadata"]) == {"stepIndex", "startedAt"}
+        datetime.fromisoformat(s["metadata"]["startedAt"])
     node_ids = {n.id for n in manifest.nodes}
     # 每一步一對、`stepIndex` 從 1 連號、`stepName` 是 manifest 節點 id
-    assert [s["stepIndex"] for s in started] == list(range(1, len(started) + 1))
-    assert sorted(f["stepIndex"] for f in finished) == [s["stepIndex"] for s in started]
-    by_index = {s["stepIndex"]: s for s in started}
+    assert [s["metadata"]["stepIndex"] for s in started] == list(range(1, len(started) + 1))
+    assert sorted(f["metadata"]["stepIndex"] for f in finished) == [s["metadata"]["stepIndex"] for s in started]
+    by_index = {s["metadata"]["stepIndex"]: s for s in started}
     for f in finished:
-        assert f["stepName"] == by_index[f["stepIndex"]]["stepName"]
-        assert f["status"] == "success"
-        assert "errorCode" not in f
+        assert f["stepName"] == by_index[f["metadata"]["stepIndex"]]["stepName"]
+        assert f["metadata"]["status"] == "success"
+        assert "errorCode" not in f["metadata"]
     assert {s["stepName"] for s in started} <= node_ids
-    drafts = [s["stepIndex"] for s in started if s["stepName"] == "answer/draft"]
+    drafts = [s["metadata"]["stepIndex"] for s in started if s["stepName"] == "answer/draft"]
     assert len(drafts) == 2 and drafts[0] != drafts[1]
     assert {"answer", "answer/reply", "classify_intent"} <= {s["stepName"] for s in started}
     # 每個 STEP_FINISHED 出現在對應的 STEP_STARTED 之後
     for f in finished:
-        assert events.index(by_index[f["stepIndex"]]) < events.index(f)
+        assert events.index(by_index[f["metadata"]["stepIndex"]]) < events.index(f)
 
     # 事件不帶中文標籤
     labels = {n.metadata.label for n in manifest.nodes} | {g.label for g in manifest.groups}
@@ -317,8 +345,8 @@ async def test_stream_events_steps_and_record_agree(tmp_path: Path) -> None:
     assert answer.timing is not None
     recorded = [(n.node, n.duration_ms, n.model_calls, n.input_tokens, n.output_tokens) for n in answer.timing.nodes]
     from_steps = [
-        (f["stepName"], f["durationMs"], f["modelCalls"], f["inputTokens"], f["outputTokens"])
-        for f in sorted(finished, key=lambda f: f["stepIndex"])
+        (f["stepName"], f["metadata"]["durationMs"], f["metadata"]["modelCalls"], f["metadata"]["inputTokens"], f["metadata"]["outputTokens"])
+        for f in sorted(finished, key=lambda f: f["metadata"]["stepIndex"])
         if f["stepName"] != "answer"  # 只包住子圖的外層節點不進摘要（同 TurnTimingCollector.summary）
     ]
     assert from_steps == recorded
@@ -341,20 +369,20 @@ async def test_node_error_closes_step_with_code_then_run_error(tmp_path: Path) -
     agent = _agent(_Behaviour(fail=True))
     manifest = _manifest(tmp_path, agent)
     store = FakeStore()
-    events = await _stream(_app(agent, manifest=manifest, recording=_recording(store)))
+    sent = await _stream(_app(agent, manifest=manifest, recording=_recording(store)))
+    events = _as_js_client(sent)
 
     raw = json.dumps(events, ensure_ascii=False)
     assert SECRET not in raw and "Traceback" not in raw
     assert events[-1]["type"] == "RUN_ERROR"
     started, finished = _steps(events, "STEP_STARTED"), _steps(events, "STEP_FINISHED")
-    assert sorted(f["stepIndex"] for f in finished) == [s["stepIndex"] for s in started]  # 全部配對
-    failed = [f for f in finished if f["status"] == "error"]
+    assert sorted(f["metadata"]["stepIndex"] for f in finished) == [s["metadata"]["stepIndex"] for s in started]  # 全部配對
+    failed = [f for f in finished if f["metadata"]["status"] == "error"]
     assert [f["stepName"] for f in failed if f["stepName"] == "answer/draft"] == ["answer/draft"]
     draft_fail = next(f for f in failed if f["stepName"] == "answer/draft")
-    assert draft_fail["errorCode"] == "RuntimeError"
-    assert set(draft_fail) == {
-        "type",
-        "stepName",
+    assert draft_fail["metadata"]["errorCode"] == "RuntimeError"
+    assert set(draft_fail) == {"type", "stepName", "metadata"}
+    assert set(draft_fail["metadata"]) == {
         "stepIndex",
         "status",
         "durationMs",
@@ -364,8 +392,9 @@ async def test_node_error_closes_step_with_code_then_run_error(tmp_path: Path) -
         "errorCode",
     }
     assert all(events.index(f) < len(events) - 1 for f in finished)  # 都在 RUN_ERROR 之前
-    assert events[-1]["stepCount"] == len(started)
-    assert events[-1]["version"] == manifest.version
+    # RUN_ERROR 的額外欄位不在本次搬移範圍：照舊放事件本身，看送出的原文
+    assert sent[-1]["stepCount"] == len(started)
+    assert sent[-1]["version"] == manifest.version
     assert len(store.answers) == 1 and store.answers[0].outcome == "error"
 
 
@@ -423,11 +452,11 @@ async def test_full_level_every_step_input_and_result(tmp_path: Path) -> None:
     started = _steps(events, "STEP_STARTED")
     pairs = {(s["content"]["stepIndex"], s["activityType"]) for s in snaps}
     for step in started:
-        assert (step["stepIndex"], "step_input") in pairs
-        assert (step["stepIndex"], "step_result") in pairs
+        assert (step["metadata"]["stepIndex"], "step_input") in pairs
+        assert (step["metadata"]["stepIndex"], "step_result") in pairs
     # 內容等於 tasks 給的：子圖節點收到的 state 與回傳值（節點自己記下來對）
     for name, received, returned in behaviour.seen:
-        indexes = [s["stepIndex"] for s in started if s["stepName"] == name]
+        indexes = [s["metadata"]["stepIndex"] for s in started if s["stepName"] == name]
         inputs = [s["content"]["data"] for s in snaps if s["activityType"] == "step_input" and s["content"]["stepIndex"] in indexes]
         results = [s["content"]["data"] for s in snaps if s["activityType"] == "step_result" and s["content"]["stepIndex"] in indexes]
         assert jsonable(received) in inputs

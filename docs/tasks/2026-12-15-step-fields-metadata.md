@@ -59,3 +59,10 @@ authorized: 「如果可以取得全部步驟.前端的選擇就很大了」「�
 
 ## 進度
 - 19:35 session-window：派出 backend-ak-step-metadata
+- 19:36 backend-ak-step-metadata：開工；暫定：技術 skill `python-expert` 在這台載不到（已知），照現有程式與測試的寫法做
+- 19:40 backend-ak-step-metadata：完成。`STEP_STARTED`、`STEP_FINISHED`、`RUN_STARTED` 的額外欄位搬進 `metadata`（值不改），事件本身不再帶；`collect_turn` 改讀 `RUN_STARTED.metadata.version`，MCP 進度改讀 `metadata.status`；`manifest/README.md`、`chat/README.md`、`core` 與 `agui` 的 docstring 跟著改
+  - 測試：新增 `_as_js_client`，照事件型別宣告的欄位剝掉其餘欄位（模擬 JS client），步驟測試全部只讀剝完後的事件；另驗送出原文的 STEP 事件只有 `type`、`stepName`、`metadata`，`RUN_STARTED` 只有標準欄位加 `metadata`，也不用 `ag-ui` 鍵。會紅：把 core 還原，4 支紅；只還原 mcp_entry，MCP 進度那支紅（最後一則變成 `finished`）
+  - 3.11、3.14 各 752 passed；lint-imports、mypy、pre-commit 綠
+  - 暫定：驗收 3 寫「MCP 進度照舊帶耗時」，但 MCP 進度訊息原本只有 `<stepName> <status>`，從沒帶過耗時。照原格式保住 status，沒加耗時（加了會改掉訊息格式）
+  - diff 審查：開唯讀子代理，`python-expert` 本機載不到（已知），照一般 Python 實務審。必修 0。可修全修：`agui` docstring 改成 `RUN_STARTED.metadata.version`，README 註明 `RUN_ERROR` 的額外欄位還到不了前端。不修也行改了 2 條：測試註解寫明 `_as_js_client` 是近似，拆開 core 的長行
+  - 待協調：`RUN_ERROR` 的 `stepCount`、`version`、`traceId` 一樣會被 JS client 剝掉。不在本單範圍所以沒搬，要搬的話另開單

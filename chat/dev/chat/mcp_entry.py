@@ -17,7 +17,7 @@
 
 呼叫端帶了 `progressToken` 才送：每個 `STEP_STARTED`、`STEP_FINISHED` 送一則
 `notifications/progress`，`progress` 從 1 起逐則加 1，`message` 是 `<stepName> started`、
-`<stepName> <status>`（節點 id，不帶標籤）。一輪結束後不再送。沒帶就一則都不送。
+`<stepName> <status>`（節點 id，不帶標籤；`status` 取自事件的 `metadata`）。一輪結束後不再送。沒帶就一則都不送。
 
 本入口不受分級影響：只送進度，最後回答案文字。目前只收新訊息，不收續答（中斷時 `TurnResult.interrupts`
 有那張卡片，續答走串流或同步入口）。
@@ -114,7 +114,7 @@ class _Progress:
         if isinstance(event, StepStartedEvent):
             text = f"{event.step_name} started"
         elif isinstance(event, StepFinishedEvent):
-            text = f"{event.step_name} {getattr(event, 'status', 'finished')}"
+            text = f"{event.step_name} {(event.metadata or {}).get('status', 'finished')}"
         else:
             return
         self.progress += 1
