@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-step-metadata
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-15T19:35:11
+---
 # 步驟事件的額外欄位改放 metadata
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -50,3 +58,4 @@ authorized: 「如果可以取得全部步驟.前端的選擇就很大了」「�
 4. 不給 manifest 時事件與以前逐字相同；3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 19:35 session-window：派出 backend-ak-step-metadata
