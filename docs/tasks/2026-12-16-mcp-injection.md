@@ -61,3 +61,9 @@ LLM 已經是 infra 注入、經閘道（`via_gateway`、`LlmRoles`），MCP 只
 
 ## 進度
 - 23:53 session-window：派出 backend-ak-mcp-injection
+- 23:56 backend-ak-mcp-injection：開工。python-expert skill 在本機找不到（Skill 工具與檔案系統都沒有），照 repo 既有風格寫。暫定：身分用 HTTP header（X-User-Id、X-Tenant-Id）帶，閘道只看 header 就能授權，不必解 JSON-RPC 本文（閘道設定在第二張單，未打 tag 前可改）
+- 00:03 backend-ak-mcp-injection：做完。新模組 `dev.infra.mcp_factory`（`McpServerSpec`、`McpGateway`、`via_mcp_gateway()`、`McpServers`）；`McpProtocolClient` 加 `identity`（每次呼叫取一次的 callable，也可單次 `identity=` 覆寫）與 `list_tool_defs()`（`annotations` 原樣交出，含 `readOnlyHint`）；autoconfig 加 `MCP_SERVERS`、`MCP_GATEWAY_URL`、`MCP_GATEWAY_API_KEY`、`MCP_<名稱>_{URL,TOKEN,TIMEOUT,GATEWAY,ROUTE}`，舊 `MCP_URL` 組成直連的 `default`，`Infra.mcp` 照舊、新增 `Infra.mcp_servers`、`autoconfigure(mcp_servers=, mcp_identity=)`；README 加 LLM／MCP 對照表與交閘道／留領域表
+- 00:03 backend-ak-mcp-injection：暫定：只有舊 `MCP_URL` 的 `default` 一律直連，有閘道也不改（它是明寫的位址）；經閘道時 `MCP_<名稱>_URL` 可不設。暫定：不提供轉成 LangChain `BaseTool` 的函式（範圍外，項目改用時再看）
+- 00:03 backend-ak-mcp-injection：驗收會紅已驗：注入「閘道套到全部」「名稱對錯伺服器」「快取時把身分存住」「只認新變數」四種錯，對應驗收測試都紅
+- 00:03 backend-ak-mcp-injection：diff 審查：唯讀子代理，`python-expert` 本機載不到（Skill 工具與檔案系統都沒有），照一般 Python 正確性審。必修 1 項：`resolve_settings().values["mcp"]` 少了舊的 `url`、`timeout` 鍵，已補回並加測試。已修：spec／client／閘道的 repr 會印出 token（改 `repr=False`）、非 ASCII 身分丟 UnicodeEncodeError 而不是 `McpCallFailed`、閘道改寫連非憑證 header 一起丟（改成只換 `Authorization`）、`.importlinter` 補 `mcp_factory`、`mcp_identity` 跟引用端物件同時給改成 ValueError、`gateway_api_key` 列為保留名。未修（小事）：沒閘道時不檢查 `MCP_<名稱>_GATEWAY` 的值；純閘道用法要給 `McpServerSpec` 一個位址；`ToolAnnotations` 規格外的鍵會被 SDK 丟掉
+- 00:03 backend-ak-mcp-injection：3.11、3.14 各 828 passed／57 skipped；mypy、lint-imports、pre-commit 綠

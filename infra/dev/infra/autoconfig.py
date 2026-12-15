@@ -9,6 +9,8 @@
 - 五樣各自可關：`disable={"mcp"}`，或環境變數 `MCP_ENABLED=0`；關掉的那樣不報缺值、回 `None`
 - 缺值一次列全：所有開著的那幾樣缺的名字收齊才丟 `InfraConfigError`
 - 組好後印一張生效設定表（loguru INFO），密鑰與連線字串的密碼遮掉
+- MCP 可以是多個具名伺服器（`MCP_SERVERS`），有 `MCP_GATEWAY_URL` 時經閘道；舊的單一
+  `MCP_URL` 照樣可用，組成名為 `default` 的伺服器
 
     async with autoconfigure(log_name="my_service") as infra:
         app.state.checkpointer = infra.checkpointer
@@ -41,9 +43,16 @@ from dev.infra.security import JwtVerifier
 
 if TYPE_CHECKING:
     # 選用安裝 dev-infra[mcp]；只在要組 MCP 時才 import，沒裝 [mcp] 也能用其他四樣
-    from dev.infra.mcp_protocol import McpProtocolClient
+    from dev.infra.mcp_factory import McpServers
+    from dev.infra.mcp_protocol import IdentitySource, McpProtocolClient
 
 MCP_DEFAULT_TIMEOUT_S = 10.0
+#: 舊的單一 `MCP_URL` 組成的伺服器名
+MCP_DEFAULT_SERVER = "default"
+_MCP_SERVER_NAME = re.compile(r"[a-z][a-z0-9_]*")
+#: 不能當伺服器名：`default` 留給 `MCP_URL`；`gateway` 的 `MCP_GATEWAY_URL` 會撞到閘道位址
+#: `gateway_api_key` 會撞到生效設定表的閘道金鑰欄
+_MCP_RESERVED_NAMES = frozenset({MCP_DEFAULT_SERVER, "gateway", "gateway_api_key"})
 
 Part = Literal["llm", "mcp", "checkpointer", "jwt", "log"]
 PARTS: tuple[Part, ...] = ("llm", "mcp", "checkpointer", "jwt", "log")
@@ -105,7 +114,11 @@ class InfraSettings:
 
 @dataclass(frozen=True)
 class Infra:
-    """組好的五樣；關掉的那樣是 `None`。"""
+    """組好的五樣；關掉的那樣是 `None`。
+
+    `mcp` 是名為 `default` 的伺服器（舊的 `MCP_URL`），沒有就是 `None`；
+    全部具名伺服器在 `mcp_servers`。
+    """
 
     llm: BaseChatModel | None
     mcp: McpProtocolClient | None
@@ -113,6 +126,7 @@ class Infra:
     jwt: JwtVerifier | None
     log: logging.Logger | None
     settings: InfraSettings
+    mcp_servers: McpServers | None = None
 
 
 # ── 遮罩 ─────────────────────────────────────────────────────────────
@@ -252,15 +266,69 @@ def _read_llm(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
     return values, shown
 
 
-def _read_mcp(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
-    url = r.required("MCP_URL")
-    timeout = r.number("MCP_TIMEOUT", MCP_DEFAULT_TIMEOUT_S)
+def _mcp_timeout(r: _Reader, name: str, default: float) -> float:
+    timeout = r.number(name, default)
     if timeout == 0:
-        r.invalid.append("MCP_TIMEOUT 要大於 0")
-        timeout = MCP_DEFAULT_TIMEOUT_S
+        r.invalid.append(f"{name} 要大於 0")
+        return default
+    return float(timeout)
+
+
+def _read_mcp(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
+    """讀 MCP 的伺服器與閘道。
+
+    `values` 形狀：`{"servers": {名稱: {"url", "timeout", "token", "route"}}, "gateway": {...} | None}`；
+    `route` 是 `None` 的伺服器直連。舊的 `MCP_URL` 組成 `default`，一律直連；設了 `MCP_URL`
+    時 `values` 另保留舊的 `url`、`timeout` 兩個鍵（`resolve_settings()` 的引用端照舊讀得到）。
+    """
+    legacy_url = r.optional("MCP_URL")
+    names = r.names("MCP_SERVERS", ())
+    default_timeout = _mcp_timeout(r, "MCP_TIMEOUT", MCP_DEFAULT_TIMEOUT_S)
+    if not legacy_url and not names:
+        r.missing.append("MCP_URL")  # 兩個都沒設；舊設定的名字照舊報
+
+    gateway_url = r.optional("MCP_GATEWAY_URL")
+    gateway = {"url": gateway_url, "api_key": r.required("MCP_GATEWAY_API_KEY")} if gateway_url else None
+
+    servers: dict[str, dict[str, Any]] = {}
+    shown: dict[str, str] = {}
+    if legacy_url:
+        servers[MCP_DEFAULT_SERVER] = {"url": legacy_url, "timeout": default_timeout, "token": "", "route": None}
+    for name in names:
+        if not _MCP_SERVER_NAME.fullmatch(name):
+            r.invalid.append(f"MCP_SERVERS 的 {name!r} 要是小寫英數與底線、英文字母開頭")
+            continue
+        if name in _MCP_RESERVED_NAMES:
+            r.invalid.append(f"MCP_SERVERS 的 {name!r} 是保留名稱（{sorted(_MCP_RESERVED_NAMES)}）")
+            continue
+        if name in servers:
+            r.invalid.append(f"MCP_SERVERS 的 {name!r} 重複")
+            continue
+        prefix = f"MCP_{name.upper()}_"
+        via_gateway = gateway is not None and r.flag(prefix + "GATEWAY", True)
+        # 經閘道時位址可不設（閘道依路由轉送）；直連時必填
+        url = r.optional(prefix + "URL") if via_gateway else r.required(prefix + "URL")
+        servers[name] = {
+            "url": url,
+            "timeout": _mcp_timeout(r, prefix + "TIMEOUT", default_timeout),
+            "token": r.optional(prefix + "TOKEN"),
+            "route": (r.optional(prefix + "ROUTE") or name) if via_gateway else None,
+        }
+
+    if gateway is not None:
+        shown["gateway"] = mask_conninfo(gateway_url)
+        shown["gateway_api_key"] = mask_secret(gateway["api_key"])
+    for name, v in servers.items():
+        where = f"閘道:{v['route']}" if v["route"] else f"直連:{mask_conninfo(v['url']) if v['url'] else v['url']}"
+        token = f",token={mask_secret(v['token'])}" if v["token"] and not v["route"] else ""
+        shown[name] = f"{where},{v['timeout']:g}s{token}"
+
     if _mcp_sdk_missing():
         r.invalid.append("MCP 開著但沒裝 mcp SDK：裝 dev-infra[mcp]，或關掉 MCP（MCP_ENABLED=0）")
-    return {"url": url, "timeout": timeout}, {"url": mask_conninfo(url) if url else url, "timeout": str(timeout)}
+    values: dict[str, Any] = {"servers": servers, "gateway": gateway}
+    if legacy_url:
+        values.update(url=legacy_url, timeout=default_timeout)
+    return values, shown
 
 
 def _read_checkpointer(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
@@ -346,6 +414,24 @@ def resolve_settings(
 # ── 組裝 ─────────────────────────────────────────────────────────────
 
 
+def _build_mcp_servers(v: Mapping[str, Any], identity: IdentitySource | None) -> McpServers:
+    from dev.infra.mcp_factory import McpGateway, McpServers, McpServerSpec, via_mcp_gateway
+
+    gw = v["gateway"]
+    gateway = McpGateway(url=gw["url"], api_key=gw["api_key"]) if gw else None
+    specs: dict[str, McpServerSpec] = {}
+    for name, s in v["servers"].items():
+        headers = {"Authorization": f"Bearer {s['token']}"} if s["token"] else {}
+        if s["route"]:
+            assert gateway is not None  # _read_mcp 只在有閘道時給 route
+            # 經閘道時直連位址可能沒設；先放閘道位址，via_mcp_gateway 會換成路由
+            direct = McpServerSpec(url=s["url"] or gateway.url, timeout=s["timeout"], headers=headers)
+            specs[name] = via_mcp_gateway(direct, gateway=gateway, route=s["route"])
+        else:
+            specs[name] = McpServerSpec(url=s["url"], timeout=s["timeout"], headers=headers)
+    return McpServers(specs, identity=identity)
+
+
 def _build_llm(v: Mapping[str, Any]) -> BaseChatModel:
     if v["fake"]:
         return FakeToolCallingModel()
@@ -373,14 +459,24 @@ async def autoconfigure(
     log_name: str | None = None,
     disable: Collection[str] = (),
     env: Mapping[str, str] | None = None,
+    mcp_servers: McpServers | None = None,
+    mcp_identity: IdentitySource | None = None,
 ) -> AsyncIterator[Infra]:
     """組好五樣交回引用端；離開時關掉自己開的資源（checkpointer 的連線池）。
 
     傳了物件的那樣原樣交回、不讀環境變數；`disable` 裡的那樣回 `None`。
     `log` 先組，生效設定表才會跟服務 log 走同一條路。
+
+    MCP：傳 `mcp` 或 `mcp_servers` 任一個就不讀 MCP 的環境變數。`mcp_identity` 是每次
+    MCP 呼叫前取這一輪使用者身分的 callable（例：讀呼叫端自己的 ContextVar），交給
+    從環境變數組的每個伺服器；不給就不帶身分。
     """
+    if mcp_identity is not None and (mcp is not None or mcp_servers is not None):
+        raise ValueError("mcp_identity 只給從環境變數組的伺服器；引用端給的 mcp、mcp_servers 自己帶 identity")
     objects: dict[Part, Any] = {"llm": llm, "mcp": mcp, "checkpointer": checkpointer, "jwt": jwt, "log": log}
     given = [p for p, obj in objects.items() if obj is not None]
+    if mcp_servers is not None and "mcp" not in given:
+        given.append("mcp")
     settings = resolve_settings(env, given=given, disable=disable, log_name=log_name)
     vals = settings.values
 
@@ -389,9 +485,9 @@ async def autoconfigure(
     if "llm" in vals:
         objects["llm"] = _build_llm(vals["llm"])
     if "mcp" in vals:
-        from dev.infra.mcp_protocol import McpProtocolClient
-
-        objects["mcp"] = McpProtocolClient(url=vals["mcp"]["url"], timeout=vals["mcp"]["timeout"])
+        mcp_servers = _build_mcp_servers(vals["mcp"], mcp_identity)
+    if objects["mcp"] is None and mcp_servers is not None and MCP_DEFAULT_SERVER in mcp_servers:
+        objects["mcp"] = mcp_servers.get(MCP_DEFAULT_SERVER)
     if "jwt" in vals:
         objects["jwt"] = JwtVerifier(
             secret=vals["jwt"]["secret"],
@@ -413,4 +509,5 @@ async def autoconfigure(
             jwt=objects["jwt"],
             log=objects["log"],
             settings=settings,
+            mcp_servers=mcp_servers,
         )

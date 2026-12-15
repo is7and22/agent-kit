@@ -9,7 +9,8 @@
     from dev.infra.llm_factory import LlmGateway, LlmRoles, via_gateway
     from dev.infra.llm_fake import FakeToolCallingModel
     from dev.infra.llm_errors import LlmFailure, classify_failure
-    from dev.infra.mcp_protocol import McpCallFailed, McpProtocolClient
+    from dev.infra.mcp_protocol import McpCallFailed, McpIdentity, McpProtocolClient
+    from dev.infra.mcp_factory import McpGateway, McpServers, McpServerSpec, via_mcp_gateway
     from dev.infra.mcp_client import McpClient
     from dev.infra.log import configure_logging
 

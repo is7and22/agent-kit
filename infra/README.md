@@ -14,7 +14,8 @@ agent 端接外部資源的轉接：JWT 驗證、Postgres checkpointer、LLM 建
 | `dev.infra.llm_factory` | 各角色的 `LlmSpec`、閘道位址 | `LlmRoles`（依角色快取）、`via_gateway()` |
 | `dev.infra.llm_fake` | 無 | `FakeToolCallingModel`：不碰網路，回呼叫第一個綁定工具的 tool call |
 | `dev.infra.llm_errors` | openai 的例外 | `classify_failure()`：對到 `LlmFailure`（限流、連不上），認不得回 `None` |
-| `dev.infra.mcp_protocol` | MCP 位址、逾時、選用的 header 與 `trace_meta` | `McpProtocolClient`：走 MCP 協定的 `list_tools()` / `call_tool()`，失敗一律 `McpCallFailed` |
+| `dev.infra.mcp_protocol` | MCP 位址、逾時、選用的 header、`trace_meta` 與 `identity` | `McpProtocolClient`：走 MCP 協定的 `list_tools()` / `list_tool_defs()` / `call_tool()`，失敗一律 `McpCallFailed` |
+| `dev.infra.mcp_factory` | 各伺服器的 `McpServerSpec`、閘道位址、取身分的 callable | `McpServers`（依名稱快取）、`via_mcp_gateway()` |
 | `dev.infra.mcp_client` | 端點位址、選用的 `on_fallback` | `McpClient`：對自訂端點 `POST {"name", "arguments"}`（不是 MCP 協定），帶 circuit breaker 的 `call()` / `query()` |
 | `dev.infra.log` | logger 名稱、等級 | `configure_logging()`：服務 logger 設等級，loguru 轉進 `<名稱>.kit` |
 
@@ -22,13 +23,57 @@ checkpoint 表要放在獨立 schema 時傳 `open_postgres_checkpointer(url, sch
 
 `McpProtocolClient` 的 trace context 經 `params._meta` 帶到 server：行程有 OpenTelemetry 的當前 span 時 `mcp` SDK 自己寫 traceparent；沒有 OpenTelemetry 的呼叫端傳 `trace_meta=lambda: {"traceparent": ...}`。
 
+## MCP 照 LLM 的方式注入
+
+組裝根建好具名的 MCP 伺服器交給 agent，agent 只拿注入好的客戶端，不自己連伺服器。
+
+| | LLM | MCP |
+|---|---|---|
+| 一個的規格 | `LlmSpec` | `McpServerSpec`（位址、逾時、固定 header） |
+| 閘道 | `LlmGateway(url, api_key)` | `McpGateway(url, api_key)` |
+| 改指向閘道 | `via_gateway(spec, gateway=, alias=)`：換位址、模型名、金鑰 | `via_mcp_gateway(spec, gateway=, route=)`：位址換成 `{閘道}/{route}`，`Authorization` 換成閘道的，其他 header 不動 |
+| 依名稱快取 | `LlmRoles({角色: spec}).get(角色)` | `McpServers({名稱: spec}, identity=...).get(名稱)` |
+| 沒有閘道 | 原樣直連 | 原樣直連 |
+| 重試 | agent 一次（`max_retries=1`），其餘在閘道 | 全在閘道；kit 只有逾時 |
+| 每次呼叫帶 | trace（callbacks） | trace（`trace_meta`）與使用者身分（`identity`） |
+| 失敗 | `classify_failure()` | `McpCallFailed` |
+
+```python
+from dev.infra.mcp_factory import McpGateway, McpServers, McpServerSpec, via_mcp_gateway
+from dev.infra.mcp_protocol import McpIdentity
+
+gw = McpGateway(url=settings.mcp_gateway_url, api_key=settings.mcp_gateway_key)
+servers = McpServers(
+    {
+        "github": via_mcp_gateway(McpServerSpec(url=settings.github_mcp_url), gateway=gw, route="github"),
+        "drive": McpServerSpec(url=settings.drive_mcp_url, headers={"Authorization": f"Bearer {settings.drive_token}"}),
+    },
+    identity=lambda: current_identity.get(),  # 項目自己的 ContextVar，每一輪開頭 set
+)
+result = await servers.get("github").call_tool("search", {"q": "..."})
+```
+
+**身分**：`identity` 是每次呼叫前取一次的 callable，回 `McpIdentity(user_id, tenant_id)` 或 `None`。值經 HTTP header `X-User-Id`、`X-Tenant-Id` 送出；沒有身分就不帶，固定 header 裡寫死的這兩個也會拿掉。身分從哪來由項目決定，kit 不讀帳號模型：常見做法是在每一輪開頭把 `verify_bearer()` 回的 `user_id`、`tenant_id` 放進項目自己的 `ContextVar`。不要用模組層的一般變數存「當前使用者」，並行的兩輪會互相蓋掉。快取的 client 只存 callable，不存身分值。單次呼叫也可以直接給：`call_tool(..., identity=McpIdentity(...))`。
+
+**唯讀宣告**：`list_tool_defs()` 回 `McpTool`，`annotations` 是 server 給的原樣（MCP 規格的鍵名，例 `readOnlyHint`），不另立標記；`list_tools()` 照舊回 OpenAI 的 function 格式。
+
+**什麼交閘道、什麼留在領域**
+
+| 交閘道 | 留在領域 |
+|---|---|
+| 這個人能不能叫這個工具（每個人、每個工具的授權） | 要看業務資料才知道的規則：例「負責人只看自己項目的資料」，閘道不知道誰負責哪個項目，要領域判斷後才決定呼叫的參數或要不要呼叫 |
+| 重試與限流 | 工具結果怎麼解讀、要不要追問使用者 |
+| 稽核：誰在什麼時候叫了什麼工具 | 這一輪的業務紀錄（寫進項目自己的資料） |
+| 上游伺服器的憑證（PAT 等） | 身分從哪來（JWT、session） |
+
 Google GenAI 是選用安裝：`dev-infra[google]`。MCP 協定客戶端也是：`dev-infra[mcp]`（`mcp` SDK 硬相依 opentelemetry-api，不放進必裝）；沒裝時自動配置層照樣能組其他四樣，MCP 要關掉或由引用端給物件。
 
 ## 自動配置
 
-`autoconfigure()` 照下表的環境變數組好五樣，交回 `Infra(llm, mcp, checkpointer, jwt, log)`：
+`autoconfigure()` 照下表的環境變數組好五樣，交回 `Infra(llm, mcp, checkpointer, jwt, log)`，全部 MCP 伺服器在 `Infra.mcp_servers`：
 
-- 引用端傳了物件（`autoconfigure(llm=my_llm)`），那一樣不讀環境變數，原樣交回
+- 引用端傳了物件（`autoconfigure(llm=my_llm)`），那一樣不讀環境變數，原樣交回；MCP 傳 `mcp` 或 `mcp_servers` 任一個都算
+- 要帶使用者身分時傳 `autoconfigure(mcp_identity=...)`，從環境變數組的每個 MCP 伺服器都用它；同時傳 `mcp` 或 `mcp_servers` 會 `ValueError`（那些自己帶 `identity`）
 - 各樣可單獨關：`autoconfigure(disable={"mcp"})` 或 `MCP_ENABLED=0`。關掉的那樣是 `None`，也不報缺值
 - 缺值與不合法的值一次列全，丟 `InfraConfigError`，服務起不來
 - 組好後經 loguru 印一次生效設定表：每一樣的來源（環境變數／引用端物件／關閉）與值；API key、JWT secret 只印 `***`，連線字串的密碼遮掉
@@ -44,8 +89,16 @@ Google GenAI 是選用安裝：`dev-infra[google]`。MCP 協定客戶端也是�
 | | `LLM_TEMPERATURE` | | `0.3` |
 | | `LLM_TIMEOUT` | | `60`（秒） |
 | | `LLM_MAX_RETRIES` | | provider 預設（`openai_compatible` 為 1） |
-| MCP | `MCP_URL` | 是 | |
-| | `MCP_TIMEOUT` | | `10`（秒） |
+| MCP | `MCP_URL` | `MCP_URL` 與 `MCP_SERVERS` 至少一個 | 組成名為 `default` 的伺服器，一律直連；`Infra.mcp` 就是它 |
+| | `MCP_TIMEOUT` | | `10`（秒）；也是各伺服器逾時的預設 |
+| | `MCP_SERVERS` | | 具名伺服器，逗號分隔（例 `github,drive`）；名稱小寫英數與底線，`default`、`gateway`、`gateway_api_key` 保留 |
+| | `MCP_GATEWAY_URL` | | 不設＝不走閘道；設了時 `MCP_SERVERS` 的伺服器預設經閘道 |
+| | `MCP_GATEWAY_API_KEY` | 設了 `MCP_GATEWAY_URL` 時是 | |
+| | `MCP_<名稱>_URL` | 直連時是 | 經閘道時可不設 |
+| | `MCP_<名稱>_TOKEN` | | 直連時送 `Authorization: Bearer`；經閘道時不送 |
+| | `MCP_<名稱>_TIMEOUT` | | `MCP_TIMEOUT` |
+| | `MCP_<名稱>_GATEWAY` | | `1`；`0` 時這一個直連 |
+| | `MCP_<名稱>_ROUTE` | | 名稱；閘道上的路由，位址是 `{MCP_GATEWAY_URL}/{路由}` |
 | checkpointer | `CHECKPOINT_DB_URL` | 是 | |
 | | `CHECKPOINT_SCHEMA` | | 不設（連線的 search_path） |
 | | `CHECKPOINT_SETUP` | | `1`（建表與 schema；`0` 由 migration 負責） |
@@ -57,7 +110,7 @@ Google GenAI 是選用安裝：`dev-infra[google]`。MCP 協定客戶端也是�
 | | `LOG_LEVEL` | | `INFO` |
 | | `LOG_BRIDGE_LOGURU` | | `1`（loguru 轉進 `<LOG_NAME>.kit`） |
 
-LLM 經 `llm_spec.build_llm()`、checkpointer 經 `open_postgres_checkpointer()`、JWT 經 `JwtVerifier`、MCP 經 `McpProtocolClient`、log 經 `configure_logging()`，不另寫一套。只要檢查設定、不組物件時用 `resolve_settings()`。
+LLM 經 `llm_spec.build_llm()`、checkpointer 經 `open_postgres_checkpointer()`、JWT 經 `JwtVerifier`、MCP 經 `McpServers` 與 `McpProtocolClient`、log 經 `configure_logging()`，不另寫一套。只要檢查設定、不組物件時用 `resolve_settings()`。
 
 ```python
 from contextlib import asynccontextmanager

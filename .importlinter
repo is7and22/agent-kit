@@ -166,6 +166,7 @@ source_modules =
     dev.infra.llm_spec
     dev.infra.log
     dev.infra.mcp_client
+    dev.infra.mcp_factory
     dev.infra.mcp_protocol
     dev.infra.security
 forbidden_modules =
