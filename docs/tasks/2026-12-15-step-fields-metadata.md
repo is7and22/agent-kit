@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-step-metadata
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-15T19:35:11
+closed_at: 2026-12-15T19:43:29
+closed_sha: edd0e1a
 ---
 # 步驟事件的額外欄位改放 metadata
 
@@ -73,3 +75,4 @@ authorized: 「如果可以取得全部步驟.前端的選擇就很大了」「�
   - 會紅：只還原 core，錯誤流程那支紅（送出原文只能有 `type`、`message`、`metadata`；剝完後 metadata 要帶齊三個值）。同步入口另驗從 metadata 讀回 `stepCount`、`version`、`traceId`
   - 3.11、3.14 各 752 passed；lint-imports、mypy、pre-commit 綠
   - diff 審查：開唯讀子代理，照一般 Python 實務審（`python-expert` 本機載不到）。必修 0，可修 0。不修也行 2 條沒改：同步測試的 stepCount 只驗大於 0（同步回應拿不到步驟清單，精確值已由串流那支驗）；`version` 可不可選在兩份文件寫得不一樣，這是原本就有的，不在本單範圍
+- 19:43 session-window：結案 backend-ak-step-metadata @ edd0e1a
