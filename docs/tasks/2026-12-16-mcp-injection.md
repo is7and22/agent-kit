@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-mcp-injection
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-15T23:53:51
+closed_at: 2026-12-16T00:04:17
+closed_sha: 8f219e6
 ---
 # MCP 照 LLM 的方式由 infra 注入
 
@@ -67,3 +69,4 @@ LLM 已經是 infra 注入、經閘道（`via_gateway`、`LlmRoles`），MCP 只
 - 00:03 backend-ak-mcp-injection：驗收會紅已驗：注入「閘道套到全部」「名稱對錯伺服器」「快取時把身分存住」「只認新變數」四種錯，對應驗收測試都紅
 - 00:03 backend-ak-mcp-injection：diff 審查：唯讀子代理，`python-expert` 本機載不到（Skill 工具與檔案系統都沒有），照一般 Python 正確性審。必修 1 項：`resolve_settings().values["mcp"]` 少了舊的 `url`、`timeout` 鍵，已補回並加測試。已修：spec／client／閘道的 repr 會印出 token（改 `repr=False`）、非 ASCII 身分丟 UnicodeEncodeError 而不是 `McpCallFailed`、閘道改寫連非憑證 header 一起丟（改成只換 `Authorization`）、`.importlinter` 補 `mcp_factory`、`mcp_identity` 跟引用端物件同時給改成 ValueError、`gateway_api_key` 列為保留名。未修（小事）：沒閘道時不檢查 `MCP_<名稱>_GATEWAY` 的值；純閘道用法要給 `McpServerSpec` 一個位址；`ToolAnnotations` 規格外的鍵會被 SDK 丟掉
 - 00:03 backend-ak-mcp-injection：3.11、3.14 各 828 passed／57 skipped；mypy、lint-imports、pre-commit 綠
+- 00:04 session-window：結案 backend-ak-mcp-injection @ 8f219e6
