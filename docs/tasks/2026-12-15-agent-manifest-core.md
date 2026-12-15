@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-manifest
 dispatched_at: 2026-12-15T17:29:29
+closed_at: 2026-12-15T18:04:14
+closed_sha: bde710d
 ---
 # agent 宣告（manifest）的規範與端點，同步、串流、MCP 三種入口共用同一份執行核心
 
@@ -134,3 +136,4 @@ authorized: 「要.這部分幾乎是一個新的定義. 是不是要定義類�
   - 暫定：STEP 額外欄位直接放事件本身（camelCase）；`RUN_FINISHED` 摘要放 `result`；`version` 由 `RUN_STARTED` 帶一次，`RUN_FINISHED.result` 與 `RUN_ERROR` 也帶
   - 待協調：`IntentRouter` 的節點目前沒有宣告 outcome 的管道，manifest 的 `outcomes` 只有自訂 `ChatAgent` 用得到（README 已寫明）；要不要開單補
   - diff 審查：唯讀子代理，python-expert 載不到（本機沒有這個 skill），照 repo 寫法與 mypy、import-linter 審。必修 0；可修已修：舊表退回寫入只拿掉缺的欄位、`manifest_versions` 未建表時存回 False 查回 None、舊接法下 `step`／`outcome` 事件名照舊轉 CUSTOM、`manifests` 鍵須等於 `manifest.id`、MCP run_id 每輪唯一、補核心取消測試、schemaVersion 規則兩處統一。不修：RetryPolicy／並行 Send 時步驟與耗時可能錯位（邊角，要改收集器的鍵）；端點 404 先於 403（照單子順序）
+- 18:04 session-window：結案 backend-ak-manifest @ bde710d
