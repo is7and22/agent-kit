@@ -75,6 +75,10 @@ pre-commit run --all-files
 
 ## 相容性變更
 
+### 下一版：一輪結果的依據與追問（`evidence`、`clarify`）
+
+`submit_record_part` 多兩個選填參數 `evidence`、`clarify`，`answers` 多兩欄（jsonb）、管理端單筆多 `evidence`、`clarify`（舊列與沒交的是 `null`，列表不帶）。`NewAnswer`、`Answer`、`RecordPart` 多的欄位都帶預設值，既有呼叫照常。`setup()` 會補欄位；`setup=False` 的環境要由 migration 帳號跑一次 `setup()`，或照 `record/README.md`「舊表升級」跑兩行 `ALTER TABLE`。沒補之前回答照寫、只是不帶這兩欄（記 warning）。形狀與用法見 `chat/README.md`「依據與追問」。
+
 ### 下一版：Routing 的開放出口、manifest 格式升到 2 版
 
 新增 `dev.chat.open_exit.build_react_open_exit`，見 `chat/README.md`「Routing 的開放出口」。既有公開函式的簽名與行為不變。

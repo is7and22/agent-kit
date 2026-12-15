@@ -56,7 +56,7 @@
 
 ## agent 交的那一部分
 
-節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、回答、工具呼叫明細、角色、
+節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、回答、工具呼叫明細、角色、依據、追問、
 這一輪記不記；寫回答時合併，同一欄位以 agent 交的為準。交了 `record=False` 的那一輪一筆都不寫，
 也不記 error。見 `dev.chat.record_part`。
 """
@@ -338,6 +338,8 @@ async def write_turn(
                 manifest_version=manifest_version,
                 interrupt_ids=tuple(interrupt_ids),
                 decision=turn.decision.complete(turn.user_id, role) if turn.decision is not None else None,
+                evidence=part.evidence,
+                clarify=part.clarify,
             )
         )
     except Exception:  # noqa: BLE001 — 紀錄寫不進去不能讓使用者這一輪失敗

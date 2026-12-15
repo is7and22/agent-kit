@@ -155,6 +155,8 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("answers", "version", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS version text"),
     ("answers", "interrupt_ids", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS interrupt_ids jsonb"),
     ("answers", "decision", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS decision jsonb"),
+    ("answers", "evidence", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS evidence jsonb"),
+    ("answers", "clarify", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS clarify jsonb"),
     (
         "access_log",
         "answer_id",
@@ -257,16 +259,20 @@ class PostgresRecordStore:
             "timing": Jsonb(new.timing.to_dict()) if new.timing is not None else None,
             "version": new.manifest_version,
         }
-        # 沒值就不放進 INSERT（資料庫預設 NULL）：一般回答在還沒補這兩欄的舊表上不必撞一次缺欄位
+        # 沒值就不放進 INSERT（資料庫預設 NULL）：一般回答在還沒補這幾欄的舊表上不必撞一次缺欄位
         if new.interrupt_ids:
             params["interrupt_ids"] = Jsonb(list(new.interrupt_ids))
         if new.decision is not None:
             params["decision"] = Jsonb(new.decision.to_dict())
+        if new.evidence is not None:
+            params["evidence"] = Jsonb(list(new.evidence))
+        if new.clarify is not None:
+            params["clarify"] = Jsonb(new.clarify)
         async with self._pool.connection() as conn:
             # `setup=False` 的部署先升了 kit、migration 還沒補欄位：一次拿掉一批後補的欄位重試，
             # 先只拿掉最新的一批，已經補好的照寫。紀錄不能因缺欄位斷掉
             columns = list(params)
-            for missing in (("interrupt_ids", "decision"), ("version",), ("entry", "timing")):
+            for missing in (("evidence", "clarify"), ("interrupt_ids", "decision"), ("version",), ("entry", "timing")):
                 try:
                     cur = await conn.execute(self._insert_answer(columns), params)
                     break
@@ -685,6 +691,8 @@ def _answer(r: Mapping[str, Any]) -> Answer:
         manifest_version=r.get("version"),
         interrupt_ids=tuple(r.get("interrupt_ids") or ()),
         decision=Decision.from_dict(r["decision"]) if r.get("decision") else None,
+        evidence=tuple(r["evidence"]) if r.get("evidence") is not None else None,
+        clarify=r.get("clarify"),
     )
 
 

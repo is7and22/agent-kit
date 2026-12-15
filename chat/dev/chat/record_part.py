@@ -18,7 +18,12 @@
 
     async def clarify(state):
         submit_record_part(answer=CARD_TEXT)         # 以 interrupt 結束的一輪：回答是卡片上那句話
+        submit_record_part(clarify={"asked": CARD_TEXT, "candidates": names})
         interrupt({"type": "ask", "text": CARD_TEXT})
+
+    async def search(state):
+        rows = await find(state)
+        submit_record_part(evidence=[{"source": f"row:{r.id}", "label": r.title} for r in rows])
 
 | 參數 | 不交時用 |
 |---|---|
@@ -27,10 +32,17 @@
 | `tool_calls` | 核心從工具事件收的 `{name, status}` |
 | `role` | 已驗身分的角色（`role_of`） |
 | `record=False` | 照常寫 |
+| `evidence` | 不寫（`NULL`） |
+| `clarify` | 不寫（`NULL`） |
+
+`evidence` 是這一輪回答依據的清單，每項 `{source, label, url?, excerpt?}`：`source` 是 agent 自訂、
+可穩定比對的識別（例 `row:123`），`label` 給人看，`url`、`excerpt` 可選。`clarify` 是這一輪在追問時
+的 `{asked, candidates}`（問了什麼、候選清單，候選可空），沒有追問就不交。
 
 ## 規則
 
 - 可以分幾次交、在不同節點交。同一欄位交了不只一次，以最後一次為準；沒交的欄位不動
+- 例外是 `evidence`：每次交的接在前面交的後面，照交出順序，不互相蓋掉（兩個節點各查一部分依據）
 - 合併時 agent 交的蓋過核心的。`tool_calls` 交了就整份取代核心收的，不逐筆合併
 - 核心在整輪跑完（終結事件、例外、取消）才讀，所以最後一個節點交的也算得到。中途失敗或取消
   的那一輪照常寫一筆失敗紀錄，帶上失敗前已經交的部分
@@ -77,13 +89,15 @@ class RecordPart:
     tool_calls: tuple[dict[str, Any], ...] | None = None
     role: str | None = None
     record: bool | None = None
+    evidence: tuple[dict[str, Any], ...] | None = None
+    clarify: dict[str, Any] | None = None
 
     def merged(self, later: RecordPart) -> RecordPart:
-        """`later` 有交的欄位蓋過這一份。"""
-        return replace(
-            self,
-            **{name: value for name, value in vars(later).items() if value is not None},
-        )
+        """`later` 有交的欄位蓋過這一份；`evidence` 接在後面。"""
+        changes = {name: value for name, value in vars(later).items() if value is not None}
+        if later.evidence is not None and self.evidence is not None:
+            changes["evidence"] = self.evidence + later.evidence
+        return replace(self, **changes)
 
     @property
     def skipped(self) -> bool:
@@ -113,11 +127,14 @@ def submit_record_part(
     tool_calls: Sequence[Mapping[str, Any]] | None = None,
     role: str | None = None,
     record: bool | None = None,
+    evidence: Sequence[Mapping[str, Any]] | None = None,
+    clarify: Mapping[str, Any] | None = None,
 ) -> None:
     """交出這一輪紀錄裡 agent 那一部分。見模組 docstring。
 
     值不合法時丟 `TypeError`、`ValueError`（寫錯的是節點，要在開發時就紅）：`tool_calls` 每一筆
-    要是可轉 JSON 的 dict，`role` 不得是空字串。
+    要是可轉 JSON 的 dict，`role` 不得是空字串；`evidence` 每一項要有非空字串的 `source`、`label`
+    （訊息指出第幾項），`clarify` 要有非空字串的 `asked`。兩者都不收規定以外的鍵。
     """
     if question is not None and not isinstance(question, str):
         raise TypeError(f"question 要是字串：{type(question).__name__}")
@@ -132,11 +149,23 @@ def submit_record_part(
         if isinstance(tool_calls, (str, bytes, Mapping)):
             raise TypeError("tool_calls 要是 dict 的序列")
         calls = tuple(_tool_call(c) for c in tool_calls)
+    items = None if evidence is None else _evidence(evidence)
+    asking = None if clarify is None else _clarify(clarify)
     bucket = _BUCKET.get()
     if bucket is None:
         logger.debug("[record] 沒有接紀錄，agent 交的紀錄部分丟掉")
         return
-    bucket.add(RecordPart(question=question, answer=answer, tool_calls=calls, role=role, record=record))
+    bucket.add(
+        RecordPart(
+            question=question,
+            answer=answer,
+            tool_calls=calls,
+            role=role,
+            record=record,
+            evidence=items,
+            clarify=asking,
+        )
+    )
 
 
 def _tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
@@ -148,6 +177,72 @@ def _tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError) as e:
         raise TypeError(f"tool_calls 的每一筆要能轉成 JSON：{e}") from e
     return out
+
+
+_EVIDENCE_KEYS = frozenset({"source", "label", "url", "excerpt"})
+_CLARIFY_KEYS = frozenset({"asked", "candidates"})
+
+
+def _evidence(evidence: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+    if isinstance(evidence, (str, bytes, Mapping)):
+        raise TypeError("evidence 要是 dict 的序列")
+    out: list[dict[str, Any]] = []
+    for i, item in enumerate(evidence, start=1):
+        where = f"evidence 第 {i} 項"
+        if not isinstance(item, Mapping):
+            raise TypeError(f"{where}要是 dict：{type(item).__name__}")
+        extra = set(item) - _EVIDENCE_KEYS
+        if extra:
+            raise ValueError(f"{where}有認不得的鍵 {sorted(map(str, extra))}，只收 source、label、url、excerpt")
+        for key in ("source", "label"):
+            value = item.get(key)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{where}缺 {key}（要是非空字串）：{value!r}")
+        for key in ("url", "excerpt"):
+            if item.get(key) is not None and not isinstance(item[key], str):
+                raise TypeError(f"{where}的 {key} 要是字串：{type(item[key]).__name__}")
+        _no_nul(item, where)
+        out.append({k: v for k, v in item.items() if v is not None})
+    return tuple(out)
+
+
+def _clarify(clarify: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(clarify, Mapping):
+        raise TypeError(f"clarify 要是 dict：{type(clarify).__name__}")
+    extra = set(clarify) - _CLARIFY_KEYS
+    if extra:
+        raise ValueError(f"clarify 有認不得的鍵 {sorted(map(str, extra))}，只收 asked、candidates")
+    asked = clarify.get("asked")
+    if not isinstance(asked, str) or not asked:
+        raise ValueError(f"clarify 缺 asked（要是非空字串）：{asked!r}")
+    candidates = clarify.get("candidates")
+    if candidates is None:
+        candidates = []
+    elif isinstance(candidates, (str, bytes, Mapping)) or not isinstance(candidates, Sequence):
+        raise TypeError("clarify 的 candidates 要是序列")
+    try:
+        # 同 tool_calls：驗證可轉 JSON，順便深拷貝
+        out: dict[str, Any] = json.loads(json.dumps({"asked": asked, "candidates": list(candidates)}))
+    except (TypeError, ValueError) as e:
+        raise TypeError(f"clarify 的 candidates 要能轉成 JSON：{e}") from e
+    _no_nul(out, "clarify ")
+    return out
+
+
+def _no_nul(value: Any, where: str) -> None:
+    """Postgres 的 jsonb 不收 NUL 字元，整筆紀錄會寫不進去；交出時就擋下。"""
+    if _has_nul(value):
+        raise ValueError(f"{where}含 NUL 字元（\\x00），紀錄寫不進去；請在交出前拿掉")
+
+
+def _has_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, Mapping):
+        return any(_has_nul(k) or _has_nul(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_has_nul(v) for v in value)
+    return False
 
 
 @contextmanager

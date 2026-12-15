@@ -593,3 +593,67 @@ async def test_plain_answer_on_table_without_decision_columns_needs_no_fallback(
         written = await store.add_answer(replace(_new(MEMBER_A, entry="web"), manifest_version="0123456789abcdef"))
     assert (written.entry, written.manifest_version) == ("web", "0123456789abcdef")
     assert not [r for r in caplog.records if "缺" in r.getMessage()]
+
+
+EVIDENCE = (
+    {"source": "row:1", "label": "第一筆"},
+    {"source": "repo:fake/demo#a.md@0000000", "label": "說明檔", "url": "https://example.test/a", "excerpt": "摘錄"},
+)
+CLARIFY = {"asked": "要查哪一個？", "candidates": ["甲", "乙"]}
+
+
+async def test_evidence_and_clarify_round_trip(store: PostgresRecordStore) -> None:
+    """依據照順序、追問原樣讀回；沒交是 None，交了空清單讀回空清單。"""
+    written = await store.add_answer(replace(_new(MEMBER_A), evidence=EVIDENCE, clarify=CLARIFY))
+    assert (await store.get_answer(written.answer_id)) == written
+    assert (written.evidence, written.clarify) == (EVIDENCE, CLARIFY)
+    plain = await store.get_answer((await store.add_answer(_new(MEMBER_A))).answer_id)
+    assert plain is not None and (plain.evidence, plain.clarify) == (None, None)
+    empty = await store.get_answer((await store.add_answer(replace(_new(MEMBER_A), evidence=()))).answer_id)
+    assert empty is not None and empty.evidence == ()
+
+
+async def test_setup_adds_evidence_columns_old_rows_null_and_append_only(scratch_db: str) -> None:
+    """驗收 3（資料表這端）：加欄位前建的表跑 setup 補上，舊列兩欄是 NULL；新欄一樣只增不改。"""
+    from psycopg import AsyncConnection, errors, sql
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(
+            sql.SQL(
+                "INSERT INTO {}.answers (answer_id, conversation_key, client_thread_id, agent, tenant_id, user_id,"
+                " actor_role, graph_version, prompt_version, turn_kind, question, answer, tool_calls, outcome)"
+                " VALUES ('old-1', 'demo:tenant-a:user-a:0123456789abcdef', 't', 'demo', 'tenant-a', 'user-a',"
+                " 'member', 'g', 'p', 'message', '舊問題', '舊回答', '[]', 'done')"
+            ).format(sql.Identifier(SCHEMA))
+        )
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, max_size=2) as store:
+        old = await store.get_answer("old-1")
+        assert old is not None and (old.evidence, old.clarify) == (None, None)
+        written = await store.add_answer(replace(_new(MEMBER_A), evidence=EVIDENCE, clarify=CLARIFY))
+        assert (await store.get_answer(written.answer_id)) == written
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        for statement in ("UPDATE {s}.answers SET evidence = NULL", "UPDATE {s}.answers SET clarify = NULL"):
+            with pytest.raises(errors.RaiseException, match="append-only"):
+                await conn.execute(statement.format(s=SCHEMA))
+
+
+async def test_missing_only_evidence_columns_keeps_decision(scratch_db: str) -> None:
+    """已補到 decision、還沒補依據與追問的舊表（setup=False）：只拿掉這兩欄，其餘照寫。"""
+    from psycopg import AsyncConnection
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(
+            f"ALTER TABLE {SCHEMA}.answers ADD COLUMN entry text, ADD COLUMN timing jsonb, ADD COLUMN version text,"
+            " ADD COLUMN interrupt_ids jsonb, ADD COLUMN decision jsonb"
+        )
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
+        written = await store.add_answer(
+            replace(_new(MEMBER_A, entry="web"), decision=DECISION, evidence=EVIDENCE, clarify=CLARIFY)
+        )
+        assert (written.entry, written.decision) == ("web", DECISION)
+        assert (written.evidence, written.clarify) == (None, None)
+        # 沒交依據與追問的回答不帶這兩欄，一次就寫進去
+        plain = await store.add_answer(_new(MEMBER_A))
+        assert plain.evidence is None

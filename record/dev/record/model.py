@@ -264,6 +264,10 @@ class NewAnswer:
     interrupt_ids: tuple[str, ...] = ()
     # 續答那一輪人的決定；不是續答是 None
     decision: Decision | None = None
+    # agent 交的依據清單，每項 `{source, label, url?, excerpt?}`；agent 沒交是 None（與交了空清單不同）
+    evidence: tuple[dict[str, Any], ...] | None = None
+    # 這一輪的追問 `{asked, candidates}`；沒有追問是 None
+    clarify: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -299,6 +303,8 @@ class Answer:
     manifest_version: str | None = None
     interrupt_ids: tuple[str, ...] = ()
     decision: Decision | None = None
+    evidence: tuple[dict[str, Any], ...] | None = None
+    clarify: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

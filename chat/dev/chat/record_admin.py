@@ -258,6 +258,9 @@ def _detail_wire(a: Answer) -> dict[str, Any]:
         # 這一輪停在的中斷卡片；續答那筆的 `decision.interruptId` 對得上同一段對話裡某筆的這一欄
         "interruptIds": list(a.interrupt_ids),
         "decision": _decision_wire(a.decision),
+        # agent 交的依據與追問（`submit_record_part`），原樣帶出；沒交或加欄位前的舊列是 null
+        "evidence": list(a.evidence) if a.evidence is not None else None,
+        "clarify": a.clarify,
     }
 
 
