@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-node-group
+dispatched_at: 2026-12-15T11:41:40
 ---
 # graphdoc：節點標注加選填的 group 欄（節點屬於哪一區）
 
@@ -56,3 +58,4 @@ authorized: 「應該記錄在 agent 代碼的標注上」「畫面只是呈現�
 5. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠
 
 ## 進度
+- 11:41 session-window：派出 backend-ak-node-group
