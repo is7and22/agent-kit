@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-turn-evidence
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-15T23:43:19
+closed_at: 2026-12-15T23:53:44
+closed_sha: fa1f7f5
 ---
 # 一輪結果的共同形狀：依據與追問
 
@@ -64,3 +66,4 @@ authorized: 「討論一個議題. pm agent 和 tp1999 問答. 都是 agent . �
 - 23:53 backend-ak-turn-evidence：完成實作。暫定：`evidence` 項目與 `clarify` 不收規定以外的鍵（之後要放寬是相容改動，收緊不是）；交了空清單存 `[]`、沒交存 null；含 NUL 字元的字串交出時就丟錯（Postgres jsonb 不收，否則整筆紀錄寫不進去）
 - 23:53 backend-ak-turn-evidence：驗收 1–3 由 `chat/tests/test_chat_record_evidence.py`、`record/tests/test_record_postgres.py`（新三條）、`tests/test_turn_evidence_end_to_end.py`（寫入後用管理端單筆讀回）覆蓋；突變檢查：合併改回覆蓋、拿掉缺 label 檢查，對應測試都轉紅。3.11、3.14 各 859 passed（本機起 Postgres 容器，0 skip）、mypy、lint-imports、pre-commit 綠
 - 23:53 backend-ak-turn-evidence：diff 審查：唯讀子代理，python-expert 本機不存在、載不到，改照一般 Python／psycopg3 實務與 repo 既有寫法。必修 1（分支落後 main、根 README 衝突）已修：rebase 到 origin/main、兩節都留，重跑全綠。可修已修：NUL 字元交出時擋下；README 補「excerpt 只放摘錄、核心不截斷」；測試 import 合併。不修：大小上限（要不要設、設多少屬規則，留協調決定）；直接建構 `NewAnswer` 不驗形狀（唯一寫入端已驗，與其他欄位一致）
+- 23:53 session-window：結案 backend-ak-turn-evidence @ fa1f7f5
