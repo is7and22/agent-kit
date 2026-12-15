@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-record-admin
+dispatched_at: 2026-12-15T15:22:54
 ---
 # 對話紀錄加入口與耗時摘要，並提供依 agent 列出、看單筆的管理端查詢
 
@@ -72,3 +74,4 @@ authorized: 「共用要抽象到 agent kit .照理這邊介面只是顯示 agen
 8. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠，併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 15:22 session-window：派出 backend-ak-record-admin
