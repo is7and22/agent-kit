@@ -159,9 +159,9 @@ label = "走哪個流程？"           # 必填
 | `STEP_FINISHED` | `stepName`；`metadata: {stepIndex, status, durationMs, modelCalls, inputTokens, outputTokens, errorCode?}` | 同上 |
 | `ACTIVITY_SNAPSHOT` | `activityType`（`step_input`／`step_result`）、`content: {stepName, stepIndex, data}` | 內容級只送 `metadata.emits` 有值的節點 |
 | `RUN_FINISHED` | `result: {status, outcome, totalMs, modelCalls, inputTokens, outputTokens, stepCount, version, answerId?, traceId?}` | `outcome` 是 `outcomes[].id` 之一，或是預設的終結種類 |
-| `RUN_ERROR` | `stepCount`、`version` | |
+| `RUN_ERROR` | `metadata: {stepCount, version, traceId?}` | |
 
-- `RUN_STARTED`、`STEP_STARTED`、`STEP_FINISHED` 的額外欄位放在事件的 `metadata`，不放事件本身，也沒有另外送 `CUSTOM`。JS 的 `@ag-ui/client`（`runAgent` 與 `connect`，CopilotKit Runtime 轉送時也用它）會剝掉事件上它認不得的欄位，沒有選項可關；`metadata` 是協定留給呼叫端的開放物件，轉送後還在。`metadata` 不用 `ag-ui` 這個鍵（協定保留）。`RUN_FINISHED` 的 `outcome` 欄在 AG-UI 已有固定型別（成功或中斷），所以摘要放在 `result`；`ACTIVITY_SNAPSHOT` 的欄位本來就在 `content` 裡。`RUN_ERROR` 的 `stepCount`、`version`、`traceId` 目前仍放在事件本身，經 JS client 後到不了瀏覽器
+- `RUN_STARTED`、`STEP_STARTED`、`STEP_FINISHED`、`RUN_ERROR` 的額外欄位放在事件的 `metadata`，不放事件本身，也沒有另外送 `CUSTOM`。JS 的 `@ag-ui/client`（`runAgent` 與 `connect`，CopilotKit Runtime 轉送時也用它）會剝掉事件上它認不得的欄位，沒有選項可關；`metadata` 是協定留給呼叫端的開放物件，轉送後還在。`metadata` 不用 `ag-ui` 這個鍵（協定保留）。`RUN_FINISHED` 的 `outcome` 欄在 AG-UI 已有固定型別（成功或中斷），所以摘要放在 `result`；`ACTIVITY_SNAPSHOT` 的欄位本來就在 `content` 裡
 - 事件不帶任何標籤文字，名稱一律由前端查 manifest
 - `stepIndex` 是這一輪的第幾步，從 1 起算；同一節點走兩次，兩步的 `stepIndex` 不同。只送 manifest 裡有的節點
 - `status`：`success`、`error`、`interrupted`、`cancelled`。`errorCode` 只放例外類別名，不帶內文與堆疊。節點丟例外或被中斷時，還沒結束的步驟在終結事件前一定會補上 `STEP_FINISHED`

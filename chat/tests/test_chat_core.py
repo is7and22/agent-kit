@@ -369,7 +369,7 @@ async def test_node_error_closes_step_with_code_then_run_error(tmp_path: Path) -
     agent = _agent(_Behaviour(fail=True))
     manifest = _manifest(tmp_path, agent)
     store = FakeStore()
-    sent = await _stream(_app(agent, manifest=manifest, recording=_recording(store)))
+    sent = await _stream(_app(agent, manifest=manifest, recording=_recording(store)), headers={"x-trace-id": "trace-1"})
     events = _as_js_client(sent)
 
     raw = json.dumps(events, ensure_ascii=False)
@@ -392,9 +392,9 @@ async def test_node_error_closes_step_with_code_then_run_error(tmp_path: Path) -
         "errorCode",
     }
     assert all(events.index(f) < len(events) - 1 for f in finished)  # 都在 RUN_ERROR 之前
-    # RUN_ERROR 的額外欄位不在本次搬移範圍：照舊放事件本身，看送出的原文
-    assert sent[-1]["stepCount"] == len(started)
-    assert sent[-1]["version"] == manifest.version
+    # RUN_ERROR 的額外欄位也只在 metadata：送出原文只有標準欄位，剝完後 metadata 帶齊
+    assert set(sent[-1]) == {"type", "message", "metadata"}
+    assert events[-1]["metadata"] == {"stepCount": len(started), "version": manifest.version, "traceId": "trace-1"}
     assert len(store.answers) == 1 and store.answers[0].outcome == "error"
 
 
@@ -559,8 +559,13 @@ async def test_invoke_is_not_mounted_by_default(tmp_path: Path) -> None:
 async def test_invoke_reports_errors_without_leaking(tmp_path: Path) -> None:
     agent = _agent(_Behaviour(fail=True))
     store = FakeStore()
-    result = await _invoke(_app(agent, manifest=_manifest(tmp_path, agent), recording=_recording(store), sync_endpoint=True))
+    manifest = _manifest(tmp_path, agent)
+    result = await _invoke(
+        _app(agent, manifest=manifest, recording=_recording(store), sync_endpoint=True), headers={"x-trace-id": "trace-1"}
+    )
     assert result["status"] == "error" and result["outcome"] == "error"
+    # 同步入口從 RUN_ERROR.metadata 讀回這三個值
+    assert (result["stepCount"] > 0, result["version"], result["traceId"]) == (True, manifest.version, "trace-1")
     assert SECRET not in json.dumps(result, ensure_ascii=False)
     assert len(store.answers) == 1
 

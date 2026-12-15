@@ -14,9 +14,9 @@
 | `ACTIVITY_SNAPSHOT` | 依分級送；`activityType` 是 `step_input` 或 `step_result`，`content` 是 `{stepName, stepIndex, data}` |
 | 文字、工具呼叫、`CUSTOM` | 同 `to_agui_events` |
 | `RUN_FINISHED` | `outcome` 照 AG-UI（成功或中斷）；`result` 是 `{status, outcome, totalMs, modelCalls, inputTokens, outputTokens, stepCount, version?, answerId?, traceId?}` |
-| `RUN_ERROR` | 多帶 `stepCount`、`version?` |
+| `RUN_ERROR` | `metadata` 是 `{stepCount, version?, traceId?}` |
 
-STEP 與 `RUN_STARTED` 的其餘欄位放各事件的 `metadata`，不放事件本身：JS 的 `@ag-ui/client` 會剝掉
+STEP、`RUN_STARTED`、`RUN_ERROR` 的其餘欄位放各事件的 `metadata`，不放事件本身：JS 的 `@ag-ui/client` 會剝掉
 事件上它認不得的欄位，`metadata` 是協定留給呼叫端的開放物件，轉送後還在（`ag-ui` 這個鍵保留給協定，
 不用）。`RUN_FINISHED` 的 AG-UI `outcome` 欄已有固定型別，所以摘要放 `result`。事件一律不帶中文標籤，標籤由前端查 manifest。
 
@@ -490,12 +490,14 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
             answer_id = await write(declared or "error", pending)
             if answer_id is not None:
                 yield CustomEvent(name=ANSWER_RECORDED_EVENT, value={"answerId": answer_id})
-            update: dict[str, Any] = {"stepCount": steps.count}
-            if version is not None:
-                update["version"] = version
-            if turn.recording is not None and turn.recording.trace_id:
-                update["traceId"] = turn.recording.trace_id
-            yield event.model_copy(update=update) if rich else event
+            if rich:
+                meta: dict[str, Any] = {**(event.metadata or {}), "stepCount": steps.count}
+                if version is not None:
+                    meta["version"] = version
+                if turn.recording is not None and turn.recording.trace_id:
+                    meta["traceId"] = turn.recording.trace_id
+                event = event.model_copy(update={"metadata": meta})
+            yield event
 
     with collect_pending_signals() as pending, collect_record_part() as part:
         try:
@@ -601,9 +603,10 @@ async def collect_turn(events: AsyncIterator[BaseEvent]) -> TurnResult:
                 interrupts = [i.model_dump(mode="json", by_alias=True, exclude_none=True) for i in event.outcome.interrupts]
         elif isinstance(event, RunErrorEvent):
             status, error = "error", event.message
-            step_count = int(getattr(event, "stepCount", 0) or 0)
-            version = getattr(event, "version", version)
-            result = {"traceId": getattr(event, "traceId", None)}
+            meta = event.metadata or {}
+            step_count = int(meta.get("stepCount", 0) or 0)
+            version = meta.get("version", version)
+            result = {"traceId": meta.get("traceId")}
     return TurnResult(
         text="".join(texts),
         status=status,

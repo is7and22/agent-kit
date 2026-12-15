@@ -68,3 +68,8 @@ authorized: 「如果可以取得全部步驟.前端的選擇就很大了」「�
   - 暫定：驗收 3 寫「MCP 進度照舊帶耗時」，但 MCP 進度訊息原本只有 `<stepName> <status>`，從沒帶過耗時。照原格式保住 status，沒加耗時（加了會改掉訊息格式）
   - diff 審查：開唯讀子代理，`python-expert` 本機載不到（已知），照一般 Python 實務審。必修 0。可修全修：`agui` docstring 改成 `RUN_STARTED.metadata.version`，README 註明 `RUN_ERROR` 的額外欄位還到不了前端。不修也行改了 2 條：測試註解寫明 `_as_js_client` 是近似，拆開 core 的長行
   - 待協調：`RUN_ERROR` 的 `stepCount`、`version`、`traceId` 一樣會被 JS client 剝掉。不在本單範圍所以沒搬，要搬的話另開單
+- 19:41 backend-ak-step-metadata：照協調 [決定] 做規則 3bis：`RUN_ERROR` 的額外欄位一併搬進 `metadata`
+- 19:43 backend-ak-step-metadata：3bis 完成。`RUN_ERROR` 的 `stepCount`、`version`、`traceId` 改放 `metadata`，`collect_turn` 改從 metadata 讀；兩份 README 與 docstring 跟著改，manifest README 裡「RUN_ERROR 還到不了」那句刪掉
+  - 會紅：只還原 core，錯誤流程那支紅（送出原文只能有 `type`、`message`、`metadata`；剝完後 metadata 要帶齊三個值）。同步入口另驗從 metadata 讀回 `stepCount`、`version`、`traceId`
+  - 3.11、3.14 各 752 passed；lint-imports、mypy、pre-commit 綠
+  - diff 審查：開唯讀子代理，照一般 Python 實務審（`python-expert` 本機載不到）。必修 0，可修 0。不修也行 2 條沒改：同步測試的 stepCount 只驗大於 0（同步回應拿不到步驟清單，精確值已由串流那支驗）；`version` 可不可選在兩份文件寫得不一樣，這是原本就有的，不在本單範圍

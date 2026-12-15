@@ -525,7 +525,7 @@ def build_copilot_router(
     執行核心的選用參數（都不給時事件與以前逐字相同）：
 
     - `manifest`：主 agent 的宣告（`dev.manifest.Manifest`）；多掛的 agent 放在 `AguiAgent.manifest`。
-      給了才送 STEP 事件、`RUN_STARTED.metadata.version`、`RUN_FINISHED.result` 與 `RUN_ERROR.stepCount`
+      給了才送 STEP 事件、`RUN_STARTED.metadata.version`、`RUN_FINISHED.result` 與 `RUN_ERROR.metadata.stepCount`
     - `recording`：`dev.chat.core.RecordingConfig`，每一輪由核心寫一筆回答（含 version）。取代
       `record_turns`；兩個都接時核心拆掉 `record_turns` 那層，只寫一筆
     - `entry_of(request)`：這一輪從哪個入口來（例：讀請求標頭），記進紀錄、交給 `detail_of`；
