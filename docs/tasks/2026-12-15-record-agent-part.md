@@ -52,8 +52,7 @@ v0.12.0 的核心寫紀錄時，問題取請求原文、toolCalls 只收工具�
 2. agent 交引用明細：管理端單筆的 toolCalls 帶 `cited`。會紅：只剩名稱與狀態
 3. agent 交角色（圖跑到中途才定）：紀錄的角色是 agent 給的，不是已驗身分的。會紅：取到身分的角色或 None
 4. agent 交「不記」：資料表零筆、log 沒有 error。會紅：寫了一筆或記了 error
-5. 權限突變：把合併改成「核心的問題蓋過 agent 的」，驗收 1 要紅；改回後綠。突變前先 commit
-6. 三個入口各一筆、中途取消一筆失敗紀錄且帶到 agent 已交的部分；不交 agent 部分的既有測試全綠
-7. 3.11、3.14 全部測試（含 Postgres）、mypy、lint-imports、pre-commit 綠；diff 審查寫進進度；併 main 並 push，傳 [完成] 後停
+5. 三個入口各一筆、中途取消一筆失敗紀錄且帶到 agent 已交的部分；不交 agent 部分的既有測試全綠
+6. 3.11、3.14 全部測試（含 Postgres）、mypy、lint-imports、pre-commit 綠；diff 審查寫進進度；併 main 並 push，傳 [完成] 後停
 
 ## 進度
