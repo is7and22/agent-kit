@@ -216,20 +216,26 @@ async def decide(state):                    # 中間：跑到這裡才知道的�
 
 async def answer(state):                    # 最後：引用了哪幾筆
     submit_record_part(tool_calls=[{"name": "cite", "status": "done", "cited": ids}])
+
+async def clarify(state):                   # 以 interrupt 結束的一輪：回答是卡片上那句話
+    submit_record_part(answer=card_text)
+    interrupt({"type": "ask", "text": card_text})
 ```
 
 | 參數 | 不交時用 |
 |---|---|
 | `question` | 請求原文（續答是決定的 JSON） |
+| `answer` | 核心從 text 事件收的文字（以 interrupt 結束的一輪通常是空字串） |
 | `tool_calls` | 核心從工具事件收的 `{name, status}` |
 | `role` | 已驗身分的角色（`role_of`） |
 | `record=False` | 照常寫 |
 
 - 可以分幾次、在不同節點交；同一欄位以最後一次為準，沒交的不動。合併時 agent 交的蓋過核心的，`tool_calls` 交了就整份取代
 - 核心在整輪跑完才讀（終結事件、例外、取消），最後一個節點交的也算得到。中途失敗或取消照常寫一筆失敗紀錄，帶上已經交的部分
+- 以 interrupt 結束的一輪，回答欄只有 agent 知道（例：卡片上那句話）：在 `interrupt()` 前交 `answer`，進中斷那一筆。暫存一輪一個，續答那一輪交的只進續答那一筆
 - 交了 `record=False` 的那一輪一筆都不寫（失敗紀錄也不寫），也不記 error log
 - 交了 `question` 時原文不寫進紀錄的任何欄位，紀錄這邊的 log 本來就不帶問題
-- 值不合法（`tool_calls` 轉不成 JSON、`role` 空字串）當場丟 `TypeError`／`ValueError`；沒接紀錄時交了不會出錯，直接丟掉
+- 值不合法（`question`、`answer` 不是字串，`tool_calls` 轉不成 JSON、`role` 空字串）當場丟 `TypeError`／`ValueError`；沒接紀錄時交了不會出錯，直接丟掉
 - 都不交時紀錄與以前相同
 
 為什麼用 contextvars（同 `emit_flywheel_signal`）而不用其他形狀：graph 的 state 欄位要每個項目的 state 都加同名欄位，自己實作 `ChatAgent` 的也沒有 state 可讀；`CUSTOM` 事件會原樣送到前端，遮蔽前後的問題與引用明細都不該出去；給 `RecordingConfig` 一個回呼只拿得到請求與身分，拿不到節點跑出來的東西，而且 MCP 入口沒有 `RecordingConfig`。三個入口都經 `run_turn`，暫存在那裡開，走的是同一條路。

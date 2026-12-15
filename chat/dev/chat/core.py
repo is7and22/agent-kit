@@ -43,7 +43,7 @@ agent 送 `{"event": "outcome", "data": {"id": "<結果種類>"}}` 宣告這一�
 
 ## agent 交的紀錄部分
 
-節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、工具呼叫明細、角色、這一輪記不記。
+節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、回答、工具呼叫明細、角色、這一輪記不記。
 暫存在這裡開（三個入口同一條路），整輪跑完寫紀錄時合併，同一欄位以 agent 交的為準。
 """
 

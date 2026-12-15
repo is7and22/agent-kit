@@ -75,6 +75,10 @@ pre-commit run --all-files
 
 ## 相容性變更
 
+### 下一版：`submit_record_part` 多一個選填的 `answer`
+
+只加帶預設值的參數，既有呼叫照常；不交 `answer` 時回答欄照 v0.13.1（只收 text 事件）。以 interrupt 結束的一輪要在回答欄存卡片上那句話時，節點在 `interrupt()` 前交 `answer`。
+
 ### 下一版：agent 交紀錄的一部分（`dev.chat.record_part`）、人的決定進紀錄
 
 `answers` 多兩欄 `interrupt_ids`、`decision`（jsonb）：`setup()` 會補；`setup=False` 的環境要由 migration 帳號跑一次 `setup()`，沒補之前回答照寫、只是不帶這兩欄。管理端單筆多 `interruptIds`、`decision`。`NewAnswer`、`Answer` 多的兩個欄位都帶預設值。

@@ -16,9 +16,14 @@
             submit_record_part(record=False)         # 這一輪不留紀錄
         submit_record_part(role=decided_role(state)) # 跑到這裡才知道的角色
 
+    async def clarify(state):
+        submit_record_part(answer=CARD_TEXT)         # 以 interrupt 結束的一輪：回答是卡片上那句話
+        interrupt({"type": "ask", "text": CARD_TEXT})
+
 | 參數 | 不交時用 |
 |---|---|
 | `question` | 請求原文（續答是決定的 JSON） |
+| `answer` | 核心從 text 事件收的文字（以 interrupt 結束的一輪通常是空字串） |
 | `tool_calls` | 核心從工具事件收的 `{name, status}` |
 | `role` | 已驗身分的角色（`role_of`） |
 | `record=False` | 照常寫 |
@@ -29,6 +34,8 @@
 - 合併時 agent 交的蓋過核心的。`tool_calls` 交了就整份取代核心收的，不逐筆合併
 - 核心在整輪跑完（終結事件、例外、取消）才讀，所以最後一個節點交的也算得到。中途失敗或取消
   的那一輪照常寫一筆失敗紀錄，帶上失敗前已經交的部分
+- 以 interrupt 結束的一輪也在那時寫：在 `interrupt()` 前交的 `answer` 進中斷那一筆。暫存一輪一個，
+  續答那一輪交的只進續答那一筆，蓋不到中斷那一筆
 - 交了 `record=False` 的那一輪一筆都不寫（失敗紀錄也不寫），也不記 error log
 - 沒有接紀錄時呼叫不會出錯，交的東西直接丟掉（記 debug log）
 - 核心與 `record_turns` 都接時，核心只拆得掉直接包在外面的那一層 `record_turns`。中間又包了別的
@@ -66,6 +73,7 @@ class RecordPart:
     """agent 交出的那一部分。`None` 代表沒交，用核心的值。"""
 
     question: str | None = None
+    answer: str | None = None
     tool_calls: tuple[dict[str, Any], ...] | None = None
     role: str | None = None
     record: bool | None = None
@@ -101,6 +109,7 @@ _BUCKET: ContextVar[RecordPartBucket | None] = ContextVar("dev_chat_record_part"
 def submit_record_part(
     *,
     question: str | None = None,
+    answer: str | None = None,
     tool_calls: Sequence[Mapping[str, Any]] | None = None,
     role: str | None = None,
     record: bool | None = None,
@@ -112,6 +121,8 @@ def submit_record_part(
     """
     if question is not None and not isinstance(question, str):
         raise TypeError(f"question 要是字串：{type(question).__name__}")
+    if answer is not None and not isinstance(answer, str):
+        raise TypeError(f"answer 要是字串：{type(answer).__name__}")
     if role is not None and (not isinstance(role, str) or not role):
         raise ValueError(f"role 要是非空字串：{role!r}")
     if record is not None and not isinstance(record, bool):
@@ -125,7 +136,7 @@ def submit_record_part(
     if bucket is None:
         logger.debug("[record] 沒有接紀錄，agent 交的紀錄部分丟掉")
         return
-    bucket.add(RecordPart(question=question, tool_calls=calls, role=role, record=record))
+    bucket.add(RecordPart(question=question, answer=answer, tool_calls=calls, role=role, record=record))
 
 
 def _tool_call(call: Mapping[str, Any]) -> dict[str, Any]:

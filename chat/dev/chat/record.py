@@ -56,8 +56,8 @@
 
 ## agent 交的那一部分
 
-節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、工具呼叫明細、角色、這一輪
-記不記；寫回答時合併，同一欄位以 agent 交的為準。交了 `record=False` 的那一輪一筆都不寫，
+節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、回答、工具呼叫明細、角色、
+這一輪記不記；寫回答時合併，同一欄位以 agent 交的為準。交了 `record=False` 的那一輪一筆都不寫，
 也不記 error。見 `dev.chat.record_part`。
 """
 
@@ -330,7 +330,7 @@ async def write_turn(
                 trace_id=turn.trace_id,
                 turn_kind=turn.turn_kind,
                 question=turn.question if part.question is None else part.question,
-                answer="".join(texts),
+                answer="".join(texts) if part.answer is None else part.answer,
                 tool_calls=tuple(tools) if part.tool_calls is None else part.tool_calls,
                 outcome=outcome,
                 entry=turn.entry,

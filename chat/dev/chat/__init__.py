@@ -30,7 +30,7 @@ intent／flow 名稱都不屬於這裡，只能由組裝處以參數傳進來。
   每輪攔截、表單逃生、客戶端工具確認閘門、客戶端畫面狀態與工具
 - `record`、`record_admin`、`turn_timing`：每一輪寫對話紀錄、使用者的回饋與查詢端點、管理端讀紀錄端點、
   每一輪的節點耗時與模型用量
-- `record_part`：agent 交給紀錄的那一部分（遮蔽後的問題、工具呼叫明細、角色、記不記）
+- `record_part`：agent 交給紀錄的那一部分（遮蔽後的問題、回答、工具呼叫明細、角色、記不記）
 - `declare`：節點宣告（`@implements`、`@domain_tool`、`@text_reply_node`、`@llm_reply_node`）
 """
 
