@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-open-exit
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-15T23:28:08
+---
 # Routing 的開放出口做成共用元件
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -50,3 +58,4 @@ authorized: 「分流後面加一個開放的出口  這感覺可以當作一個
 4. 舊 manifest（沒有新欄位）照樣通過 schema；3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 23:28 session-window：派出 backend-ak-open-exit
