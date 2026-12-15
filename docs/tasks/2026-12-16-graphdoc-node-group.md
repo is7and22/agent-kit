@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-node-group
 dispatched_at: 2026-12-15T11:41:40
+closed_at: 2026-12-15T11:46:50
+closed_sha: d29f925
 ---
 # graphdoc：節點標注加選填的 group 欄（節點屬於哪一區）
 
@@ -65,3 +67,4 @@ authorized: 「應該記錄在 agent 代碼的標注上」「畫面只是呈現�
 - 11:46 backend-ak-node-group：暫定：版本號不升。各子套件 pyproject 一直是 0.1.0，repo 版本只靠 tag，也沒有 CHANGELOG；tag 由協調打
 - 11:46 backend-ak-node-group：驗證：Python 3.11、3.14 皆 635 passed／30 skipped；lint-imports、mypy、pre-commit --all-files 綠。會紅：拿掉 cli 的 group 檢查，`test_missing_group_turns_check_red_and_names_the_node` 紅。--check 輸出：`節點沒有寫區（node_labels.toml 有節點寫了 group，每個圖節點都要寫）：request:ask_missing`，結束碼 1
 - 11:46 backend-ak-node-group：diff 審查：風險低，依規定不開審查子代理；python-expert skill 這台載不到（skills 與 plugins 都找不到），照現有程式風格寫
+- 11:46 session-window：結案 backend-ak-node-group @ d29f925
