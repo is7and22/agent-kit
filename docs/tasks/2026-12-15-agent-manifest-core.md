@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-manifest
+dispatched_at: 2026-12-15T17:29:29
 ---
 # agent 宣告（manifest）的規範與端點，同步、串流、MCP 三種入口共用同一份執行核心
 
@@ -101,3 +103,4 @@ authorized: 「要.這部分幾乎是一個新的定義. 是不是要定義類�
 11. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠，併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 17:29 session-window：派出 backend-ak-manifest
