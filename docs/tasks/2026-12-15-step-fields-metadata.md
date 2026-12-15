@@ -29,6 +29,7 @@ authorized: 「如果可以取得全部步驟.前端的選擇就很大了」「�
 2. `STEP_FINISHED.metadata`：狀態、耗時、模型呼叫次數、輸入與輸出 token、錯誤代碼
 3. `RUN_STARTED.metadata`：`version`
 4. 欄位名與值照 v0.12.0（camelCase），只搬位置；事件本身不再放這些欄位（會被剝掉，留著是兩處同值）
+3bis. `RUN_ERROR` 的 `stepCount`、`version`、`traceId` 同樣搬進 `metadata`（協調 [決定] 追加，同一類缺陷）
 5. `metadata` 不用 `ag-ui` 這個鍵
 6. `RUN_FINISHED.result`、`ACTIVITY_SNAPSHOT` 不動
 7. README 改掉「額外欄位直接放在事件本身…原樣送出」那段，寫明 client 會剝、改放 metadata 的理由
@@ -54,7 +55,8 @@ authorized: 「如果可以取得全部步驟.前端的選擇就很大了」「�
 
 1. 序列化後的 `STEP_FINISHED` 只有標準欄位與 `metadata`，`metadata` 帶齊規則 2 的值。會紅：值還在事件本身或缺項
 2. `RUN_STARTED.metadata.version` 等於 manifest 的 `version`。會紅：取不到
-3. MCP 進度訊息照舊帶耗時。會紅：只改送出端
+3. MCP 進度訊息照舊帶狀態（原本就不帶耗時，協調更正）。會紅：只改送出端
+3bis. 序列化後的 `RUN_ERROR` 照 JS client 規則剝完，`metadata` 仍帶 stepCount、version、traceId。會紅：值還在事件本身
 4. 不給 manifest 時事件與以前逐字相同；3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
