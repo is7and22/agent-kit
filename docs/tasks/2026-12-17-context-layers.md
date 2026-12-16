@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-context-layers
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-16T13:41:22
+closed_at: 2026-12-16T14:02:48
+closed_sha: a68d206
 ---
 # 上下文管理分兩層：外層的對話摘要與整段上限、子圖內只改送出內容的裁剪
 
@@ -66,3 +68,4 @@ v0.19.0 的子圖裡，摘要刪掉的前文只刪在子圖、外層存的對話
 - 13:58 backend-ak-context-layers：暫定：`ThreadHistoryReader` 不把摘要訊息（LangChain 以使用者訊息身分存）送給前端（不濾的話重開對話會看到一則英文摘要掛在使用者名下）；整段上限以「一次 run」為一輪，agent 主動開場也算（前端每次進頁 `run({})` 會耗一輪，要不要排除請協調定）；manifest 的 `domain_lines` 改成非技術層節點有結果時標籤照出、結果接後面（子圖的模型節點記 `context_trimmed` 時不蓋掉標籤）；撞整段上限的領域句沿用 `limit_reached` 那句「查到上限，用手上的資料回答」
 - 13:58 backend-ak-context-layers：diff 審查：唯讀子代理（python-expert 載不到，同上）。必修 2 條已修：(1) 原測試抓不到「新問題被一起摘掉」，補前端工具結果回來那一輪的測試，切點改壞時會紅；(2) 子圖裁剪每次模型呼叫都記一次、且蓋掉模型節點標籤，改成一輪只記一次、標籤照出。可修已修：整段上限的路由不必宣告（進 `ROUTE_LABELS`）、README 寫明任何換掉送出內容的修改都記 `context_trimmed`、摘要門檻只算這一輪之前。留著的：agent 主動開場也算一輪（見暫定）；resume 不計數靠 LangGraph 不從 START 重跑，沒另寫測試。範圍外（既有問題，建議另開單）：舊的前端工具呼叫每一輪都會再送一次 `client_tool_call`，`_stream` 的去重只在同一次 stream 內有效
 - 14:01 backend-ak-context-layers：照協調裁定改：(1) 整段上限只算使用者送出的提問，沒有使用者訊息的 run（進頁開場、前端工具帶結果回來、resume）不計數也不擋；路由改讀這一輪寫的 `thread_limit_hit`（`ChatState`／`ChatAgentState` 加欄位），補「進頁開場 3 次再問 3 題」測試，改回全部計數時會紅；(2) 整段上限的結果種類另立 `thread_limit_reached`（領域層「這段對話已到上限」），outcome 仍記 `limit_reached`，紀錄看 effect 分得出是哪個上限；`test_chat_react_loop.py::test_effect_ids_match_the_manifest_texts` 是 id 同步守衛，跟著補上新 id；(3) README 加「重新載入時，摘要之前的訊息不會回到畫面」。3.11、3.14 全套 894 passed、mypy、lint-imports、pre-commit 綠
+- 14:02 session-window：結案 backend-ak-context-layers @ a68d206
