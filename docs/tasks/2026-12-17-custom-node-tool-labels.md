@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-custom-tool-labels
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-16T16:44:40
+---
 # 自寫節點的工具也能宣告標籤與對象參數
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -44,3 +52,4 @@ v0.21.0 起自寫節點用 `areport_tool_call(name, args)` 回報工具，但 ta
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 16:44 session-window：派出 backend-ak-custom-tool-labels
