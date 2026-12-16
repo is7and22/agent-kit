@@ -47,6 +47,7 @@ from loguru import logger
 from dev.chat.client_tools import answered_tool_call_ids, client_tool_names
 from dev.chat.confirm_gate import (
     CONFIRM_GATE_NODE,
+    client_calls_of,
     confirm_card_payload,
     needs_confirm,
     pending_confirmations,
@@ -160,6 +161,36 @@ def _has_client_tool_call(data: dict, client_names: set) -> bool:
             if name in client_names:
                 return True
     return False
+
+
+def _client_calls_sent_before(
+    snapshot: StateSnapshot, client_names: set, without_confirm: Iterable[str] | None,
+) -> set[str]:
+    """這一輪開始之前已經送給用戶端的呼叫 id。
+
+    主要來源是 state 的 `sent_client_tool_call_ids`（`_stream` 在一輪跑完時寫）。
+
+    **暫停在 interrupt 的那一輪寫不進去**（見 `IntentRouter._record_sent_client_calls`），
+    所以 checkpoint 停在暫停中時另外補：最後一則 AIMessage 裡免確認、或暫停前就已確認
+    的用戶端呼叫，在暫停那一輪已經照發送規則送出了。確認閘門續跑時會把同一則
+    AIMessage 原樣回傳，不補的話那些呼叫會再送一次。這裡用的是發送那一支的同一套
+    判準（`needs_confirm` 與已確認 id），不是看位置猜。
+    """
+    values = snapshot.values or {}
+    sent = set(values.get("sent_client_tool_call_ids") or [])
+    if snapshot.next and client_names:
+        confirmed = set(values.get("confirmed_client_tool_call_ids") or [])
+        last_ai = next(
+            (m for m in reversed(values.get("messages") or [])
+             if m.__class__.__name__ == "AIMessage"),
+            None,
+        )
+        if last_ai is not None:
+            sent |= {
+                c["id"] for c in client_calls_of(last_ai, client_names)
+                if c["id"] and (not needs_confirm(c["name"], without_confirm) or c["id"] in confirmed)
+            }
+    return sent
 
 
 def _leaf_interrupt_ids(state: StateSnapshot) -> list[str]:
@@ -1027,6 +1058,30 @@ class IntentRouter:
             )
         return task.interrupts[0].value
 
+    async def _record_sent_client_calls(
+        self, config: RunnableConfig, start_values: dict, sent: list[str],
+    ) -> None:
+        """把送出過的用戶端工具呼叫 id 併進 state 的送出紀錄。只在圖跑完時呼叫；沒有新的就不寫。
+
+        `sent` 除了這一輪送出的，還包含從暫停中的 checkpoint 推回來的那些：它們也要
+        寫進紀錄，否則下一輪 checkpoint 不再是暫停狀態，就推不回來了。
+
+        **暫停在 interrupt 時不能寫**：`aupdate_state` 會產生新的 checkpoint，暫停中那個
+        task 的 interrupt 跟著消失，`pending_interrupts` 收不到 id、續跑對不上卡片。
+        暫停那一輪送出的呼叫改由 `_client_calls_sent_before` 從 checkpoint 推回來。
+
+        `as_node` 指定確認閘門：它只有一條固定邊到 END，寫完之後 `next` 一定是空的。
+        不指定的話 LangGraph 取最後寫入的節點，若是 flow，會重算 `route_after_flow`。
+        """
+        before = list(start_values.get("sent_client_tool_call_ids") or [])
+        added = [cid for cid in dict.fromkeys(sent) if cid not in set(before)]
+        if not added:
+            return
+        merged = before + added
+        await self._get_graph().aupdate_state(
+            config, {"sent_client_tool_call_ids": merged}, as_node=CONFIRM_GATE_NODE,
+        )
+
     async def _stream(
         self,
         stream_input: Any,
@@ -1060,20 +1115,27 @@ class IntentRouter:
         # checkpoint 取**：使用者在確認卡片按確認之後，被壓住的呼叫正是在 resume 這一輪
         # 才發出去。空集合不會報錯，只會讓發送分支整個被跳過：按了確認、畫面上什麼都
         # 沒發生。從 checkpoint 取也比較對：該用的是那個呼叫產生當時宣告的工具。
+        start_snapshot = await self._get_graph().aget_state(config)
+        start_values = start_snapshot.values or {}
         if isinstance(stream_input, dict):
             client_names = client_tool_names(stream_input.get("client_tools"))
         else:
-            resumed_state = await self._get_graph().aget_state(config)
-            client_names = client_tool_names(
-                (resumed_state.values or {}).get("client_tools")
-            )
-        # 這一輪已經送出的用戶端工具呼叫 id：**一個呼叫只能送一次**。
+            client_names = client_tool_names(start_values.get("client_tools"))
+        # 已經送出的用戶端工具呼叫 id：**一個呼叫在一段對話裡只能送一次**。
         #
-        # `on_chain_end` 每一層都會發一次：巢狀 subgraph 的同一批 messages 會在內層
-        # 節點、subgraph、flow、父圖各觸發一次，每次的 output 都有那則帶 tool_calls 的
+        # 同一輪內：`on_chain_end` 每一層都會發一次，巢狀 subgraph 的同一批 messages 會在
+        # 內層節點、subgraph、flow、父圖各觸發一次，每次的 output 都有那則帶 tool_calls 的
         # AIMessage。不去重的話同一個 `toolCallId` 的 TOOL_CALL_START/ARGS/END 會重複
         # 好幾次。用 id 去重而不是猜哪一層才算「真的」：不管發幾次，一個呼叫就是一個。
-        sent_client_calls: set[str] = set()
+        #
+        # 跨輪：flow 的輸出帶著整段對話的 messages，上一輪送過的呼叫這一輪又會出現。
+        # 所以從 state 的送出紀錄開始，見 `_client_calls_sent_before`。
+        sent_before = _client_calls_sent_before(
+            start_snapshot, client_names, self._client_tools_without_confirm,
+        )
+        sent_client_calls: set[str] = set(sent_before)
+        # 這一輪新送出的 id，一輪結束時併進 state 的送出紀錄
+        newly_sent: list[str] = []
         text_emitted = False
 
         # Heartbeat：graph 放進獨立的 producer task，把事件塞進 queue；消費端用
@@ -1208,6 +1270,8 @@ class IntentRouter:
                     confirmed_ids = set(
                         output.get("confirmed_client_tool_call_ids") or []
                     ) if isinstance(output, dict) else set()
+                    # 已經有結果的呼叫不送：前端帶結果回來的那一輪，原呼叫就在同一批 messages 裡
+                    answered = answered_tool_call_ids(messages)
                     for msg in messages:
                         if msg.__class__.__name__ != "AIMessage":
                             continue
@@ -1220,7 +1284,7 @@ class IntentRouter:
                             # 去重的鍵：有 id 用 id，沒有就用（名字＋參數）。沒有 id 的呼叫
                             # 理論上不該出現，但出現時不能讓它繞過去重。
                             dedup_key = cid or f"{cname}:{json.dumps(cargs or {}, sort_keys=True, ensure_ascii=False)}"
-                            if dedup_key in sent_client_calls:
+                            if dedup_key in sent_client_calls or cid in answered:
                                 continue
                             # **寫入類工具沒有確認就不發**：這是路由擋不住的那一半（見
                             # `dev.chat.confirm_gate`）。壓住不是「發過了」，所以不加進
@@ -1229,6 +1293,8 @@ class IntentRouter:
                                     and cid not in confirmed_ids):
                                 continue
                             sent_client_calls.add(dedup_key)
+                            if cid:
+                                newly_sent.append(cid)
                             # 這一輪會在這之後結束，沒有文字是正常的，所以不設 `text_emitted`。
                             yield {
                                 "event": "client_tool_call",
@@ -1272,6 +1338,9 @@ class IntentRouter:
                 }
                 logger.info(f"[IntentRouter:stream] interrupted | thread={thread_id}")
             else:
+                await self._record_sent_client_calls(
+                    config, start_values, sorted(sent_before) + newly_sent,
+                )
                 # 整輪都沒送出內容時不做保底回覆：aget_state 會撈到歷史 AIMessage，
                 # 造成上一輪的殘影。
                 if not text_emitted:

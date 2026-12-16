@@ -79,6 +79,12 @@ class ChatState(TypedDict):
     # 可能只同意其中一個。布林擋不住「確認了 A 而 B 也跟著過去」。
     confirmed_client_tool_call_ids: list | None
 
+    # 已經送給用戶端的用戶端工具呼叫 id，跨輪保留：**一個呼叫在一段對話裡最多送一次**。
+    #
+    # flow 的 `on_chain_end` 輸出帶著整段對話的 messages，上一輪送過的呼叫下一輪又會
+    # 出現在裡面。只由 `IntentRouter._stream` 在一輪結束時寫入，節點不讀也不寫。
+    sent_client_tool_call_ids: list | None
+
     # 整段對話問過幾題（`dev.chat.thread_context.ThreadTurnLimit`）。放外層 state：子圖的 state 每輪從頭算
     thread_turns: int | None
     # 這一輪撞到整段上限沒有。上限節點每輪都寫，路由只看這一輪的值

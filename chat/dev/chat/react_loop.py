@@ -167,6 +167,7 @@ class ChatAgentState(AgentState):
     client_context: NotRequired[list | None]
     client_tools: NotRequired[list | None]
     confirmed_client_tool_call_ids: NotRequired[list | None]
+    sent_client_tool_call_ids: NotRequired[list | None]
     thread_turns: NotRequired[int | None]
     thread_limit_hit: NotRequired[bool | None]
 
