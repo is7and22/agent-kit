@@ -53,3 +53,7 @@ TurnTimingCollector 只在節點 inputs 是 tool_call 清單時記 tool_calls（
 
 ## 進度
 - 16:28 session-window：派出 backend-ak-node-tool-calls
+- 16:32 backend-ak-node-tool-calls：完成。機制兩條都做：`on_tool_start` 沿 run 父子關係歸給最近的節點（自寫節點裡的 LangChain tool）；`report_tool_call`／`areport_tool_call`（custom event `kit_tool_called`）給不經 LangChain tool 的呼叫。create_agent tools 節點照 inputs 記過的不重記。包住子圖的外層節點自己有工具呼叫時也列出（不然那筆會不見）
+- 16:32 backend-ak-node-tool-calls：驗收 1、2 在 `chat/tests/test_chat_turn_timing_tool_calls.py`（含子圖內平行節點、tools 節點不重記）。會紅確認：換回舊實作紅 5 條；歸屬改成「最後開始的節點」紅 2 條平行測試。驗收 3 寫在 `chat/README.md` 耗時摘要那段
+- 16:32 backend-ak-node-tool-calls：3.11 與 3.14 全套 898 passed、lint-imports、mypy、pre-commit 綠
+- 16:32 backend-ak-node-tool-calls：diff 審查：低風險單，不開審查子代理。python-expert skill 在這個 session 載不到（Skill 工具回 Unknown skill），照既有程式風格寫

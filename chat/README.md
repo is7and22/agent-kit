@@ -332,6 +332,21 @@ app.include_router(
 - 寫入失敗不中斷對話，只記 error log、不送 `answer_recorded`。客戶端中途斷線的那一輪不寫
 - `entry_of(request)` 給了，每筆回答記入口；沒給或丟例外就是空
 - 每一輪另帶一個 `TurnTimingCollector`（`dev.chat.turn_timing`）進 graph 的 `callbacks`，接在原本的後面，在行程內收各節點耗時與模型呼叫的 token，寫回答時一起寫成耗時摘要。不事後向追蹤服務查：span 是批次送出的，一輪結束那一刻多半還沒到。節點是 run 名稱等於 `langgraph_node` 的那些；模型呼叫沿 `parent_run_id` 往上歸給最近的節點，子圖內的節點寫成 `外層/內層`。收集出錯時摘要留空，回答照寫。token 取模型回應的 `usage_metadata`，沒有再看 `llm_output["token_usage"]`；模型串流時不回用量的，token 就是 0
+- 每個節點的工具呼叫（`timing.nodes[].tool_calls`，`STEP_FINISHED.metadata.toolCalls` 同一份）有三個來源，名字與對象（標籤檔 `[tools]` 的 `target` 指的參數值）都記：
+  - create_agent 的 tools 節點：照節點收到的工具呼叫記，不必做什麼
+  - 自寫節點裡呼叫的 LangChain tool：收集器在工具開始時沿 run 的父子關係歸給最近的節點，不必做什麼。要把 `config` 傳給工具（`await tool.ainvoke(args, config)`，或節點簽名收 `config` 再往下傳），平行節點與子圖內節點才歸得對
+  - 不經 LangChain tool 的呼叫（例：自己的 client 打外部服務）：在節點裡回報，記到這個節點
+
+    ```python
+    from dev.chat.turn_timing import areport_tool_call, report_tool_call
+
+    async def read_item(state, config):
+        doc = await my_client.get(ref)                      # 自己的 client，收集器看不到
+        await areport_tool_call("get_item", {"ref": ref})  # 參數照工具宣告的對象參數名給
+        ...
+    ```
+
+    sync 節點用 `report_tool_call`。在圖外呼叫不做事、不丟例外。經 LangChain tool 的呼叫不要再回報，否則記兩筆。底下是 custom event `kit_tool_called`（`TOOL_CALLED_EVENT`），要在別的執行緒或沒帶 contextvar 的地方回報，把節點的 `config` 用 `config=` 傳進去
 
 `build_record_router` 的三條路徑都只碰呼叫者自己的資料：
 
