@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-chat-tests-audit
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-16T14:02:56
+closed_at: 2026-12-16T14:10:32
+closed_sha: e71924d
 ---
 # 盤點 chat 模組的測試：刪掉重疊的，覆蓋不能降
 
@@ -294,3 +296,4 @@ chat 的測試是 create_agent 換掉自寫迴圈之前一路累積的。逐支�
   - 例外收窄：非 JSON 工具輸出變 raw｜程式錯誤不吞｜cosine 同維照算｜維度不同丟錯
   - 對話歷史讀取器：建構子只收 checkpointer｜id 是 checkpointer 的｜工具與系統訊息不送｜form_slots 原樣｜沒 checkpoint 回空｜待回答中斷回出｜別的 pending write 不算中斷｜中斷通道名與 LangGraph 一致｜block content 轉文字｜pending write 太短不炸
   - 共用層 conformance（不併進單元測試）：echo agent 單獨跑得起來｜只載入 chat、contracts、prompts｜checkpointer 留歷史｜flow 名與節點同名不重送｜攔截器短路｜表單中途攔截器照跑｜預設不清 active_flow｜可選擇清掉｜第一個觸發的勝出｜不觸發的落回 flow｜攔截回覆以 text 事件送出
+- 14:10 session-window：結案 backend-ak-chat-tests-audit @ e71924d
