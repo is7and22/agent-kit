@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-evidence-version
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-16T13:25:22
+closed_at: 2026-12-16T13:31:18
+closed_sha: 7eb3f82
 ---
 # 依據帶版本，管理端看紀錄時標出「此後已改過」
 
@@ -75,3 +77,4 @@ authorized: 「共用要抽象到 agent kit」（2026-12-15，使用者對協調
   - 驗收 1–3：`chat/tests/test_chat_record_evidence_version.py`；真的 Postgres 寫入再讀回：`tests/test_evidence_version_end_to_end.py`
   - 驗收 4：3.14、3.11 各 906 passed（本機 Docker 起 Postgres，PG 測試有跑）；mypy、lint-imports（13 kept）、pre-commit 綠
   - diff 審查：低風險單，不開
+- 13:31 session-window：結案 backend-ak-evidence-version @ 7eb3f82
