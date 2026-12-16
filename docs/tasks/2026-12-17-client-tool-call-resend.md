@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-client-tool-resend
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-16T15:52:44
+closed_at: 2026-12-16T16:04:04
+closed_sha: 1e0d74a
 ---
 # 舊的前端工具呼叫每一輪都再送一次
 
@@ -59,3 +61,4 @@ authorized: 「確定要處理不需要我確認就直接派工」（2026-12-16�
   - 暫定：寫入送出紀錄失敗只記日誌，不讓已送完內容的一輪變成 error（理由：紀錄是輔助，有結果的呼叫仍由 ToolMessage 擋）
   - diff 審查：唯讀子代理；`python-expert` skill 在本機找不到，照一般 Python 正確性標準審。無必修。建議四項：寫入失敗包 try（已改）、沒有 id 的呼叫也進跨輪紀錄（已改，記去重鍵）、同 thread 並行會互蓋（註解記明，不支援並行）、flow 送出呼叫後又在 flow 內部 interrupt 時續跑會重送（repo 內無此拓撲，舊實作同樣重送，docstring 記明前提）
   - 已知限制：上一條最後一項；若要涵蓋需 flow 層配合，另開單
+- 16:04 session-window：結案 backend-ak-client-tool-resend @ 1e0d74a
