@@ -175,6 +175,10 @@ def _client_calls_sent_before(
     的用戶端呼叫，在暫停那一輪已經照發送規則送出了。確認閘門續跑時會把同一則
     AIMessage 原樣回傳，不補的話那些呼叫會再送一次。這裡用的是發送那一支的同一套
     判準（`needs_confirm` 與已確認 id），不是看位置猜。
+
+    前提：flow 送出用戶端呼叫之後那一輪就結束（`react_loop` 是這樣）。若某個 flow 送出
+    呼叫之後又在 flow 內部 interrupt，父層 messages 還沒有那則 AIMessage，推不回來，
+    續跑時會重送。
     """
     values = snapshot.values or {}
     sent = set(values.get("sent_client_tool_call_ids") or [])
@@ -1078,9 +1082,15 @@ class IntentRouter:
         if not added:
             return
         merged = before + added
-        await self._get_graph().aupdate_state(
-            config, {"sent_client_tool_call_ids": merged}, as_node=CONFIRM_GATE_NODE,
-        )
+        # 先讀再整份覆寫：同一個 thread 兩條 stream 並行時會互蓋，並行本來就不支援。
+        # 寫失敗不讓整輪變成 error：內容都送完了，漏記的後果是之後可能重送，
+        # 而有結果的呼叫還有 `answered` 擋著。
+        try:
+            await self._get_graph().aupdate_state(
+                config, {"sent_client_tool_call_ids": merged}, as_node=CONFIRM_GATE_NODE,
+            )
+        except Exception:  # noqa: BLE001 — 輔助紀錄，寫不進去只記日誌
+            logger.exception(f"[IntentRouter] 送出紀錄寫入失敗 | ids={added}")
 
     async def _stream(
         self,
@@ -1293,8 +1303,9 @@ class IntentRouter:
                                     and cid not in confirmed_ids):
                                 continue
                             sent_client_calls.add(dedup_key)
-                            if cid:
-                                newly_sent.append(cid)
+                            # 記去重的鍵而不是只記 id：沒有 id 的呼叫配不到 ToolMessage，
+                            # 不記的話它留在歷史裡每一輪都會再送
+                            newly_sent.append(dedup_key)
                             # 這一輪會在這之後結束，沒有文字是正常的，所以不設 `text_emitted`。
                             yield {
                                 "event": "client_tool_call",

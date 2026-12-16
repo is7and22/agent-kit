@@ -53,3 +53,9 @@ authorized: 「確定要處理不需要我確認就直接派工」（2026-12-16�
 
 ## 進度
 - 15:52 session-window：派出 backend-ak-client-tool-resend
+- 16:03 backend-ak-client-tool-resend：完成。`ChatState` 加 `sent_client_tool_call_ids`（只由 `_stream` 寫）：一輪開始時以它為已送集合，圖跑完時併進這一輪送出的；同一批 messages 已有 ToolMessage 的呼叫不送。暫停在 interrupt 時不寫 state（實驗證實 `aupdate_state` 會讓暫停中 task 的 interrupt 消失），改從暫停中的 checkpoint 以發送判準推回已送的呼叫，下一輪跑完時一併寫入。agui 第二道去重原本就只記日誌，未改
+  - 驗收：`chat/tests/test_chat_client_tool_call_resend.py` 6 支（驗收 1、2，結果沒回、讀寫同則確認後、確認後下一輪、取消後下一輪），舊實作下 5 支紅（取消那支是後補）。3.11、3.14 各 890 passed；lint-imports、mypy、pre-commit 綠
+  - 暫定：`react_loop.py` 的 `ChatAgentState` 補同名欄位（範圍外，既有測試要求它鏡像 `ChatState` 每個欄位）
+  - 暫定：寫入送出紀錄失敗只記日誌，不讓已送完內容的一輪變成 error（理由：紀錄是輔助，有結果的呼叫仍由 ToolMessage 擋）
+  - diff 審查：唯讀子代理；`python-expert` skill 在本機找不到，照一般 Python 正確性標準審。無必修。建議四項：寫入失敗包 try（已改）、沒有 id 的呼叫也進跨輪紀錄（已改，記去重鍵）、同 thread 並行會互蓋（註解記明，不支援並行）、flow 送出呼叫後又在 flow 內部 interrupt 時續跑會重送（repo 內無此拓撲，舊實作同樣重送，docstring 記明前提）
+  - 已知限制：上一條最後一項；若要涵蓋需 flow 層配合，另開單

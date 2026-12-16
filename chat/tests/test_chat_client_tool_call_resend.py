@@ -164,3 +164,19 @@ def test_確認送出的寫入_下一輪不再送():
     assert _sent(resumed) == ["W"]
     assert _sent(again) == [], f"確認過的寫入在下一輪又送了：{_sent(again)}"
     assert "interrupt" not in [e["event"] for e in again]
+
+
+def test_取消之後_下一輪寫入仍然壓住_讀取不重送():
+    """取消不記任何確認：下一輪 W 不能因為送出紀錄而變成「可以送」，R 也不再送。"""
+    r = _router([[_call("R", "read_field"), _call("W", "regenerate_field")], "好。"])
+
+    async def run():
+        tools = [READ, WRITE]
+        await _collect(r.astream_events(thread_id="t6", message="讀了再重寫", client_tools=tools))
+        cancelled = await _collect(r.aresume_events(thread_id="t6", decision={"confirmed": False}))
+        again = await _collect(r.astream_events(thread_id="t6", message="那算了", client_tools=tools))
+        return cancelled, again
+
+    cancelled, again = asyncio.run(run())
+    assert _sent(cancelled) == []
+    assert _sent(again) == [], f"取消之後的下一輪送了：{_sent(again)}"
