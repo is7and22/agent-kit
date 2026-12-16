@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-record-effect
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-16T16:22:00
+---
 # 紀錄明細輸出帶出 effect 與 tool_calls
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -42,3 +50,4 @@ authorized: 「確定要處理不需要我確認就直接派工」（2026-12-16�
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 16:22 session-window：派出 backend-ak-record-effect
