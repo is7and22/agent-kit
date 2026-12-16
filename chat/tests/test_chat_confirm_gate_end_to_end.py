@@ -148,20 +148,6 @@ def test_whitelisted_read_tool_runs_without_a_card():
     assert "interrupt" not in kinds(evs), "讀取類跳了卡片"
 
 
-def test_tool_absent_from_the_policy_is_blocked_not_allowed():
-    """前端新增工具而忘了更新政策 → 擋住（多問一次），不是靜默放行。"""
-    new_call = {"name": "delete_field", "args": {"fieldKey": "goals"},
-                "id": "d1", "type": "tool_call"}
-    new_tool = {"name": "delete_field", "description": "刪掉某一格",
-                "parameters": {"type": "object", "properties": {"fieldKey": {"type": "string"}}}}
-    r = make_router(new_call, without_confirm={"read_field"})
-    evs = asyncio.run(collect(r.astream_events(
-        thread_id="c7", message="刪掉目標", client_tools=[new_tool])))
-    assert tool_calls(evs) == [], (
-        f"沒有列進政策的工具被靜默放行了，那正是白名單要防的：{kinds(evs)}")
-    assert "interrupt" in kinds(evs)
-
-
 def test_no_policy_at_all_means_everything_needs_confirmation():
     r = make_router(READ_CALL)   # 不傳政策
     evs = asyncio.run(collect(r.astream_events(

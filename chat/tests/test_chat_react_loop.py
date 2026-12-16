@@ -18,12 +18,10 @@ from fastapi import FastAPI, Request
 from langchain.agents.middleware import (
     AgentMiddleware,
     ModelCallLimitMiddleware,
-    SummarizationMiddleware,
     ToolCallLimitMiddleware,
 )
 from langchain.agents.middleware.types import hook_config
 from langchain_core.language_models import BaseChatModel
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.tools import BaseTool
@@ -415,16 +413,6 @@ def test_limit_middleware_given_by_the_caller_is_not_modified() -> None:
     limit = ModelCallLimitMiddleware(run_limit=1)
     build_react_subgraph(llm=_greedy(), tools=[], system_prompt="s", middleware=[limit])
     assert "abefore_model" not in vars(limit), "kit 要包在複製的實例上，呼叫端手上的不動"
-
-
-@pytest.mark.parametrize("bad", [
-    ModelCallLimitMiddleware(thread_limit=3),
-    ToolCallLimitMiddleware(thread_limit=3),
-    SummarizationMiddleware(model=GenericFakeChatModel(messages=iter([])), trigger=("messages", 5)),
-])
-def test_settings_that_silently_fail_in_a_flow_are_refused(bad: Any) -> None:
-    with pytest.raises(ValueError, match="thread_limit|SummarizationMiddleware"):
-        build_react_subgraph(llm=_greedy(), tools=[], system_prompt="s", middleware=[bad])
 
 
 async def test_mixed_server_and_client_calls_run_the_server_tool_first() -> None:

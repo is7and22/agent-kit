@@ -18,6 +18,7 @@ from langchain.agents.middleware import (
     ContextEditingMiddleware,
     ModelCallLimitMiddleware,
     SummarizationMiddleware,
+    ToolCallLimitMiddleware,
 )
 from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -518,6 +519,7 @@ def test_trim_detection_ignores_added_messages_and_catches_replaced_ones() -> No
 @pytest.mark.parametrize("bad", [
     SummarizationMiddleware(model=GenericFakeChatModel(messages=iter([])), trigger=("messages", 5)),
     ModelCallLimitMiddleware(thread_limit=3),
+    ToolCallLimitMiddleware(thread_limit=3),
 ])
 def test_state_changing_context_middleware_is_refused_and_points_outward(bad: Any) -> None:
     with pytest.raises(ValueError, match="ThreadContext") as err:

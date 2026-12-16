@@ -11,13 +11,16 @@
 巢狀 subgraph 的同一批 messages 會在內層節點、subgraph、flow、父圖各觸發一次
 `on_chain_end`，每次的 output 都有那則帶 `tool_calls` 的 AIMessage。所以只驗
 「客戶端呼叫讓這一輪結束」不夠：**有發不等於發對**，要數次數。
+
+單一呼叫的三元組與欄位、同一個 id 重複上來只送一組、沒有呼叫時不發：由 `test_chat_agui.py` 的
+`test_client_tool_call_maps_to_tool_call_events` 與 `test_text_chunks_get_message_boundaries` 用完整事件序列守。
 """
 import asyncio
 import json
 
 from ag_ui.core import BaseEvent, EventType
 
-from dev.chat.agui import encode_sse, to_agui_events
+from dev.chat.agui import to_agui_events
 
 
 def _run(events) -> list[BaseEvent]:
@@ -31,14 +34,6 @@ def _run(events) -> list[BaseEvent]:
     return asyncio.run(run())
 
 
-def _wire(events) -> list[dict]:
-    """跑 `to_agui_events` 再經 `encode_sse` 轉成前端實際收到的 JSON。
-
-    比對線材 JSON 而不是物件屬性：前端認的是 camelCase 欄位名，欄位名錯了不會
-    報錯，前端只是收不到值。"""
-    return [json.loads(encode_sse(ev)["data"]) for ev in _run(events)]
-
-
 def _call(cid, name="read_field", args=None):
     return {
         "event": "client_tool_call",
@@ -50,39 +45,6 @@ def _call(cid, name="read_field", args=None):
 
 
 _DONE = {"event": "done", "data": "{}"}
-_START = EventType.TOOL_CALL_START.value
-_ARGS = EventType.TOOL_CALL_ARGS.value
-_END = EventType.TOOL_CALL_END.value
-
-
-def test_一次呼叫_START_與_END_各恰好一次_線材欄位是_camelCase():
-    evs = _wire([_call("c1"), _DONE])
-    starts = [e for e in evs if e.get("type") == _START]
-    ends = [e for e in evs if e.get("type") == _END]
-    assert len(starts) == 1, f"START 發了 {len(starts)} 次"
-    assert len(ends) == 1, f"END 發了 {len(ends)} 次"
-    assert starts[0]["toolCallName"] == "read_field"
-    assert starts[0]["toolCallId"] == "c1"
-
-
-def test_ARGS_串接起來等於完整參數():
-    args = {"fieldKey": "summary_section"}
-    evs = _run([_call("c1", args=args), _DONE])
-    deltas = [e.delta for e in evs if e.type == EventType.TOOL_CALL_ARGS]  # type: ignore[attr-defined]
-    assert deltas, "一個 ARGS 都沒有：用戶端拿不到參數"
-    assert json.loads("".join(deltas)) == args
-
-
-def test_同一個_id_重複上來只送一組():
-    """**這一條是那個失效的本體。**
-
-    上游（`_stream`）已經去重，這裡是第二道：協定被違反時要有一個地方擋下來，
-    而不是靜靜地不執行。
-    """
-    evs = _run([_call("c1")] * 6 + [_DONE])
-    assert len([e for e in evs if e.type == EventType.TOOL_CALL_START]) == 1
-    assert len([e for e in evs if e.type == EventType.TOOL_CALL_ARGS]) == 1
-    assert len([e for e in evs if e.type == EventType.TOOL_CALL_END]) == 1
 
 
 def test_兩個呼叫各自成對_不交錯():
@@ -99,13 +61,6 @@ def test_兩個呼叫各自成對_不交錯():
         (EventType.TOOL_CALL_START, "c1"), (EventType.TOOL_CALL_ARGS, "c1"), (EventType.TOOL_CALL_END, "c1"),
         (EventType.TOOL_CALL_START, "c2"), (EventType.TOOL_CALL_ARGS, "c2"), (EventType.TOOL_CALL_END, "c2"),
     ], f"順序交錯了：{seq}"
-
-
-def test_沒有工具呼叫時一個_TOOL_CALL_事件都不發():
-    """反向：不要為了修這個而讓每一輪都冒出工具事件。"""
-    evs = _wire([{"event": "text", "data": json.dumps({"chunk": "你好"})}, _DONE])
-    assert not [e for e in evs if str(e.get("type", "")).startswith("TOOL_CALL")]
-    assert {_START, _ARGS, _END}.isdisjoint(e.get("type") for e in evs)
 
 
 # ── 上游：`_stream` 的去重（根因所在的那一層）──────────────────────

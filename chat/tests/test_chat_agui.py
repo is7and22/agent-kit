@@ -456,10 +456,6 @@ def test_binding_verifier_receives_the_raw_client_value() -> None:
     assert seen["identity"]["user_id"] == "user-1"
 
 
-def test_no_binding_verifier_means_no_verification() -> None:
-    assert _run(TestClient(_app())).status_code == 200
-
-
 # ── 同一個 prefix 上多掛 agent ────────────────────────────────────────
 
 
@@ -557,6 +553,7 @@ def test_history_route_is_reachable_when_checkpointer_is_wired() -> None:
     body = r.json()
     assert set(body) == {"threadId", "messages", "resolvedDecisions", "pendingInterrupt"}
     assert body["threadId"] == "t-1"
+    assert body["resolvedDecisions"] == []  # 沒注入 resolve_decisions 時是空清單
 
 
 def test_history_returns_messages_of_a_finished_run() -> None:
@@ -589,10 +586,6 @@ def test_history_runs_the_binding_check_like_run_does() -> None:
 def test_history_uses_the_injected_decision_resolver() -> None:
     app = _app(with_history=True, resolve_decisions=lambda slots: [{"kind": "probe", "answer": "x"}])
     assert _history(TestClient(app), threadId="t-1").json()["resolvedDecisions"] == [{"kind": "probe", "answer": "x"}]
-
-
-def test_history_decisions_default_to_empty_without_a_resolver() -> None:
-    assert _history(TestClient(_app(with_history=True)), threadId="t-1").json()["resolvedDecisions"] == []
 
 
 async def test_unserializable_event_ends_the_stream_with_run_error() -> None:

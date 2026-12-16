@@ -25,13 +25,6 @@ def test_minimal_config_has_only_thread_id():
     assert build_run_config(RunContext("t1")) == {"configurable": {"thread_id": "t1"}}
 
 
-def test_none_fields_are_omitted_not_set_to_none():
-    """沒傳的欄位**不能**以 None 出現在 configurable 裡，否則「沒傳」與「傳了 None」
-    分不出來。"""
-    configurable = build_run_config(RunContext("t1"))["configurable"]
-    assert set(configurable) == {"thread_id"}, f"多出了不該有的鍵：{configurable}"
-
-
 def test_full_config_shape():
     cb = _Handler()
     got = build_run_config(
