@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-chat-tests-audit
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-16T14:02:56
+---
 # 盤點 chat 模組的測試：刪掉重疊的，覆蓋不能降
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -47,3 +55,4 @@ chat 的測試是 create_agent 換掉自寫迴圈之前一路累積的。逐支�
 3. 3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；進度寫刪前刪後的測試數；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 14:02 session-window：派出 backend-ak-chat-tests-audit
