@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-custom-tool-labels
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-16T16:44:40
+closed_at: 2026-12-16T16:49:18
+closed_sha: ccd145c
 ---
 # 自寫節點的工具也能宣告標籤與對象參數
 
@@ -57,3 +59,4 @@ v0.21.0 起自寫節點用 `areport_tool_call(name, args)` 回報工具，但 ta
 - 16:48 backend-ak-custom-tool-labels：暫定：graphdoc `--require-declared` 不擋沒宣告的回報工具（產生文件時讀不到執行期回報了哪些名字），寫進 graphdoc/README；宣告了但沒寫 `reported_by`、又不在工具節點裡的照舊報錯
 - 16:48 backend-ak-custom-tool-labels：驗收 1 `chat/tests/test_chat_custom_node_tool_labels.py`（標籤檔 → build_manifest → copilot router → 紀錄 timing 的 toolCalls 帶 target）、`manifest/tests/test_manifest_layers.py` 兩條（同名一列、reported_by 節點 id 過時 raise）；驗收 2 同一條 chat 測試裡沒宣告的 `other_client` 只記名字；拿掉修正三條都紅。graphdoc 補一條。3.11／3.14 各 902 passed，lint-imports、mypy、pre-commit 綠
 - 16:48 backend-ak-custom-tool-labels：風險低，未開 diff 審查子代理。技術 skill `python-expert` 在這台找不到（skill 清單與磁碟都沒有），照既有程式風格寫
+- 16:49 session-window：結案 backend-ak-custom-tool-labels @ ccd145c
