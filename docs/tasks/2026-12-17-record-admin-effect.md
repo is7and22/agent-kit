@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-record-effect
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-16T16:22:00
+closed_at: 2026-12-16T16:24:53
+closed_sha: b6ec03f
 ---
 # 紀錄明細輸出帶出 effect 與 tool_calls
 
@@ -55,3 +57,4 @@ authorized: 「確定要處理不需要我確認就直接派工」（2026-12-16�
   - 驗收：`chat/tests/test_chat_record_admin.py::test_detail_timing_nodes_carry_effect_and_tool_calls_only_when_present`（一般節點、帶工具與 effect 的節點、`外層/內層` 帶 effect 的節點）；舊實作下 KeyError 紅。既有 `test_detail_records_access_and_returns_full_answer` 照舊斷言無 effect 節點的完整形狀。3.11、3.14 各 891 passed；lint-imports、mypy、pre-commit 綠
   - README：`chat/README.md` 已寫「紀錄的 `timing.nodes[].effect`」，不必改
   - 技術 skill：`python-expert` 本機找不到，照 repo 既有慣例寫。風險低，未開 diff 審查
+- 16:24 session-window：結案 backend-ak-record-effect @ b6ec03f
