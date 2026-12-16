@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-node-tool-calls
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-16T16:28:41
+closed_at: 2026-12-16T16:33:12
+closed_sha: b05db82
 ---
 # 自寫節點的工具呼叫也記到節點上
 
@@ -57,3 +59,4 @@ TurnTimingCollector 只在節點 inputs 是 tool_call 清單時記 tool_calls（
 - 16:32 backend-ak-node-tool-calls：驗收 1、2 在 `chat/tests/test_chat_turn_timing_tool_calls.py`（含子圖內平行節點、tools 節點不重記）。會紅確認：換回舊實作紅 5 條；歸屬改成「最後開始的節點」紅 2 條平行測試。驗收 3 寫在 `chat/README.md` 耗時摘要那段
 - 16:32 backend-ak-node-tool-calls：3.11 與 3.14 全套 898 passed、lint-imports、mypy、pre-commit 綠
 - 16:32 backend-ak-node-tool-calls：diff 審查：低風險單，不開審查子代理。python-expert skill 在這個 session 載不到（Skill 工具回 Unknown skill），照既有程式風格寫
+- 16:33 session-window：結案 backend-ak-node-tool-calls @ b05db82
