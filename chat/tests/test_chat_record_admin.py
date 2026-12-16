@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -18,7 +19,7 @@ import pytest
 from fastapi import FastAPI, Request
 
 from dev.chat.record_admin import RecordScope, build_record_admin_router
-from dev.record import AccessRecord, Actor, Answer, AnswerPage, NodeTiming, TurnKind, TurnTiming
+from dev.record import AccessRecord, Actor, Answer, AnswerPage, NodeTiming, ToolCallTarget, TurnKind, TurnTiming
 
 NOW = datetime(2026, 1, 31, 12, 0, tzinfo=UTC)
 
@@ -130,6 +131,34 @@ async def test_detail_records_access_and_returns_full_answer() -> None:
 
     await _get(_app(store), "/admin/agent/demo/records/ans-1")
     assert len(store.accesses) == 2  # 每讀一次都寫一筆
+
+
+async def test_detail_timing_nodes_carry_effect_and_tool_calls_only_when_present() -> None:
+    """節點有 effect 與 tool_calls 才帶 `effect`、`toolCalls`，子圖內節點同樣帶；沒有的節點兩鍵都不出現。
+
+    會紅：沒帶、帶 null，或只處理外層節點。
+    """
+    answer = _answer("ans-1")
+    nodes = (
+        NodeTiming("think", 100, 1, 13, 5),
+        NodeTiming(
+            "tools",
+            8,
+            tool_calls=(ToolCallTarget("lookup", "T-0001"), ToolCallTarget("list_items")),
+            effect="tool_errored",
+        ),
+        NodeTiming("flow-a/ModelCallLimitMiddleware.before_model", 1, effect="limit_reached"),
+    )
+    store = FakeStore([dataclasses.replace(answer, timing=TurnTiming(total_ms=120, nodes=nodes))])
+    body = (await _get(_app(store), "/admin/agent/demo/records/ans-1")).json()
+
+    plain, tools, inner = body["timing"]["nodes"]
+    assert "effect" not in plain and "toolCalls" not in plain
+    assert tools["toolCalls"] == [{"name": "lookup", "target": "T-0001"}, {"name": "list_items"}]
+    assert tools["effect"] == "tool_errored"
+    assert inner["node"] == "flow-a/ModelCallLimitMiddleware.before_model"
+    assert inner["effect"] == "limit_reached"
+    assert "toolCalls" not in inner
 
 
 async def test_expired_trace_link_has_no_url() -> None:

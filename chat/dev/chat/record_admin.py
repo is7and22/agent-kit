@@ -61,7 +61,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
 
 from dev.chat.record import RoleOf, VerifyToken, role_from_identity
-from dev.record import Actor, Answer, Decision, RecordAdminStore, TurnTiming
+from dev.record import Actor, Answer, Decision, NodeTiming, RecordAdminStore, TurnTiming
 
 AdminStoreGetter = Callable[[Request], RecordAdminStore]
 
@@ -285,19 +285,23 @@ async def _changed_since(
 def _timing_wire(timing: TurnTiming | None) -> dict[str, Any] | None:
     if timing is None:
         return None
-    return {
-        "totalMs": timing.total_ms,
-        "nodes": [
-            {
-                "node": n.node,
-                "durationMs": n.duration_ms,
-                "modelCalls": n.model_calls,
-                "inputTokens": n.input_tokens,
-                "outputTokens": n.output_tokens,
-            }
-            for n in timing.nodes
-        ],
+    return {"totalMs": timing.total_ms, "nodes": [_node_wire(n) for n in timing.nodes]}
+
+
+def _node_wire(n: NodeTiming) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "node": n.node,
+        "durationMs": n.duration_ms,
+        "modelCalls": n.model_calls,
+        "inputTokens": n.input_tokens,
+        "outputTokens": n.output_tokens,
     }
+    # 有值才帶（不給 null）：舊紀錄與沒起作用的節點沒有這兩鍵。子圖內節點（`外層/內層`）同一條路
+    if n.tool_calls:
+        out["toolCalls"] = [c.to_dict() for c in n.tool_calls]
+    if n.effect is not None:
+        out["effect"] = n.effect
+    return out
 
 
 def _summary_wire(a: Answer) -> dict[str, Any]:
