@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-create-agent
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-16T13:06:06
+---
 # 迴圈層改用 LangChain create_agent；流程圖分領域層與技術層
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -64,3 +72,4 @@ kit 的 ReAct 迴圈（約 150 行）就是 `create_agent` 的形狀：模型節
 5. 3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 13:06 session-window：派出 backend-ak-create-agent
