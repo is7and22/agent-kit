@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-node-tool-calls
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-16T16:28:41
+---
 # 自寫節點的工具呼叫也記到節點上
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -44,3 +52,4 @@ TurnTimingCollector 只在節點 inputs 是 tool_call 清單時記 tool_calls（
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 16:28 session-window：派出 backend-ak-node-tool-calls
