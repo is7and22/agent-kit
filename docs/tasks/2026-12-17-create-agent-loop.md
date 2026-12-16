@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-create-agent
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-16T13:06:06
+closed_at: 2026-12-16T13:38:11
+closed_sha: e5fb769
 ---
 # 迴圈層改用 LangChain create_agent；流程圖分領域層與技術層
 
@@ -87,3 +89,4 @@ kit 的 ReAct 迴圈（約 150 行）就是 `create_agent` 的形狀：模型節
 - 13:36 backend-ak-create-agent：技術 skill `python-expert` 載不到（Skill 工具回 Unknown skill，這台機器與 dave repo 都沒有），寫程式與審查照一般 Python 標準
 - 13:36 backend-ak-create-agent：diff 審查：唯讀子代理（python-expert 載不到，同上）。重要 3 條已修：(1) 收尾原本認「沒有模型標記的 AIMessage」，會把呼叫端 guardrail 的拒絕或遮蔽換掉、多打一次 LLM，改成只認上限 middleware 的標記，加測試；(2) SummarizationMiddleware 在子圖裡弄亂外層歷史、(3) thread_limit 不生效，兩者改為建構時擋，README 寫明。既有 1 條已補測試：混合呼叫先跑伺服器工具原本沒有測試守。小事已修：收尾回答連 content block 與 additional_kwargs 的工具呼叫一起清。留著的：收尾呼叫不經呼叫端的 wrap_model_call（照裁定不套 fallback／retry，動態提示詞與 PII 輸入遮蔽也不套）；呼叫端 after_model 在 AIMessage 後補 ToolMessage 時，「只剩用戶端工具就結束」不觸發；wrap_model_call 型 middleware 自己呼叫 LLM 的 token 在子圖裡可能被串出（待確認，未實測）。另：graphdoc `--require-declared` 會開始擋沒寫 `[tools]` 的既有項目，用 kit 迴圈的項目節點名會從 `agent`／`exit_agent` 變成 `model`，升版時要跟著改標籤檔
 - 13:36 backend-ak-create-agent：驗收：1 既有測試綠（改的期望值見上）；2 `test_limit_in_open_exit_stops_before_the_third_tool_call_and_answers_with_what_it_has`；3 `test_limit_in_open_exit_does_not_stream_before_after_nodes`；4 `test_require_declared_wants_tool_domain_names_but_not_middleware_nodes`；拿掉收尾、nostream、框架節點判斷、收尾標記、伺服器先跑，各自讓對應測試轉紅。5 Python 3.11 與 3.14 各 856 passed、57 skipped；mypy、lint-imports、pre-commit 綠
+- 13:38 session-window：結案 backend-ak-create-agent @ e5fb769
