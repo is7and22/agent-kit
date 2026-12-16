@@ -12,7 +12,7 @@ LangGraph 對話 agent 的共用機制層：AG-UI 端點與事件轉換、interr
 | `IntentRouter(...)` | `flows`、`default_flow`、`checkpointer`（必填）、`intent_classifier`、`callbacks` |
 | `build_copilot_router(...)` | `get_agent`、`verify_token`、`agent_id`、`get_checkpointer`、`callbacks` |
 | `record_turns(...)`、`build_record_router(...)` | `dev.record.RecordStore`（`store(request)`）、`verify_token`、`version`、`trace_id_of`、選填的 `entry_of`，見「對話紀錄與訊號」 |
-| `build_record_admin_router(...)` | `store`（`dev.record.RecordAdminStore`）、`verify_token`、`agent_ids`、`scope_of`（誰看得到哪些租戶）、選填的 `trace_links`、`trace_retention_days`，見「管理端讀紀錄」 |
+| `build_record_admin_router(...)` | `store`（`dev.record.RecordAdminStore`）、`verify_token`、`agent_ids`、`scope_of`（誰看得到哪些租戶）、選填的 `trace_links`、`trace_retention_days`、`evidence_changed`、`evidence_changed_timeout`，見「管理端讀紀錄」 |
 | `LLMIntentClassifier(...)` | `llm`（要有 `with_config`：trace 靠它帶 kit 提示詞 `chat.intent_classifier` 的指紋） |
 | `build_react_subgraph(...)` | `llm`、`tools`、`system_prompt`（字串，或 `dev.prompts` 載入的提示詞；後者 trace 帶 `prompt.name`、`prompt.sha`） |
 | `build_react_open_exit(...)` | 同上，加必填的 `after`（後段節點）；`tools` 每個都要宣告唯讀，見「Routing 的開放出口」 |
@@ -286,7 +286,7 @@ async def search(state):                    # 依據：這一輪回答根據了�
 - 以 interrupt 結束的一輪，回答欄只有 agent 知道（例：卡片上那句話）：在 `interrupt()` 前交 `answer`，進中斷那一筆。暫存一輪一個，續答那一輪交的只進續答那一筆
 - 交了 `record=False` 的那一輪一筆都不寫（失敗紀錄也不寫），也不記 error log
 - 交了 `question` 時原文不寫進紀錄的任何欄位，紀錄這邊的 log 本來就不帶問題
-- 值不合法（`question`、`answer` 不是字串，`tool_calls` 轉不成 JSON、`role` 空字串，`evidence` 某項缺 `source` 或 `label`，`clarify` 缺 `asked`）當場丟 `TypeError`／`ValueError`，`evidence` 的錯誤訊息指出第幾項；沒接紀錄時交了不會出錯，直接丟掉
+- 值不合法（`question`、`answer` 不是字串，`tool_calls` 轉不成 JSON、`role` 空字串，`evidence` 某項缺 `source` 或 `label`、`version` 或 `readAt` 格式不對，`clarify` 缺 `asked`）當場丟 `TypeError`／`ValueError`，`evidence` 的錯誤訊息指出第幾項；沒接紀錄時交了不會出錯，直接丟掉
 - 都不交時紀錄與以前相同
 
 #### 依據與追問：一輪結果的共同形狀
@@ -295,7 +295,7 @@ async def search(state):                    # 依據：這一輪回答根據了�
 
 | 欄位 | 形狀 |
 |---|---|
-| `evidence` | 清單，每項 `{source, label, url?, excerpt?}`。`source` 由 agent 自訂、可穩定比對（例 `row:123`、`repo:owner/name#path@sha`），`label` 給人看，`url`、`excerpt` 可選。不收其他鍵 |
+| `evidence` | 清單，每項 `{source, label, url?, excerpt?, version?, readAt?}`。`source` 由 agent 自訂、可穩定比對（例 `row:123`、`repo:owner/name#path@sha`），`label` 給人看，`url`、`excerpt` 可選；`version`、`readAt` 見下面「依據的版本」。不收其他鍵 |
 | `clarify` | 這一輪在追問時給 `{asked, candidates}`：問了什麼、候選清單（可空，不給存成 `[]`）。沒有追問就不交，存 `null` |
 
 - 什麼算依據：回答實際根據的那幾筆資料，人看了能回頭查證的單位（一列資料、一份文件的一段、一個檔案的某一版）。查過但沒用上的不算；模型自己的推論不算
@@ -303,6 +303,51 @@ async def search(state):                    # 依據：這一輪回答根據了�
 - 遮蔽由 agent 在交出前做：核心不看內容，`label`、`excerpt` 照交的原樣寫進紀錄、由管理端單筆送出。不該留下的字（個資、密鑰）要在節點裡先拿掉
 - `excerpt` 只放摘錄（人判斷這筆依據用得對不對所需的那一兩句），不放整份文件：核心不截斷，交多少存多少、單筆就回多少。含 NUL 字元（`\x00`）的字串 Postgres 存不進去，交出時就丟 `ValueError`
 - 結果種類（完成、中斷、失敗）照舊看 `outcome`，不在這兩欄
+
+#### 依據的版本：事後看得出依據改過沒
+
+只記「哪份、叫什麼、摘錄」時，事後核對回答看不出當時讀的是哪一版。每項依據可以多帶兩個選填欄位：
+
+| 欄位 | 形狀 |
+|---|---|
+| `version` | `{kind, value}`。`kind` 三選一：`commit`（`value` 是 git 的 40 字 hex sha）、`updated_at`（來源自己記的更新時間，ISO 8601 帶時區）、`content_hash`（讀到的內容雜湊，`sha256:` 加 64 字 hex） |
+| `readAt` | 讀到的時間，ISO 8601 帶時區 |
+
+格式不對（`kind` 不是這三種、commit 不是 40 字 hex、時間沒時區、雜湊不是 `sha256:<64 字 hex>`）當場丟錯。照交的原樣存，舊紀錄沒有這兩欄照常讀。
+
+依來源選一種：
+
+```python
+# 有 git 的來源（repo 裡的 ADR）：記 commit，url 指向那個 commit 的那份檔案。kit 不組 url
+submit_record_part(evidence=[{
+    "source": "repo:owner/name#docs/adr/0007.md",
+    "label": "ADR 0007",
+    "url": f"https://github.com/owner/name/blob/{sha}/docs/adr/0007.md",
+    "version": {"kind": "commit", "value": sha},
+    "readAt": now.isoformat(),
+}])
+
+# 自己有更新時間的來源（GitHub Project 的工作項目）：記它的 updatedAt
+submit_record_part(evidence=[{
+    "source": f"project-item:{item.id}",
+    "label": item.title,
+    "version": {"kind": "updated_at", "value": item.updated_at},  # 例 "2026-01-01T00:00:00Z"
+    "readAt": now.isoformat(),
+}])
+
+# 沒有版本也沒有可靠更新時間、重新匯入會整份覆蓋的來源（知識庫條目）：記讀到的內容雜湊
+digest = hashlib.sha256(entry.text.encode()).hexdigest()
+submit_record_part(evidence=[{
+    "source": f"kb:{entry.id}",
+    "label": entry.title,
+    "version": {"kind": "content_hash", "value": f"sha256:{digest}"},
+    "readAt": now.isoformat(),
+}])
+```
+
+有可靠更新時間的來源也可以兩者都記：`version` 用 `updated_at`，`readAt` 記讀的時間。
+
+管理端單筆要標「此後已改過」時，項目注入 `evidence_changed`（見「管理端讀紀錄」），拿 `version` 跟來源現在的那一版比。
 
 為什麼用 contextvars（同 `emit_flywheel_signal`）而不用其他形狀：graph 的 state 欄位要每個項目的 state 都加同名欄位，自己實作 `ChatAgent` 的也沒有 state 可讀；`CUSTOM` 事件會原樣送到前端，遮蔽前後的問題與引用明細都不該出去；給 `RecordingConfig` 一個回呼只拿得到請求與身分，拿不到節點跑出來的東西，而且 MCP 入口沒有 `RecordingConfig`。三個入口都經 `run_turn`，暫存在那裡開，走的是同一條路。
 
@@ -341,6 +386,7 @@ app.include_router(
         scope_of=scope_of,                       # 可以是 async
         trace_links=lambda tid: {"traces": f"{TRACE_UI}/{tid}"},  # 選填
         trace_retention_days=30,                 # 選填
+        evidence_changed=evidence_changed,       # 選填：依據之後改過沒
     ),
     prefix="/admin",
 )
@@ -349,12 +395,33 @@ app.include_router(
 | 路徑 | 做什麼 |
 |---|---|
 | `GET /agent/{id}/records` | 查詢參數 `entry`、`excludeEntry`、`outcome`（都可重複）、`since`、`until`（ISO 8601，要帶時區，沒帶回 422）、`cursor`、`limit`（1–200）。回 `{records: [{answerId, createdAt, tenantId, userId, role, entry, question, outcome, totalMs, traceId}], nextCursor}`，新的在前 |
-| `GET /agent/{id}/records/{answerId}` | 完整的一筆：上面那些加 `threadId`、`turnKind`、`answer`、`toolCalls`、`version`、`timing`、`traceLinks`、`interruptIds`、`decision`（`{userId, role, decidedAt, interruptId, action, edited?, reason?}`，續答才有）、`evidence`、`clarify`（agent 沒交或舊列是 `null`）。列表不帶這兩欄。每讀一次寫一筆查看紀錄 |
+| `GET /agent/{id}/records/{answerId}` | 完整的一筆：上面那些加 `threadId`、`turnKind`、`answer`、`toolCalls`、`version`、`timing`、`traceLinks`、`interruptIds`、`decision`（`{userId, role, decidedAt, interruptId, action, edited?, reason?}`，續答才有）、`evidence`（每項多 `changedSince`）、`clarify`（agent 沒交或舊列是 `null`）。列表不帶這兩欄。每讀一次寫一筆查看紀錄 |
 
 - `scope_of(identity, agent_id)` 回 `RecordScope`：`None` 或 `RecordScope.none()` 看不到，兩條路徑都 403；`RecordScope.all_tenants()` 看全部租戶；`RecordScope.of("t1", ...)` 只看這些租戶。列出與單筆套同一個範圍，範圍外與不屬於這個 agent 的單筆一律 404，不透露存不存在。預設失敗是收窄：要看全部得明確回 `all_tenants()`
 - 查看紀錄寫不進去就回 500、不給內容
 - `traceLinks` 是 `{名稱: {url, expired}}`。給了 `trace_retention_days`，回答超過保留天數時 `expired: true`、`url: null`。沒注入 `trace_links` 或回答沒有 trace id 時是 `null`
 - 角色預設讀已驗身分的 `role`（`role_of=` 換），寫進查看紀錄；取不到回 403
+- `evidence` 每項的 `changedSince`：`true` 此後已改過、`false` 沒改、`null` 不知道。單筆讀取時對每項有 `version` 的依據呼叫一次 `evidence_changed(agent_id, item)`（可以是 async，回 `bool` 或 `None`）。沒注入、那項沒有 `version`、回 `None` 或不是 bool、丟錯、逾時都是 `null`；丟錯與逾時記 warning，整筆照回 200
+- 一筆的幾項並行問，總共最多等 `evidence_changed_timeout` 秒（預設 2）：沒有上限時一項慢就拖住整筆詳情，畫面一直轉圈、沒有錯誤訊息。超過的那幾項是 `null`。同步的 `evidence_changed` 放到執行緒跑，逾時就不等它。列表不呼叫
+
+```python
+async def evidence_changed(agent_id, item):
+    version = item["version"]
+    source = item["source"]
+    if version["kind"] == "commit":
+        # 那份檔案在 commit 之後、預設分支上有沒有新的 commit 碰過它
+        repo, path = parse_repo_source(source)
+        return await git_host.path_changed_since(repo, path, version["value"])
+    if version["kind"] == "updated_at":
+        current = await project_items.updated_at(source)
+        return None if current is None else current > datetime.fromisoformat(version["value"])
+    if version["kind"] == "content_hash":
+        text = await knowledge_base.text_of(source)
+        return None if text is None else f"sha256:{hashlib.sha256(text.encode()).hexdigest()}" != version["value"]
+    return None
+```
+
+`evidence_changed` 要自己控制每次呼叫的花費（快取、批次）：一筆幾項就呼叫幾次，每讀一次單筆都會再問。
 
 ### 系統訊號：`@flywheel_signal`
 

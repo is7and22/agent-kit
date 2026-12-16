@@ -133,7 +133,7 @@ async def _ask_and_read(store: PostgresRecordStore, *, cite: bool) -> dict[str, 
 async def test_two_nodes_evidence_reach_table_in_sequence_and_admin_detail(store: PostgresRecordStore) -> None:
     """驗收 1、3：兩部分依據都在、照交出順序，追問原樣；管理端單筆讀得到，列表不帶。"""
     body = await _ask_and_read(store, cite=True)
-    assert body["evidence"] == [*FIRST, *SECOND]
+    assert body["evidence"] == [{**e, "changedSince": None} for e in (*FIRST, *SECOND)]
     assert body["clarify"] == ASKED
 
 

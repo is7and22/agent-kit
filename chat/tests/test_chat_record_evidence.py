@@ -187,7 +187,8 @@ async def test_two_nodes_evidence_both_kept_in_sequence_and_detail_returns_them(
     (answer,) = store.answers
     assert answer.evidence == (*FIRST, *SECOND)
     assert answer.clarify == ASKED
-    assert detail["evidence"] == [*FIRST, *SECOND]
+    # 沒注入 `evidence_changed`：每項多 `changedSince: null`，其餘原樣
+    assert detail["evidence"] == [{**e, "changedSince": None} for e in (*FIRST, *SECOND)]
     assert detail["clarify"] == ASKED
 
 

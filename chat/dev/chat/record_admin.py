@@ -8,6 +8,7 @@
             scope_of=scope_of,                  # 項目決定誰看得到哪些租戶
             trace_links=links_of,               # 選填：trace id → {名稱: 網址}
             trace_retention_days=30,            # 選填：超過就標已過期
+            evidence_changed=changed,           # 選填：依據之後改過沒
         ),
         prefix="/admin",
     )
@@ -34,10 +35,22 @@
 
 `trace_links(trace_id)` 回 `{名稱: 網址}`。給了 `trace_retention_days`，回答的時間超過保留天數時
 連結標 `expired: true`、不給網址（追蹤服務那邊已經清掉，點了也是空的）。沒注入就不給連結。
+
+## 依據之後改過沒
+
+`evidence_changed(agent_id, evidence_item)` 回 `True`（之後改過）、`False`（沒改）或 `None`（不知道），
+可以是 async。單筆讀取時對每項有 `version` 的依據呼叫一次，結果放在那一項的 `changedSince`。
+沒注入、那項沒有 `version`、回 `None` 或不是 bool、呼叫丟錯、超過時間上限時是 `null`；丟錯與逾時記
+warning，不讓整筆失敗。
+
+一筆的幾項並行問，總共最多等 `evidence_changed_timeout` 秒（預設 2）：一項慢不能拖住整筆詳情，畫面
+會一直轉圈、也沒有錯誤訊息。同步的 `evidence_changed` 放到執行緒跑，逾時就不等它（執行緒自己跑完）。
+列表不呼叫。
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -89,6 +102,7 @@ class RecordScope:
 
 ScopeOf = Callable[[Mapping[str, Any], str], "RecordScope | None | Awaitable[RecordScope | None]"]
 TraceLinks = Callable[[str], Mapping[str, str]]
+EvidenceChanged = Callable[[str, Mapping[str, Any]], "bool | None | Awaitable[bool | None]"]
 
 _LIST_MAX = 200
 
@@ -103,6 +117,8 @@ def build_record_admin_router(
     trace_links: TraceLinks | None = None,
     trace_retention_days: int | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    evidence_changed: EvidenceChanged | None = None,
+    evidence_changed_timeout: float = 2.0,
 ) -> APIRouter:
     """管理端讀紀錄的兩條路徑。見模組 docstring。
 
@@ -114,12 +130,15 @@ def build_record_admin_router(
     - `role_of(identity)`：查看者的角色，寫進查看紀錄；取不到回 403
     - `trace_links(trace_id)`、`trace_retention_days`：選填，見模組 docstring
     - `now()`：判斷連結過期用的時間，測試注入
+    - `evidence_changed(agent_id, item)`、`evidence_changed_timeout`：選填，見模組 docstring
     """
     known = frozenset(agent_ids)
     if not known:
         raise ValueError("agent_ids 不得空")
     if trace_retention_days is not None and trace_retention_days < 0:
         raise ValueError("trace_retention_days 不得為負")
+    if evidence_changed_timeout <= 0:
+        raise ValueError("evidence_changed_timeout 要大於 0")
     router = APIRouter()
 
     async def viewer(request: Request, agent_id: str) -> tuple[Actor, RecordScope]:
@@ -181,10 +200,13 @@ def build_record_admin_router(
         except Exception as e:
             logger.exception("[record] 查看紀錄寫入失敗，不給內容 | answer={}", answer.answer_id)
             raise HTTPException(status_code=500, detail="could not record access") from e
-        return {
-            **_detail_wire(answer),
-            "traceLinks": _links(answer, trace_links, trace_retention_days, now),
-        }
+        detail = _detail_wire(answer)
+        if answer.evidence is not None:
+            changed = await _changed_since(
+                requested_agent_id, answer, evidence_changed, evidence_changed_timeout
+            )
+            detail["evidence"] = [{**item, "changedSince": c} for item, c in zip(answer.evidence, changed, strict=True)]
+        return {**detail, "traceLinks": _links(answer, trace_links, trace_retention_days, now)}
 
     router.add_api_route("/agent/{requested_agent_id}/records", list_records, methods=["GET"])
     router.add_api_route("/agent/{requested_agent_id}/records/{answer_id}", get_record, methods=["GET"])
@@ -209,6 +231,55 @@ def _links(
         str(name): {"url": None, "expired": True} if expired else {"url": str(url), "expired": False}
         for name, url in links.items()
     }
+
+
+async def _changed_since(
+    agent_id: str,
+    answer: Answer,
+    evidence_changed: EvidenceChanged | None,
+    timeout: float,
+) -> list[bool | None]:
+    """每項依據之後改過沒；問不到的是 None。見模組 docstring「依據之後改過沒」。"""
+    items = answer.evidence or ()
+    out: list[bool | None] = [None] * len(items)
+    if evidence_changed is None:
+        return out
+    asked = {i: item for i, item in enumerate(items) if item.get("version") is not None}
+    if not asked:
+        return out
+    check = evidence_changed
+
+    async def ask(item: Mapping[str, Any]) -> bool | None:
+        if inspect.iscoroutinefunction(check):
+            result = await check(agent_id, item)
+        else:
+            # 同步的放執行緒：卡住的同步呼叫會卡住整個事件迴圈，時間上限也就沒用
+            result = await asyncio.to_thread(check, agent_id, item)
+            if inspect.isawaitable(result):
+                result = await result
+        return result if isinstance(result, bool) else None
+
+    tasks = {asyncio.ensure_future(ask(item)): i for i, item in asked.items()}
+    done, pending = await asyncio.wait(tasks, timeout=timeout)
+    for task in pending:
+        task.cancel()
+    if pending:
+        logger.warning(
+            "[record] 依據改過沒超過 {} 秒沒回，當不知道 | answer={} items={}",
+            timeout,
+            answer.answer_id,
+            sorted(tasks[t] + 1 for t in pending),
+        )
+    for task in done:
+        i = tasks[task]
+        error = task.exception()
+        if error is not None:
+            logger.opt(exception=error).warning(
+                "[record] 依據改過沒問不到，當不知道 | answer={} item={}", answer.answer_id, i + 1
+            )
+            continue
+        out[i] = task.result()
+    return out
 
 
 def _timing_wire(timing: TurnTiming | None) -> dict[str, Any] | None:
@@ -281,4 +352,4 @@ def _decision_wire(d: Decision | None) -> dict[str, Any] | None:
     return out
 
 
-__all__ = ["RecordScope", "ScopeOf", "TraceLinks", "build_record_admin_router"]
+__all__ = ["EvidenceChanged", "RecordScope", "ScopeOf", "TraceLinks", "build_record_admin_router"]

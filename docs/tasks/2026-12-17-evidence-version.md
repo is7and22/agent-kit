@@ -64,3 +64,14 @@ authorized: 「共用要抽象到 agent kit」（2026-12-15，使用者對協調
 
 ## 進度
 - 13:25 session-window：派出 backend-ak-evidence-version
+- 13:26 backend-ak-evidence-version：開工。python-expert skill 本機載不到，照項目 CLAUDE.md 與既有程式風格寫
+- 13:30 backend-ak-evidence-version：實作完成
+  - 交出時驗：`version` 只收 `{kind, value}`；commit 40 字 hex（大小寫都收）；updated_at 與 `readAt` 用 `datetime.fromisoformat` 解析且要帶時區；content_hash 要 `sha256:` 加 64 字 hex
+  - 暫定：content_hash 只收 sha256、長度要 64（單子寫「形如 sha256:<hex>」；先收緊，日後放寬算相容）
+  - 暫定：時間上限參數 `evidence_changed_timeout`（秒，預設 2），單子要求「你定」；同步的 `evidence_changed` 放執行緒跑，逾時不等它
+  - 暫定：`evidence_changed` 回傳不是 bool 的（例字串）當 null
+  - 單筆每項依據一律多 `changedSince` 鍵（沒注入是 null），所以改了既有兩個測試的比對（`chat/tests/test_chat_record_evidence.py`、`tests/test_turn_evidence_end_to_end.py`），只加這個鍵；README 相容性變更寫明讀取端要忽略它
+  - record/ 存法不變（jsonb 照存），只改註解與 README
+  - 驗收 1–3：`chat/tests/test_chat_record_evidence_version.py`；真的 Postgres 寫入再讀回：`tests/test_evidence_version_end_to_end.py`
+  - 驗收 4：3.14、3.11 各 906 passed（本機 Docker 起 Postgres，PG 測試有跑）；mypy、lint-imports（13 kept）、pre-commit 綠
+  - diff 審查：低風險單，不開

@@ -56,7 +56,7 @@ chat 那側的接法見 `chat/README.md`。
 
 ### 依據與追問
 
-- `evidence`（jsonb，可空）：agent 交的依據清單，`[{"source", "label", "url"?, "excerpt"?}]`，照交出順序。agent 沒交是 `NULL`（交了空清單是 `[]`）
+- `evidence`（jsonb，可空）：agent 交的依據清單，`[{"source", "label", "url"?, "excerpt"?, "version"?, "readAt"?}]`，照交出順序（`version` 是 `{"kind", "value"}`）。agent 沒交是 `NULL`（交了空清單是 `[]`）
 - `clarify`（jsonb，可空）：這一輪的追問 `{"asked", "candidates"}`。沒有追問是 `NULL`
 - 形狀在交出時（`dev.chat.record_part.submit_record_part`）就驗過，本套件照存，不判斷內容
 

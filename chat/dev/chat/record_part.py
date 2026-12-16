@@ -35,8 +35,11 @@
 | `evidence` | 不寫（`NULL`） |
 | `clarify` | 不寫（`NULL`） |
 
-`evidence` 是這一輪回答依據的清單，每項 `{source, label, url?, excerpt?}`：`source` 是 agent 自訂、
-可穩定比對的識別（例 `row:123`），`label` 給人看，`url`、`excerpt` 可選。`clarify` 是這一輪在追問時
+`evidence` 是這一輪回答依據的清單，每項 `{source, label, url?, excerpt?, version?, readAt?}`：`source`
+是 agent 自訂、可穩定比對的識別（例 `row:123`），`label` 給人看，`url`、`excerpt` 可選。`version` 是讀到
+的那一版 `{kind, value}`，`kind` 是 `commit`（40 字 hex 的 git sha）、`updated_at`（來源自己的更新時間，
+ISO 8601 帶時區）或 `content_hash`（`sha256:` 加 64 字 hex）；`readAt` 是讀到的時間（ISO 8601 帶時區）。
+兩者可選，照交的原樣存。有 git 的來源，`url` 由 agent 寫成指向那個 commit 的連結，核心不組。`clarify` 是這一輪在追問時
 的 `{asked, candidates}`（問了什麼、候選清單，候選可空），沒有追問就不交。
 
 ## 規則
@@ -70,11 +73,13 @@ context 裡跑，拿到同一個暫存物件，append 進去的東西核心看�
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 
 from loguru import logger
@@ -134,7 +139,8 @@ def submit_record_part(
 
     值不合法時丟 `TypeError`、`ValueError`（寫錯的是節點，要在開發時就紅）：`tool_calls` 每一筆
     要是可轉 JSON 的 dict，`role` 不得是空字串；`evidence` 每一項要有非空字串的 `source`、`label`
-    （訊息指出第幾項），`clarify` 要有非空字串的 `asked`。兩者都不收規定以外的鍵。
+    （訊息指出第幾項），`version`、`readAt` 有交就要合格式，`clarify` 要有非空字串的 `asked`。兩者
+    都不收規定以外的鍵。
     """
     if question is not None and not isinstance(question, str):
         raise TypeError(f"question 要是字串：{type(question).__name__}")
@@ -179,7 +185,10 @@ def _tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-_EVIDENCE_KEYS = frozenset({"source", "label", "url", "excerpt"})
+_EVIDENCE_KEYS = frozenset({"source", "label", "url", "excerpt", "version", "readAt"})
+_VERSION_KEYS = frozenset({"kind", "value"})
+_COMMIT = re.compile(r"[0-9a-fA-F]{40}")
+_CONTENT_HASH = re.compile(r"sha256:[0-9a-fA-F]{64}")
 _CLARIFY_KEYS = frozenset({"asked", "candidates"})
 
 
@@ -193,7 +202,9 @@ def _evidence(evidence: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ..
             raise TypeError(f"{where}要是 dict：{type(item).__name__}")
         extra = set(item) - _EVIDENCE_KEYS
         if extra:
-            raise ValueError(f"{where}有認不得的鍵 {sorted(map(str, extra))}，只收 source、label、url、excerpt")
+            raise ValueError(
+                f"{where}有認不得的鍵 {sorted(map(str, extra))}，只收 source、label、url、excerpt、version、readAt"
+            )
         for key in ("source", "label"):
             value = item.get(key)
             if not isinstance(value, str) or not value:
@@ -201,9 +212,48 @@ def _evidence(evidence: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ..
         for key in ("url", "excerpt"):
             if item.get(key) is not None and not isinstance(item[key], str):
                 raise TypeError(f"{where}的 {key} 要是字串：{type(item[key]).__name__}")
-        _no_nul(item, where)
-        out.append({k: v for k, v in item.items() if v is not None})
+        cleaned = {k: v for k, v in item.items() if v is not None}
+        if "version" in cleaned:
+            cleaned["version"] = _version(cleaned["version"], where)
+        if "readAt" in cleaned:
+            _aware_time(cleaned["readAt"], f"{where}的 readAt")
+        _no_nul(cleaned, where)
+        out.append(cleaned)
     return tuple(out)
+
+
+def _version(version: Any, where: str) -> dict[str, str]:
+    if not isinstance(version, Mapping):
+        raise TypeError(f"{where}的 version 要是 dict：{type(version).__name__}")
+    extra = set(version) - _VERSION_KEYS
+    if extra:
+        raise ValueError(f"{where}的 version 有認不得的鍵 {sorted(map(str, extra))}，只收 kind、value")
+    kind, value = version.get("kind"), version.get("value")
+    if not isinstance(value, str):
+        raise ValueError(f"{where}的 version 缺 value（要是字串）：{value!r}")
+    if kind == "commit":
+        if not _COMMIT.fullmatch(value):
+            raise ValueError(f"{where}的 version 是 commit，value 要是 40 字 hex 的 sha：{value!r}")
+    elif kind == "updated_at":
+        _aware_time(value, f"{where}的 version（updated_at）")
+    elif kind == "content_hash":
+        if not _CONTENT_HASH.fullmatch(value):
+            raise ValueError(f"{where}的 version 是 content_hash，value 要形如 sha256:<64 字 hex>：{value!r}")
+    else:
+        raise ValueError(f"{where}的 version.kind 只能是 commit、updated_at、content_hash：{kind!r}")
+    return {"kind": kind, "value": value}
+
+
+def _aware_time(value: Any, where: str) -> None:
+    """ISO 8601 且帶時區。沒時區的時間各地讀法不同，事後比不出先後。"""
+    if not isinstance(value, str):
+        raise TypeError(f"{where}要是 ISO 8601 字串：{type(value).__name__}")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as e:
+        raise ValueError(f"{where}不是 ISO 8601 時間：{value!r}") from e
+    if parsed.tzinfo is None:
+        raise ValueError(f"{where}要帶時區：{value!r}")
 
 
 def _clarify(clarify: Mapping[str, Any]) -> dict[str, Any]:
