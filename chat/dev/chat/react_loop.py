@@ -13,9 +13,22 @@
 | 開放出口的模型 token 不串流 | `awrap_model_call` 給模型呼叫加 `nostream` 標籤 |
 | 只有前端工具的呼叫：這一輪結束，交給 AG-UI | `after_model` 跳到結束 |
 | 撞到上限類 middleware：不丟錯，用已有的結果做一次不綁工具的收尾呼叫 | `after_agent` |
+| 呼叫端的 middleware 改了這次送給模型的內容（裁剪）：記結果 `context_trimmed` | 最內層的 `kit_sent_context.awrap_model_call` |
 
 呼叫端的 middleware（`middleware=`）排在 kit 的後面：kit 的 `awrap_model_call` 在最外層，
 `after_model` 最後跑，`after_agent` 最後跑。kit 不預設任何上限或裁剪。
+
+## 上下文管理在子圖裡只能改送出的內容
+
+子圖裡允許只改這次送給模型的內容、不改 state 的 middleware（例 LangChain 的
+`ContextEditingMiddleware` 配 `ClearToolUsesEdit`，或自己寫只改 `request` 的 `wrap_model_call`）。
+存起來的對話與紀錄照原文。會改 state 的（`SummarizationMiddleware` 用 `RemoveMessage` 換掉前文）
+在建構時擋：子圖的刪除傳不到外層。輪與輪之間的摘要與整段對話上限掛在外層，見 `dev.chat.thread_context`。
+
+裁剪有沒有起作用由最內層的 kit middleware 比對「送出的訊息」與 state 的訊息：同一個 id 的內容或
+工具呼叫不同、或 state 有的訊息沒送出，就發 `CONTEXT_TRIMMED_EVENT`（LangChain custom event），
+`dev.chat.turn_timing` 把它記成模型節點這一步的結果 `context_trimmed`（同一輪只記第一次）。只多送訊息不算裁剪；
+反過來，任何換掉送出內容的修改都算（例 只遮個資的 `wrap_model_call` 也會記成 `context_trimmed`）。
 """
 from __future__ import annotations
 
@@ -37,6 +50,7 @@ from langchain.agents.middleware import (
     ToolCallLimitMiddleware,
 )
 from langchain.agents.middleware.types import ExtendedModelResponse, hook_config
+from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage, SystemMessage
 from langchain_core.runnables.config import ensure_config, var_child_runnable_config
@@ -55,6 +69,10 @@ KIT_MIDDLEWARE = "kit_loop"
 #: create_agent 的模型與工具節點名
 MODEL_NODE = "model"
 TOOLS_NODE = "tools"
+#: kit 最內層的 middleware（只看送出的內容，沒有節點）
+KIT_SENT_CONTEXT = "kit_sent_context"
+#: 送出的內容被裁剪時發的 custom event 名
+CONTEXT_TRIMMED_EVENT = "kit_context_trimmed"
 #: kit 自己的節點
 KIT_AFTER_MODEL = f"{KIT_MIDDLEWARE}.after_model"
 KIT_AFTER_AGENT = f"{KIT_MIDDLEWARE}.after_agent"
@@ -79,7 +97,7 @@ CONTEXT_TRIMMED = "context_trimmed"
 
 
 def middleware_of(node_name: str) -> tuple[str, str] | None:
-    """節點名是 LangChain middleware 節點時回（middleware 名, hook），否則 None。"""
+    """節點名是 LangChain middleware 節點（或 `dev.chat.thread_context` 的外層節點）時回（middleware 名, hook），否則 None。"""
     m = _MIDDLEWARE_NODE.match(node_name)
     return (m["middleware"], m["hook"]) if m else None
 
@@ -105,8 +123,11 @@ def middleware_effect(node_name: str, outputs: Any) -> str | None:
         if _jumped_to_end(outputs):
             return LIMIT_REACHED
         return TOOL_LIMITED if outputs.get("messages") else None
-    if middleware.startswith("SummarizationMiddleware") and hook == "before_model":
+    if middleware.startswith("SummarizationMiddleware") and hook in ("before_model", "before_agent"):
         return CONTEXT_TRIMMED if outputs.get("messages") else None
+    if middleware == "ThreadTurnLimit" and hook == "before_agent":
+        # 外層的整段對話上限（`dev.chat.thread_context`）：撞到時回收尾句
+        return LIMIT_REACHED if outputs.get("messages") else None
     return None
 
 
@@ -141,6 +162,7 @@ class ChatAgentState(AgentState):
     client_context: NotRequired[list | None]
     client_tools: NotRequired[list | None]
     confirmed_client_tool_call_ids: NotRequired[list | None]
+    thread_turns: NotRequired[int | None]
 
 
 def _calls(message: Any) -> list[dict[str, Any]]:
@@ -297,6 +319,47 @@ class KitLoopMiddleware(AgentMiddleware[ChatAgentState, Any, Any]):
         return {"messages": [*removed, answer]}
 
 
+def _identity(message: Any) -> tuple[Any, Any]:
+    return getattr(message, "content", None), _calls(message)  # 動態取值：LangChain 的 message 可能是 dict 或物件
+
+
+def sent_context_trimmed(sent: Sequence[Any], stored: Sequence[Any]) -> bool:
+    """送出的訊息跟 state 的不同：state 有 id 的訊息沒送出，或同一個 id 的內容、工具呼叫不同。
+
+    只多送訊息不算；沒有 id 的訊息比不出來，跳過。"""
+    by_id = {m.id: m for m in sent if getattr(m, "id", None)}  # 動態取值：同上
+    for m in stored:
+        mid = getattr(m, "id", None)  # 動態取值：同上
+        if not mid:
+            continue
+        s = by_id.get(mid)
+        if s is None or _identity(s) != _identity(m):
+            return True
+    return False
+
+
+class _SentContextMiddleware(AgentMiddleware[ChatAgentState, Any, Any]):
+    """最內層：看呼叫端的 middleware 改完之後真的送出的訊息，有裁剪就發 `CONTEXT_TRIMMED_EVENT`。
+
+    只讀 request，不改任何東西；只有 `awrap_model_call`，所以圖上沒有它的節點。"""
+
+    @property
+    def name(self) -> str:
+        return KIT_SENT_CONTEXT
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelResponse | ExtendedModelResponse:
+        stored = (request.state or {}).get("messages") or []
+        if sent_context_trimmed(request.messages, stored):
+            await adispatch_custom_event(
+                CONTEXT_TRIMMED_EVENT, {"sent": len(request.messages), "stored": len(stored)}
+            )
+        return await handler(request)
+
+
 class _StreamingKitLoopMiddleware(KitLoopMiddleware):
     """子圖用：收尾呼叫的 token 與模型節點一樣串給使用者。"""
 
@@ -352,12 +415,16 @@ def build_react_loop(
         name_for_log=name_for_log,
     )
     names = [m.name for m in middleware]
-    if KIT_MIDDLEWARE in names:
-        raise ValueError(f"middleware 名 {KIT_MIDDLEWARE!r} 是 kit 自己用的")
+    for reserved in (KIT_MIDDLEWARE, KIT_SENT_CONTEXT):
+        if reserved in names:
+            raise ValueError(f"middleware 名 {reserved!r} 是 kit 自己用的")
     for m in middleware:
         _refuse_silently_broken(m)
     # create_agent 的型別把 middleware 的狀態型別綁成 AgentState；kit 的是它的子型別，執行期由 state_schema 合併
-    stack: list[AgentMiddleware[Any, Any, Any]] = [kit, *(_mark_limit_replies(m) for m in middleware)]
+    # kit 的探針排最後＝`wrap_model_call` 的最內層：看得到呼叫端改完之後真的送出的內容
+    stack: list[AgentMiddleware[Any, Any, Any]] = [
+        kit, *(_mark_limit_replies(m) for m in middleware), _SentContextMiddleware()
+    ]
     graph = create_agent(llm, list(tools), middleware=stack, state_schema=ChatAgentState)
     if stream:
         llm_reply_node(model_function(graph))
@@ -370,15 +437,20 @@ def _refuse_silently_broken(middleware: AgentMiddleware[Any, Any, Any]) -> None:
     - 上限的 `thread_limit`：計數放在迴圈自己的 state，子圖跨輪不留，每輪都從 0 算
     - `SummarizationMiddleware`：它用 `RemoveMessage(REMOVE_ALL)` 換掉前文，這個刪除不會傳到外層圖，
       外層的對話歷史只多出一則英文摘要（以使用者訊息的身分），前文一則也沒少
+
+    兩者的外層掛法見 `dev.chat.thread_context`。
     """
     if isinstance(middleware, _LIMIT_MIDDLEWARE) and getattr(middleware, "thread_limit", None) is not None:
         raise ValueError(
-            f"{middleware.name} 的 thread_limit 在 flow 子圖裡不會生效（計數跨輪不留）；改用 run_limit"
+            f"{middleware.name} 的 thread_limit 在 flow 子圖裡不會生效（計數跨輪不留）；同一輪的上限用 run_limit，"
+            "整段對話的上限掛在外層：ThreadContext(turn_limit=ThreadTurnLimit(...))（dev.chat.thread_context），"
+            "IntentRouter 用 thread_context= 參數"
         )
     if isinstance(middleware, SummarizationMiddleware):
         raise ValueError(
             "SummarizationMiddleware 在 flow 子圖裡刪不掉外層的對話歷史，只會多出一則摘要；"
-            "前文要精簡請在外層圖處理"
+            "對話摘要掛在外層：ThreadContext(summarization=...)（dev.chat.thread_context），"
+            "IntentRouter 用 thread_context= 參數。子圖裡只能掛只改送出內容的裁剪（例 ContextEditingMiddleware）"
         )
 
 
@@ -437,6 +509,8 @@ __all__ = [
     "KIT_MIDDLEWARE",
     "LIMIT_MARK",
     "CONTEXT_TRIMMED",
+    "CONTEXT_TRIMMED_EVENT",
+    "KIT_SENT_CONTEXT",
     "LIMIT_REACHED",
     "TOOL_LIMITED",
     "MODEL_NODE",
@@ -449,4 +523,5 @@ __all__ = [
     "middleware_of",
     "tool_calls_of",
     "model_function",
+    "sent_context_trimmed",
 ]

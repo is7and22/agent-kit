@@ -10,9 +10,8 @@
 
 1. 節點不在 manifest 裡：不畫（舊紀錄要用它自己那一版 manifest 畫，新舊不混）
 2. 有工具呼叫：每個呼叫一句，`tools[].label`（沒宣告用工具名），有對象時接「：<對象>」
-3. 有結果種類：`effects[].label`（沒有這一句用結果 id）
-4. 節點是技術層（`metadata.layer == "technical"`）：不畫。沒起作用的 middleware 節點就是這種
-5. 其餘：節點的 `label`
+3. 節點不是技術層（`metadata.layer` 不是 `"technical"`）：節點的 `label`。沒起作用的 middleware 節點是技術層，不畫
+4. 有結果種類：接著寫 `effects[].label`（沒有這一句用結果 id）。技術層節點只出這一句
 """
 
 from __future__ import annotations
@@ -46,10 +45,12 @@ def domain_lines(manifest: Manifest, steps: Iterable[Mapping[str, Any]]) -> list
                 label = tools.get(str(call.get("name")), str(call.get("name")))
                 target = call.get("target")
                 out.append(f"{label}：{target}" if target else label)
-        elif effect:
-            out.append(effects.get(str(effect), str(effect)))
-        elif meta.layer != TECHNICAL:
-            out.append(meta.label)
+        else:
+            # 非技術層的節點（例 子圖的模型節點）有結果時，自己的標籤照出，結果接在後面
+            if meta.layer != TECHNICAL:
+                out.append(meta.label)
+            if effect:
+                out.append(effects.get(str(effect), str(effect)))
     return out
 
 

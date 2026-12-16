@@ -73,8 +73,8 @@ def _as_wire_messages(messages: list) -> list[dict]:
     out = []
     for i, m in enumerate(messages):
         role = _role_of(m)
-        if role is None:
-            continue    # 工具訊息之類不給使用者看的，不送
+        if role is None or _is_summary(m):
+            continue    # 工具訊息、外層對話摘要（身分是使用者訊息，但不是使用者說的）不給使用者看，不送
         out.append({
             "id": getattr(m, "id", None) or f"idx-{i}",  # 動態取值：LangChain 的 message／tool_call 可能是 dict 或物件
             "role": role,
@@ -82,6 +82,12 @@ def _as_wire_messages(messages: list) -> list[dict]:
             "index": i,
         })
     return out
+
+
+def _is_summary(message: Any) -> bool:
+    """`dev.chat.thread_context` 掛的 `SummarizationMiddleware` 換進來的摘要訊息。"""
+    kwargs = getattr(message, "additional_kwargs", None) or {}  # 動態取值：LangChain 的 message 可能是 dict 或物件
+    return getattr(message, "type", None) == "human" and kwargs.get("lc_source") == "summarization"  # 動態取值：同上
 
 
 def _role_of(message: Any) -> str | None:

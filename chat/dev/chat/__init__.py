@@ -25,6 +25,7 @@ intent／flow 名稱都不屬於這裡，只能由組裝處以參數傳進來。
 - `flow_builders`：可重用的 subgraph（ReAct 迴圈、固定回覆）
 - `open_exit`：Routing 的開放出口（分流認不出的問題由模型從唯讀工具挑著答，先過後段檢查才送出）
 - `state`：跨 flow 共用的 `ChatState`
+- `thread_context`：外層圖的上下文管理（輪與輪之間的對話摘要、整段對話上限）；同一輪裡只改送出內容的裁剪掛在子圖，見 `react_loop`
 - `history`：唯讀的對話歷史
 - `intent_classifier`：意圖分類器介面與實作
 - `turn_interceptor`、`form_escape`、`confirm_gate`、`client_context`、`client_tools`：
@@ -38,11 +39,14 @@ intent／flow 名稱都不屬於這裡，只能由組裝處以參數傳進來。
 from dev.chat.agui import AguiAgent, build_copilot_router, extract_resume, namespaced_thread_id, to_agui_events
 from dev.chat.intent_router import IntentRouter
 from dev.chat.state import ChatState
+from dev.chat.thread_context import ThreadContext, ThreadTurnLimit
 
 __all__ = [
     "AguiAgent",
     "ChatState",
     "IntentRouter",
+    "ThreadContext",
+    "ThreadTurnLimit",
     "build_copilot_router",
     "extract_resume",
     "namespaced_thread_id",

@@ -4,7 +4,10 @@
 分類器等建構參數，不屬於任何特定領域；真正的「agent」是呼叫端組裝出來的產品。
 
 架構：
-    START → intercept_turn → classify_intent → (flow subgraph) → [confirm gate] → END
+    START → [thread_context] → intercept_turn → classify_intent → (flow subgraph) → [confirm gate] → END
+
+`thread_context`（選填）是輪與輪之間的上下文管理：整段對話上限與對話摘要，見
+`dev.chat.thread_context`。沒給就沒有這段。
 
 每個 flow 是一個 CompiledStateGraph（見 `dev.chat.flow_builders`），與主圖共用
 `ChatState`。IntentRouter 只負責分類與路由，實際邏輯在 flow 內。
@@ -61,6 +64,7 @@ from dev.chat.form_escape import FormEscapeDetector
 from dev.chat.intent_classifier import IntentClassifier
 from dev.chat.open_exit import assert_open_exit_names_isolated
 from dev.chat.state import ChatState
+from dev.chat.thread_context import ThreadContext
 from dev.chat.turn_interceptor import TurnInterceptor
 from dev.contracts.graph import EdgeSpec, NodeSpec
 from dev.contracts.llm import extract_text
@@ -221,6 +225,7 @@ class IntentRouter:
         escape_detector: FormEscapeDetector | None = None,
         entry_flow: str | None = None,
         client_tools_without_confirm: Iterable[str] | None = None,
+        thread_context: ThreadContext | None = None,
     ):
         """`intent_classifier`：**主分類器**（例如 `EmbeddingIntentClassifier`）。只回答
         「這句話像哪個 intent、分數多少」；升不升級、要不要離開表單都不是它的事。
@@ -263,6 +268,9 @@ class IntentRouter:
 
         `client_tools_without_confirm`：不需要確認的用戶端工具白名單。沒列的一律要先
         確認（見 `dev.chat.confirm_gate`）。
+
+        `thread_context`：輪與輪之間的上下文管理（整段對話上限、對話摘要），掛在每一輪的最前面，
+        見 `dev.chat.thread_context`。預設 None：不摘要、沒有整段上限。
         """
         if checkpointer is None:
             raise ValueError("checkpointer 不可為 None：由組裝根注入")
@@ -306,6 +314,9 @@ class IntentRouter:
         self._negation_markers = negation_markers
         self._turn_interceptors = turn_interceptors
         self._escape_detector = escape_detector
+        if thread_context is not None and not isinstance(thread_context, ThreadContext):
+            raise TypeError(f"thread_context 要是 ThreadContext，收到 {type(thread_context).__name__}")
+        self._thread_context = thread_context
         self._graph: CompiledStateGraph | None = None
         # `text_reply_nodes` 的 lazy 快取，None 代表還沒算過（見該 property）。
         self._text_reply_nodes_cache: frozenset[str] | None = None
@@ -719,7 +730,11 @@ class IntentRouter:
                 {CONFIRM_GATE_NODE: CONFIRM_GATE_NODE, END: END},
             )
 
-        builder.add_edge(START, "intercept_turn")
+        entry = (
+            self._thread_context.add_to(builder, then="intercept_turn")
+            if self._thread_context is not None else "intercept_turn"
+        )
+        builder.add_edge(START, entry)
         builder.add_conditional_edges(
             "intercept_turn",
             route_after_intercept,

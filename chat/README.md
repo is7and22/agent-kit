@@ -134,10 +134,10 @@ flow = build_react_subgraph(
 )
 ```
 
-兩種設定在 flow 子圖裡不報錯、只會靜默失效，建構時直接擋（`ValueError`）：
+兩種設定在 flow 子圖裡不報錯、只會靜默失效，建構時直接擋（`ValueError`，訊息指向外層的掛法）：
 
-- 上限的 `thread_limit`：計數放在迴圈自己的 state，子圖跨輪不留，每輪都從 0 算。用 `run_limit`
-- `SummarizationMiddleware`：它換掉前文的刪除傳不到外層圖，外層的對話歷史只會多一則英文摘要。前文要精簡在外層圖處理
+- 上限的 `thread_limit`：計數放在迴圈自己的 state，子圖跨輪不留，每輪都從 0 算。同一輪用 `run_limit`；整段對話的上限掛外層，見下節
+- `SummarizationMiddleware`：它換掉前文的刪除傳不到外層圖，外層的對話歷史只會多一則英文摘要。對話摘要掛外層，見下節
 
 - 只有 `ModelCallLimitMiddleware`、`ToolCallLimitMiddleware`（含子類）撞到上限時才收尾：kit 替它們塞的假回覆打標記，收尾只認這個標記。呼叫端別的 middleware 自己產生的回覆（擋輸入的拒絕、遮蔽過的回答）原樣留著
 - 撞到上限不丟錯、不中斷：迴圈結束，kit 拿已有的工具結果再呼叫一次模型（不綁工具）產生回答。上限只計迴圈裡帶工具的呼叫，收尾那次另計，耗時與 token 記在 `<flow>/kit_loop.after_agent`。子圖的收尾回答照一般串流；開放出口的收尾回答一樣先跑 `after` 再送
@@ -145,13 +145,61 @@ flow = build_react_subgraph(
 - 這一輪的 `outcome` 記 `limit_reached`；哪一個上限看 `STEP_FINISHED.metadata.effect` 落在哪個節點（例：`<flow>/ModelCallLimitMiddleware.before_model`），紀錄的 `timing.nodes[].effect` 同一份
 - `ToolCallLimitMiddleware` 的 `exit_behavior="continue"` 擋的是單一工具：迴圈繼續，那個節點記 `tool_limited`
 - 收尾呼叫失敗照一般錯誤處理，不重試
-- middleware 不得取名 `kit_loop`，建構時擋
+- middleware 不得取名 `kit_loop`、`kit_sent_context`，建構時擋
+
+### 上下文管理分兩層
+
+| 層 | 放什麼 | 改不改存起來的對話 | 例 |
+|---|---|---|---|
+| 外層（對話狀態所在的那一層） | 輪與輪之間的對話摘要、整段對話上限 | 改：摘要換掉較早的前文，存回外層的對話。這是唯一改存起來的對話的地方 | 40 輪的長對話：第 N 輪前文到門檻，較早的幾十則換成一則摘要，之後每輪送給模型的前文都是「摘要＋最近幾則＋這一輪」；跑到第 200 輪撞整段上限，回項目給的那一句 |
+| 子圖（同一輪的 ReAct 迴圈） | 只改這次送給模型的內容的裁剪 | 不改：checkpoint、紀錄的 `answers` 照原文 | 同一輪讀 6 份資料：第 7 次模型呼叫時，前 5 份的工具結果換成替換字樣再送出，最新一份照原文；存起來的 6 份工具結果都是原文 |
+
+外層用 `dev.chat.thread_context`：
+
+```python
+from langchain.agents.middleware import SummarizationMiddleware
+from dev.chat import IntentRouter, ThreadContext, ThreadTurnLimit
+
+context = ThreadContext(
+    summarization=SummarizationMiddleware(model=llm, trigger=("tokens", 4000), keep=("messages", 20)),
+    turn_limit=ThreadTurnLimit(max_turns=200, reply="這段對話太長了，請開一段新的對話"),
+)
+router = IntentRouter(flows=..., default_flow=..., checkpointer=..., thread_context=context)
+
+# 自組的外層圖：state 要有 messages 與 thread_turns（ChatState 都有），自己接 START
+entry = context.add_to(builder, then="first_node")
+builder.add_edge(START, entry)
+```
+
+- 每一輪最先跑：整段上限（`ThreadTurnLimit.before_agent`）→ 對話摘要（`SummarizationMiddleware.before_agent`）→ 原本的入口。節點名是 middleware 的形狀，manifest 與 graphdoc 當框架節點
+- 摘要的參數照 LangChain `SummarizationMiddleware` 的。只摘這一輪之前的對話：這一輪從最後一則使用者訊息算起，原樣接在後面，剛問的題不會被摘掉。`trigger` 也只算這一輪之前的對話
+- 整段上限的路由 `route_after_thread_turn_limit` 是框架路由，標籤檔不必宣告
+- 摘要訊息的身分是使用者訊息（LangChain 的做法），`ThreadHistoryReader` 不把它送給前端
+- 整段上限的計數存在外層 state 的 `thread_turns`，跨輪保留。一次 run 算一輪（含 agent 主動開場、前端工具帶結果回來）；interrupt 之後的 resume 不算。撞到時不丟錯：回 `reply`，這一輪不進子圖，`outcome` 記 `limit_reached`，`STEP_FINISHED.metadata.effect` 落在 `ThreadTurnLimit.before_agent`
+- 摘要真的換掉前文時，那一步記 `context_trimmed`，領域層出現「前文太長，已精簡」；沒摘要不出現
+- kit 不設預設的上限與門檻：`max_turns`、`reply`、摘要的 `trigger` 都由項目給
+
+子圖掛只改送出內容的 middleware，例 LangChain 的 context editing：
+
+```python
+from langchain.agents.middleware import ClearToolUsesEdit, ContextEditingMiddleware
+
+flow = build_react_subgraph(
+    llm=llm, tools=tools, system_prompt=prompt,
+    middleware=[ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=30000, keep=3)])],
+)
+```
+
+自己寫的也行：`wrap_model_call` 裡只用 `request.override(messages=...)` 換送出的內容，不回 state 更新。
+kit 在最內層比對送出的訊息與 state 的訊息，有被換掉或拿掉的就把模型節點這一步記成 `context_trimmed`
+（`<flow>/model`，同一輪只記第一次），領域層在模型節點的標籤後面接「前文太長，已精簡」；只多送訊息不算。
+任何換掉送出內容的修改都算，例如只遮個資的 `wrap_model_call` 也會記成這一句。
 
 ### 每一層看到什麼
 
 | 層 | 看到什麼 | 從哪裡讀 |
 |---|---|---|
-| 領域層（給使用者與營運） | 項目節點的標籤；工具呼叫寫「工具的領域名稱：對象」；middleware 真的起作用時一句結果（「查到上限，用手上的資料回答」；直接用 create_agent 掛 `SummarizationMiddleware` 的圖則是「前文太長，已精簡」）。沒起作用的 middleware 節點不出現 | `dev.manifest.domain_lines(manifest, steps)`，規則見 `manifest/README.md` |
+| 領域層（給使用者與營運） | 項目節點的標籤；工具呼叫寫「工具的領域名稱：對象」；middleware 真的起作用時一句結果（「查到上限，用手上的資料回答」；外層摘要或子圖的裁剪是「前文太長，已精簡」）。沒起作用的 middleware 節點不出現 | `dev.manifest.domain_lines(manifest, steps)`，規則見 `manifest/README.md` |
 | 技術層（給開發） | 節點 id、middleware 原名（`ModelCallLimitMiddleware.before_model`）、耗時、token | `STEP_*` 事件、紀錄的 `timing.nodes`、`dev.trace` |
 
 工具的領域名稱寫在節點標籤檔的 `[tools]`；圖上的工具沒寫，`graphdoc --require-declared` 擋。

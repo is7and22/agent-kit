@@ -2,7 +2,7 @@
 
 | 東西 | 認法 | 沒宣告時 |
 |---|---|---|
-| middleware 節點 | 節點名是 `<middleware 名>.<hook>`（hook 是 `before_agent`、`before_model`、`after_model`、`after_agent`） | 標籤用節點名本身，`layer = "technical"` |
+| middleware 節點 | 節點名是 `<middleware 名>.<hook>`（hook 是 `before_agent`、`before_model`、`after_model`、`after_agent`）；`dev.chat.thread_context` 的外層節點取同樣的形狀 | 標籤用節點名本身，`layer = "technical"` |
 | create_agent 的路由函式 | `ROUTE_LABELS` 的鍵 | 用表裡的判斷文字 |
 | middleware 的結果 | `EFFECT_LABELS` 的鍵（執行時由 `dev.chat.react_loop.middleware_effect` 判斷） | 圖上有 middleware 節點時整份寫進 manifest 的 `effects` |
 
@@ -24,6 +24,8 @@ ROUTE_LABELS = MappingProxyType(
         "tools_to_model": "工具跑完，回到模型？",
         "model_to_model": "結構化輸出好了嗎？",
         "jump_edge": "middleware 要跳到哪？",
+        # kit 外層的整段對話上限（`dev.chat.thread_context`）
+        "route_after_thread_turn_limit": "整段對話到上限了嗎？",
     }
 )
 

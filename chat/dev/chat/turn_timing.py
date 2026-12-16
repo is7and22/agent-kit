@@ -29,7 +29,7 @@ from uuid import UUID
 from langchain_core.callbacks import BaseCallbackHandler
 from loguru import logger
 
-from dev.chat.react_loop import middleware_effect, tool_calls_of
+from dev.chat.react_loop import CONTEXT_TRIMMED, CONTEXT_TRIMMED_EVENT, middleware_effect, tool_calls_of
 from dev.record import NodeTiming, ToolCallTarget, TurnTiming
 
 
@@ -66,6 +66,7 @@ class TurnTimingCollector(BaseCallbackHandler):
         self._nodes: dict[UUID, _NodeRun] = {}  # dict 保留插入順序＝開始順序
         self._llm_node: dict[UUID, UUID] = {}
         self._broken = False
+        self._trimmed = False
 
     # ── 小工具 ────────────────────────────────────────────────────
     def _nearest_node(self, run_id: UUID | None) -> UUID | None:
@@ -120,9 +121,22 @@ class TurnTimingCollector(BaseCallbackHandler):
         try:
             run = self._nodes.get(run_id)
             if run is not None:
-                run.effect = middleware_effect(run.name, outputs)
+                # 節點裡先發過的結果（`on_custom_event`）不被「節點輸出看不出結果」蓋掉
+                run.effect = middleware_effect(run.name, outputs) or run.effect
         except Exception:  # noqa: BLE001
             self._guard("on_chain_end")
+
+    def on_custom_event(self, name: str, data: Any, *, run_id: UUID, **kwargs: Any) -> None:
+        """`dev.chat.react_loop` 的探針發的「送出的內容被裁剪」：記在發出它的節點（模型節點）上。"""
+        try:
+            # 同一輪只記第一次：之後每次模型呼叫多半都還在裁，領域層一句就夠
+            if name == CONTEXT_TRIMMED_EVENT and not self._trimmed:
+                node = self._nearest_node(run_id)
+                if node is not None:
+                    self._nodes[node].effect = CONTEXT_TRIMMED
+                    self._trimmed = True
+        except Exception:  # noqa: BLE001
+            self._guard("on_custom_event")
 
     def on_chain_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         # interrupt 也走這裡（GraphInterrupt）：節點停在那一刻，耗時算到那一刻
