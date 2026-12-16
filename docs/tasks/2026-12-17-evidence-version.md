@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-evidence-version
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-16T13:25:22
+---
 # 依據帶版本，管理端看紀錄時標出「此後已改過」
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -55,3 +63,4 @@ authorized: 「共用要抽象到 agent kit」（2026-12-15，使用者對協調
 4. 3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 13:25 session-window：派出 backend-ak-evidence-version
