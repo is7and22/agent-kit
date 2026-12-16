@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-context-layers
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-16T13:41:22
+---
 # 上下文管理分兩層：外層的對話摘要與整段上限、子圖內只改送出內容的裁剪
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -52,3 +60,4 @@ v0.19.0 的子圖裡，摘要刪掉的前文只刪在子圖、外層存的對話
 5. 3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 13:41 session-window：派出 backend-ak-context-layers
