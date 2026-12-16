@@ -68,6 +68,28 @@
       "title": "EdgeData",
       "type": "object"
     },
+    "EffectLabel": {
+      "additionalProperties": false,
+      "description": "一種 middleware 結果在領域層的那一句（3 版起），例 `limit_reached` → 「查到上限，用手上的資料回答」。",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "EffectLabel",
+      "type": "object"
+    },
     "Group": {
       "additionalProperties": false,
       "description": "一個分組。節點的 `metadata.group` 指到這裡的 `id`。",
@@ -160,6 +182,19 @@
           "title": "Label",
           "type": "string"
         },
+        "layer": {
+          "anyOf": [
+            {
+              "const": "technical",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layer"
+        },
         "open_exit": {
           "anyOf": [
             {
@@ -214,22 +249,124 @@
       ],
       "title": "Outcome",
       "type": "object"
+    },
+    "ToolLabel": {
+      "additionalProperties": false,
+      "description": "一個工具在領域層的名字（3 版起）。工具節點的一步依它組成「讀單子：<對象>」。",
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "title": "ToolLabel",
+      "type": "object"
     }
   },
   "$id": "https://github.com/is7and22/agent-kit/manifest/manifest.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "一個 agent 的宣告。欄位意思見 README。",
-  "if": {
-    "properties": {
-      "schemaVersion": {
-        "const": 1
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          }
+        },
+        "required": [
+          "schemaVersion"
+        ]
+      },
+      "then": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "properties": {
+                "metadata": {
+                  "not": {
+                    "required": [
+                      "open_exit"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
-    "required": [
-      "schemaVersion"
-    ]
-  },
+    {
+      "if": {
+        "properties": {
+          "schemaVersion": {
+            "enum": [
+              1,
+              2
+            ]
+          }
+        },
+        "required": [
+          "schemaVersion"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "tools"
+              ]
+            },
+            {
+              "required": [
+                "effects"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "nodes": {
+            "items": {
+              "properties": {
+                "metadata": {
+                  "not": {
+                    "required": [
+                      "layer"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "description": "一個 agent 的宣告。欄位意思見 README。",
   "properties": {
     "edges": {
       "items": {
@@ -237,6 +374,21 @@
       },
       "title": "Edges",
       "type": "array"
+    },
+    "effects": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/EffectLabel"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Effects"
     },
     "examples": {
       "items": {
@@ -286,13 +438,29 @@
       "title": "Outcomes"
     },
     "schemaVersion": {
-      "default": 2,
+      "default": 3,
       "enum": [
         1,
-        2
+        2,
+        3
       ],
       "title": "Schemaversion",
       "type": "integer"
+    },
+    "tools": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/ToolLabel"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tools"
     },
     "version": {
       "pattern": "^[0-9a-f]{16}$",
@@ -306,23 +474,6 @@
     "version",
     "nodes"
   ],
-  "then": {
-    "properties": {
-      "nodes": {
-        "items": {
-          "properties": {
-            "metadata": {
-              "not": {
-                "required": [
-                  "open_exit"
-                ]
-              }
-            }
-          }
-        }
-      }
-    }
-  },
   "title": "AgentManifest",
   "type": "object"
 }

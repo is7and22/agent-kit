@@ -5,7 +5,7 @@
 | span | 怎麼認 |
 |---|---|
 | 一次提問的根 | `gen_ai_operation_name = invoke_agent`，且祖先裡沒有另一個 invoke_agent（子圖也會產 invoke_agent） |
-| 節點 | `gen_ai_operation_name = task`（`execute_task <節點>`）；名稱等於 agent 名稱的是子圖外殼，略過 |
+| 節點 | `gen_ai_operation_name = task`（`execute_task <節點>`）；名稱等於 agent 名稱的是子圖外殼，略過。LangChain middleware 的節點（`<名字>.before_model` 這類）多帶 `"layer": "technical"` |
 | 路由函式 | 父 span 也是節點的 task（條件邊在節點寫完之後跑，掛在該節點底下） |
 | 模型呼叫 | `gen_ai_operation_name` 是 chat 一類、不是 SERVER 的 span，且祖先裡沒有另一個模型呼叫 |
 | 模型閘道 | `gen_ai_operation_name` 是 chat 一類的 SERVER span；它掛在 HTTP client span 底下，跟模型呼叫是兄弟不是子孫，依時間配給同一個節點裡包住它的那次呼叫；配不到就自己算一次呼叫 |
@@ -34,6 +34,8 @@ MODEL_OPERATIONS = frozenset({"chat", "text_completion", "generate_content"})
 _DEFAULT_AGENT_NAMES = frozenset({"LangGraph"})
 _TOOL_IN_OPERATION = re.compile(r"tools/call\s+(\S+)\s*$")
 _MCP_IN_OPERATION = re.compile(r"^MCP send (\S+)")
+#: LangChain middleware 的節點名（與 `dev.manifest.framework` 同一條規則；本套件不 import 它）
+_MIDDLEWARE_NODE = re.compile(r"^.+\.(before_agent|before_model|after_model|after_agent)$")
 #: 畫面網址的時間窗前後各放寬多少（微秒）：span 的時間與畫面的查詢窗都是近似值
 _URL_PADDING_US = 60_000_000
 
@@ -182,9 +184,12 @@ class _Summarizer:
                             "duration_us": span.duration_us, "error": span.is_error})
             else:
                 node_id = ":".join(self._path(span))
-                out.append({"kind": "node", "id": node_id, "label": self.labels.nodes.get(node_id),
-                            "depth": len(self._path(span)) - 1, "offset_us": self._offset(span),
-                            "duration_us": span.duration_us, "error": span.is_error})
+                entry = {"kind": "node", "id": node_id, "label": self.labels.nodes.get(node_id),
+                         "depth": len(self._path(span)) - 1, "offset_us": self._offset(span),
+                         "duration_us": span.duration_us, "error": span.is_error}
+                if _MIDDLEWARE_NODE.match(_task_name(span)):
+                    entry["layer"] = "technical"
+                out.append(entry)
         return out
 
     # ---- 模型、工具、MCP ------------------------------------------------------
@@ -239,9 +244,12 @@ class _Summarizer:
                 match = _TOOL_IN_OPERATION.search(span.operation)
                 name = match.group(1) if match else span.operation
             node = self._node_of(span)
-            out.append({"name": name, "node": node, "node_display": self._node_display(node),
-                        "duration_us": span.duration_us, "offset_us": self._offset(span),
-                        "in_subtree": span.span_id in self.subtree, "error": span.is_error})
+            entry = {"name": name, "node": node, "node_display": self._node_display(node),
+                     "duration_us": span.duration_us, "offset_us": self._offset(span),
+                     "in_subtree": span.span_id in self.subtree, "error": span.is_error}
+            if name in self.labels.tools:
+                entry["label"] = self.labels.tools[name]
+            out.append(entry)
         return out
 
     def mcp_requests(self) -> list[dict[str, Any]]:

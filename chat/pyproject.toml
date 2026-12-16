@@ -12,6 +12,7 @@ dependencies = [
     "dev-record",
     "ag-ui-protocol>=1.0.0",
     "fastapi>=0.117.1",
+    "langchain>=1.0.0",
     "langchain-core>=1.0.0",
     "langgraph>=1.0.0",
     "loguru>=0.7.3",

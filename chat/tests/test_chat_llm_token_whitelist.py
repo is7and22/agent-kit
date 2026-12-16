@@ -135,4 +135,4 @@ def test_react_subgraph_declares_its_agent_node():
             return AIMessage(content="hi")
 
     graph = build_react_subgraph(llm=_Bindable(), tools=[], system_prompt="s")
-    assert "agent" in collect_llm_reply_nodes(graph)
+    assert "model" in collect_llm_reply_nodes(graph)   # create_agent 的模型節點（舊名 agent）

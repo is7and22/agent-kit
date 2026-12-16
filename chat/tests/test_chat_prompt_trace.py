@@ -65,7 +65,7 @@ async def test_react_subgraph_with_prompt_carries_name_and_sha(tmp_path: Path) -
     meta = recorder.calls[0]
     _assert_tagged(meta, "demo.system", prompt.sha)
     # 跟 LangGraph 與呼叫端的 metadata 合併，不蓋掉
-    assert meta["outer"] == "假" and meta["langgraph_node"] == "agent"
+    assert meta["outer"] == "假" and meta["langgraph_node"] == "model"   # create_agent 的模型節點（舊名 agent）
 
 
 async def test_react_subgraph_with_plain_string_is_unchanged(tmp_path: Path) -> None:

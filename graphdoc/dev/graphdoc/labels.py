@@ -11,7 +11,14 @@ group = "甲區"               # 選填：屬於哪一區。一個節點寫了�
 
 [routes.route_after_collect]  # 路由函式名（add_conditional_edges 的分支名，預設就是函式名）
 label = "欄位齊了嗎"          # 必填：菱形裡寫要判斷什麼
+
+[tools.read_ticket]           # 工具名（圖上工具節點裡的工具）
+label = "讀單子"              # 必填：領域層寫「做了什麼」
+target = "path"               # 選填：對象參數名
 ```
+
+框架的節點與路由（LangChain middleware 的節點、create_agent 的路由函式，見 `dev.manifest.framework`）
+不必宣告，不算未宣告；菱形用框架的預設判斷。圖上有工具節點時，工具沒寫 `[tools]` 算未宣告。
 
 宣告了圖上沒有的節點 id 或路由函式直接 raise：改了名字而沒改標籤檔，圖上會默默少一個名字。
 
@@ -23,6 +30,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from dev.manifest.framework import ROUTE_LABELS, is_middleware_node
 from dev.manifest.labels import LabelFile, check_against_graph, parse_label_file, read_label_file
 
 Labels = dict[str, dict[str, dict[str, str | None]]]
@@ -35,7 +43,8 @@ _NODE_KEYS = ("label", "domain", "group")
 def _legacy(labels: LabelFile) -> Labels:
     nodes = {i: {k: entry[k] for k in _NODE_KEYS if k in entry} for i, entry in labels.nodes.items()}
     routes: dict[str, dict[str, str | None]] = {r: {"label": e["label"]} for r, e in labels.routes.items()}
-    return {"nodes": nodes, "routes": routes}
+    tools: dict[str, dict[str, str | None]] = {t: {"label": e["label"]} for t, e in labels.tools.items()}
+    return {"nodes": nodes, "routes": routes, "tools": tools}
 
 
 def parse_labels(data: Mapping[str, object], source: str) -> Labels:
@@ -44,10 +53,12 @@ def parse_labels(data: Mapping[str, object], source: str) -> Labels:
     return _legacy(parse_label_file(data, source))
 
 
-def load_labels(path: Path, graph_ids: Iterable[str], routes: Iterable[str]) -> Labels:
-    """讀標籤檔並對照圖上的節點 id 與路由函式。宣告了圖上沒有的就 raise，訊息列出是哪幾個。"""
+def load_labels(
+    path: Path, graph_ids: Iterable[str], routes: Iterable[str], tools: Iterable[str] | None = None
+) -> Labels:
+    """讀標籤檔並對照圖上的節點 id、路由函式與工具。宣告了圖上沒有的就 raise，訊息列出是哪幾個。"""
     labels = read_label_file(path)
-    check_against_graph(labels, path.name, graph_ids, routes)
+    check_against_graph(labels, path.name, graph_ids, routes, tools)
     return _legacy(labels)
 
 
@@ -61,8 +72,12 @@ def _groups(nodes: Mapping[str, Mapping[str, str | None]]) -> list[dict[str, Any
 
 
 def flowchart_facts(structure: dict[str, Any] | None, ids: list[str], routes: list[str],
-                    labels_file: str | None, labels: Labels | None) -> dict[str, Any]:
+                    labels_file: str | None, labels: Labels | None,
+                    tools: list[str] | None = None) -> dict[str, Any]:
     """facts JSON 的 `flowchart`。未宣告依圖上順序；`required` 為真時 `--require-declared` 擋。
+
+    框架的節點（middleware 節點）不算未宣告；框架的路由函式沒宣告時用 `ROUTE_LABELS`。
+    圖上有工具節點（`tools` 非空）才多出 `tool_labels` 與 `undeclared_tool_labels`。
 
     標籤檔有節點寫了 `group` 才多出 `groups`（區清單）與每個標籤的 `group`（沒寫為 null）、
     `ungrouped`（圖上沒有 group 的節點，依圖上順序）；一個都沒寫的檔不出這些鍵。"""
@@ -75,11 +90,18 @@ def flowchart_facts(structure: dict[str, Any] | None, ids: list[str], routes: li
         "labels_file": labels_file,
         "required": labels_file is not None,
         "labels": {i: nodes[i] for i in ids if i in nodes},
-        "undeclared": [i for i in ids if i not in nodes],
-        "route_labels": {r: route_labels[r]["label"] for r in routes if r in route_labels},
-        "undeclared_routes": [r for r in routes if r not in route_labels],
+        "undeclared": [i for i in ids if i not in nodes and not is_middleware_node(i)],
+        "route_labels": {
+            r: route_labels[r]["label"] if r in route_labels else ROUTE_LABELS[r]
+            for r in routes if r in route_labels or r in ROUTE_LABELS
+        },
+        "undeclared_routes": [r for r in routes if r not in route_labels and r not in ROUTE_LABELS],
         "graph": structure,
     }
+    if tools:
+        tool_labels = labels.get("tools", {}) if labels else {}
+        facts["tool_labels"] = {t: tool_labels[t]["label"] for t in tools if t in tool_labels}
+        facts["undeclared_tool_labels"] = [t for t in tools if t not in tool_labels]
     if grouped:
         facts["groups"] = _groups(nodes)   # load_labels 已擋掉圖上沒有的 id
         facts["ungrouped"] = [i for i in ids if not (nodes.get(i) or {}).get("group")]

@@ -73,3 +73,17 @@ kit 的 ReAct 迴圈（約 150 行）就是 `create_agent` 的形狀：模型節
 
 ## 進度
 - 13:06 session-window：派出 backend-ak-create-agent
+- 13:09 backend-ak-create-agent：問協調：撞到上限時回答從哪來（LangChain 塞的是英文假回覆）。裁定：允許多一次不綁工具的收尾呼叫，英文訊息不送、不進回答；上限只計帶工具的呼叫，收尾另計；子圖收尾照串流，開放出口收尾先跑 after；失敗不重試。驗收 2 改讀為「第 3 次帶工具的呼叫前停下，接一次不綁工具的收尾呼叫」
+- 13:36 backend-ak-create-agent：實作完成。迴圈改用 `create_agent`，kit 的迴圈行為做成 `kit_loop` middleware（`chat/dev/chat/react_loop.py`）；兩個 build 函式加選填 `middleware=`；manifest 升 3 版（`layer`、`tools`、`effects`），讀取端照收 1、2 版；標籤檔加 `[tools]`；graphdoc `--require-declared` 擋沒寫領域名稱的工具，middleware 節點與 `model` 節點算框架；trace 標技術層節點、工具帶領域名稱；STEP_FINISHED 與紀錄的 timing 帶 `toolCalls`、`effect`；outcome 加 `limit_reached`；四份 README 更新
+- 13:36 backend-ak-create-agent：改了期望值的既有測試，逐條：
+  - test_chat_open_exit.py：節點名 `open/exit_agent` → `open/model`（兩處），create_agent 的模型節點名固定是 `model`；schemaVersion 2 → 3；同名隔離那條原本拿 `exit_agent` 撞別的 flow 的串流節點，現在出口模型節點帶 nostream 標籤，同名不再是問題，改成拿 `after` 的節點撞靜態回覆節點，另加兩條（after 節點不得跟迴圈節點同名、出口模型節點與串流 flow 同名可以）
+  - test_chat_llm_token_whitelist.py、test_chat_marker_collection_nested.py、test_chat_prompt_trace.py：ReAct 子圖的模型節點 `agent` → `model`，同上理由
+  - manifest/tests/test_manifest.py：schemaVersion 2 → 3（兩處）；「還沒有的版本」從 3 改 4
+- 13:36 backend-ak-create-agent：暫定：
+  - `build_manifest` 遇到圖上的工具沒寫 `[tools]` 不擋，領域層改寫工具名；擋在 graphdoc `--require-declared`（正式環境啟動不因此掛掉）
+  - `open_exit.AGENT_NODE`、`TOOLS_NODE` 名稱保留、值改成 `model`、`tools`
+  - 上限 middleware 的 `thread_limit` 與 `SummarizationMiddleware` 掛在這兩個 build 函式裡會靜默失效（計數跨輪不留；摘要的刪除傳不到外層圖，外層歷史只多一則英文摘要），建構時丟 `ValueError`。上下文裁剪的結果文字照單子收進 manifest，直接用 create_agent 的圖讀得到。要在 flow 裡支援裁剪需另開單
+  - 只有 `ModelCallLimitMiddleware`、`ToolCallLimitMiddleware`（含子類）會觸發收尾：建構時複製一份、替它們塞的假回覆打標記，收尾只認標記
+- 13:36 backend-ak-create-agent：技術 skill `python-expert` 載不到（Skill 工具回 Unknown skill，這台機器與 dave repo 都沒有），寫程式與審查照一般 Python 標準
+- 13:36 backend-ak-create-agent：diff 審查：唯讀子代理（python-expert 載不到，同上）。重要 3 條已修：(1) 收尾原本認「沒有模型標記的 AIMessage」，會把呼叫端 guardrail 的拒絕或遮蔽換掉、多打一次 LLM，改成只認上限 middleware 的標記，加測試；(2) SummarizationMiddleware 在子圖裡弄亂外層歷史、(3) thread_limit 不生效，兩者改為建構時擋，README 寫明。既有 1 條已補測試：混合呼叫先跑伺服器工具原本沒有測試守。小事已修：收尾回答連 content block 與 additional_kwargs 的工具呼叫一起清。留著的：收尾呼叫不經呼叫端的 wrap_model_call（照裁定不套 fallback／retry，動態提示詞與 PII 輸入遮蔽也不套）；呼叫端 after_model 在 AIMessage 後補 ToolMessage 時，「只剩用戶端工具就結束」不觸發；wrap_model_call 型 middleware 自己呼叫 LLM 的 token 在子圖裡可能被串出（待確認，未實測）。另：graphdoc `--require-declared` 會開始擋沒寫 `[tools]` 的既有項目，用 kit 迴圈的項目節點名會從 `agent`／`exit_agent` 變成 `model`，升版時要跟著改標籤檔
+- 13:36 backend-ak-create-agent：驗收：1 既有測試綠（改的期望值見上）；2 `test_limit_in_open_exit_stops_before_the_third_tool_call_and_answers_with_what_it_has`；3 `test_limit_in_open_exit_does_not_stream_before_after_nodes`；4 `test_require_declared_wants_tool_domain_names_but_not_middleware_nodes`；拿掉收尾、nostream、框架節點判斷、收尾標記、伺服器先跑，各自讓對應測試轉紅。5 Python 3.11 與 3.14 各 856 passed、57 skipped；mypy、lint-imports、pre-commit 綠

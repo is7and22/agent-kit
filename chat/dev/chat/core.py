@@ -10,7 +10,7 @@
 |---|---|
 | `RUN_STARTED` | 接了 manifest 時 `metadata.version`（之後的事件不再重複帶） |
 | `STEP_STARTED` | `stepName`（manifest 節點 id，子圖內 `外層/內層`）；`metadata` 是 `{stepIndex, startedAt}`（`stepIndex` 是這一輪第幾步，從 1 起） |
-| `STEP_FINISHED` | `stepName`；`metadata` 是 `{stepIndex, status, durationMs, modelCalls, inputTokens, outputTokens, errorCode?}`（`status` 是 `success`、`error`、`interrupted`、`cancelled`；`errorCode` 只在失敗時有，是例外類別名，不帶內文與堆疊） |
+| `STEP_FINISHED` | `stepName`；`metadata` 是 `{stepIndex, status, durationMs, modelCalls, inputTokens, outputTokens, errorCode?, toolCalls?, effect?}`（`toolCalls` 是工具節點這一步的 `[{name, target?}]`，`effect` 是 LangChain middleware 真的起作用時的結果種類）（`status` 是 `success`、`error`、`interrupted`、`cancelled`；`errorCode` 只在失敗時有，是例外類別名，不帶內文與堆疊） |
 | `ACTIVITY_SNAPSHOT` | 依分級送；`activityType` 是 `step_input` 或 `step_result`，`content` 是 `{stepName, stepIndex, data}` |
 | 文字、工具呼叫、`CUSTOM` | 同 `to_agui_events` |
 | `RUN_FINISHED` | `outcome` 照 AG-UI（成功或中斷）；`result` 是 `{status, outcome, totalMs, modelCalls, inputTokens, outputTokens, stepCount, version?, answerId?, traceId?}` |
@@ -39,8 +39,9 @@ STEP、`RUN_STARTED`、`RUN_ERROR` 的其餘欄位放各事件的 `metadata`，�
 ## outcome
 
 agent 送 `{"event": "outcome", "data": {"id": "<結果種類>"}}` 宣告這一輪的結果種類（manifest 的
-`outcomes`）；沒宣告時是終結的種類：`done`、`interrupt`、`error`、`cancelled`、`incomplete`。
-紀錄的 `outcome` 欄與 `RUN_FINISHED.result.outcome` 是同一個值。
+`outcomes`）；沒宣告時是終結的種類：`done`、`interrupt`、`error`、`cancelled`、`incomplete`，
+或 `limit_reached`（上限類 middleware 擋下迴圈、kit 用已有的結果收尾，見 `dev.chat.react_loop`；
+是哪一個上限看那一步 `STEP_FINISHED.metadata.effect` 與紀錄 `timing.nodes[].effect`）。紀錄的 `outcome` 欄與 `RUN_FINISHED.result.outcome` 是同一個值。
 
 ## agent 交的紀錄部分
 
@@ -87,6 +88,7 @@ from dev.chat.record import (
     role_from_identity,
     write_turn,
 )
+from dev.chat.react_loop import LIMIT_REACHED
 from dev.chat.record_part import collect_record_part
 from dev.record import AgentVersion, RecordStore, TurnKind
 
@@ -333,6 +335,10 @@ class _Steps:
         }
         if code is not None:
             meta["errorCode"] = code
+        if stat is not None and stat.tool_calls:
+            meta["toolCalls"] = [c.to_dict() for c in stat.tool_calls]
+        if stat is not None and stat.effect is not None:
+            meta["effect"] = stat.effect
         return StepFinishedEvent(step_name=step.path, metadata=meta)
 
     def _snapshot(self, step: _OpenStep, kind: str, value: Any) -> ActivitySnapshotEvent:
@@ -341,6 +347,11 @@ class _Steps:
             activity_type=kind,
             content={"stepName": step.path, "stepIndex": step.index, "data": jsonable(value)},
         )
+
+    def limit_reached(self) -> bool:
+        """這一輪有上限類 middleware 擋下迴圈（kit 已用已有的結果收尾）。"""
+        summary = self.snapshot()
+        return summary is not None and any(n.effect == LIMIT_REACHED for n in summary.nodes)
 
     def snapshot(self) -> TurnTiming | None:
         """這一輪的耗時摘要，只算一次：`RUN_FINISHED` 的總數與寫進紀錄的摘要用同一份。"""
@@ -423,6 +434,8 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
     kwargs: dict[str, Any] = dict(turn.common)
     # 收集器只在用得到時接上（要寫紀錄，或有步驟要填耗時）：其餘情況 callbacks 原樣轉交
     collector = _new_collector() if turn.recording is not None or streams_steps else None
+    if collector is not None and turn.manifest is not None and turn.manifest.tools:
+        collector.targets = {t.name: t.target for t in turn.manifest.tools if t.target}
     if collector is not None:
         kwargs["callbacks"] = [*(kwargs.get("callbacks") or ()), collector]
     if streams_steps:
@@ -468,7 +481,7 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
             interrupted = isinstance(event.outcome, RunFinishedInterruptOutcome)
             for ev in steps.close_open("interrupted" if interrupted else "cancelled"):
                 yield ev
-            outcome = declared or ("interrupt" if interrupted else "done")
+            outcome = declared or ("interrupt" if interrupted else LIMIT_REACHED if steps.limit_reached() else "done")
             answer_id = await write(outcome, pending, interrupted=interrupted)
             if answer_id is not None:
                 yield CustomEvent(name=ANSWER_RECORDED_EVENT, value={"answerId": answer_id})

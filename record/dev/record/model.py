@@ -139,32 +139,63 @@ class ConversationKey:
 
 
 @dataclass(frozen=True)
+class ToolCallTarget:
+    """工具節點的一次工具呼叫：工具名，與標籤檔宣告的對象參數的值（沒宣告或沒給為 None）。"""
+
+    name: str
+    target: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, **({"target": self.target} if self.target is not None else {})}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ToolCallTarget:
+        target = d.get("target")
+        return cls(name=str(d["name"]), target=str(target) if target is not None else None)
+
+
+@dataclass(frozen=True)
 class NodeTiming:
-    """一輪裡走過的一個節點。子圖內的節點名是 `外層/內層`；沒有模型呼叫的節點 token 為 0。"""
+    """一輪裡走過的一個節點。子圖內的節點名是 `外層/內層`；沒有模型呼叫的節點 token 為 0。
+
+    `tool_calls`：工具節點這一步呼叫的工具（領域層組「讀單子：<單號>」用）。
+    `effect`：LangChain middleware 節點這一步真的起作用時的結果種類（例 `limit_reached`）。
+    兩者沒有就不寫進 dict，舊紀錄讀回來是空的。
+    """
 
     node: str
     duration_ms: int
     model_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    tool_calls: tuple[ToolCallTarget, ...] = ()
+    effect: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "node": self.node,
             "duration_ms": self.duration_ms,
             "model_calls": self.model_calls,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
         }
+        if self.tool_calls:
+            out["tool_calls"] = [c.to_dict() for c in self.tool_calls]
+        if self.effect is not None:
+            out["effect"] = self.effect
+        return out
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> NodeTiming:
+        effect = d.get("effect")
         return cls(
             node=str(d["node"]),
             duration_ms=int(d["duration_ms"]),
             model_calls=int(d.get("model_calls", 0)),
             input_tokens=int(d.get("input_tokens", 0)),
             output_tokens=int(d.get("output_tokens", 0)),
+            tool_calls=tuple(ToolCallTarget.from_dict(c) for c in d.get("tool_calls") or ()),
+            effect=str(effect) if effect is not None else None,
         )
 
 

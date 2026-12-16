@@ -48,7 +48,7 @@ def _doc(labels_path: Path) -> dict[str, Any]:
 def test_build_matches_graph_and_labels(labels_path: Path) -> None:
     doc = _doc(labels_path)
     jsonschema.validate(doc, load_schema())
-    assert doc["schemaVersion"] == 2
+    assert doc["schemaVersion"] == 3   # 3 版加了領域層與技術層的欄位
     assert doc["groups"] == [{"id": "intake", "label": "接收"}, {"id": "answer", "label": "回答"}]
     assert {n["id"]: n["metadata"] for n in doc["nodes"]} == {
         "classify": {"label": "判斷問題", "domain": "通用", "group": "intake"},
@@ -273,7 +273,7 @@ def test_open_exit_marks_a_node_and_needs_version_2() -> None:
     new = _hand_made(2, open_exit=True)
     jsonschema.validate(new, load_schema())
     assert validate_manifest(new).nodes[0].metadata.open_exit is True
-    assert make_manifest({k: v for k, v in new.items() if k != "schemaVersion"}).schema_version == 2
+    assert make_manifest({k: v for k, v in new.items() if k != "schemaVersion"}).schema_version == 3   # 新產的一律帶目前版號
     with pytest.raises(ValidationError, match="open_exit"):
         validate_manifest(_hand_made(1, open_exit=True))
     with pytest.raises(jsonschema.ValidationError):
@@ -281,4 +281,4 @@ def test_open_exit_marks_a_node_and_needs_version_2() -> None:
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(_hand_made(2, open_exit=False), load_schema())
     with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate(_hand_made(3), load_schema())
+        jsonschema.validate(_hand_made(4), load_schema())   # 還沒有的版本（3 版已經有了）

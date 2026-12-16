@@ -250,3 +250,21 @@ def test_trace_without_invoke_agent_is_not_summarized() -> None:
 def test_labels_also_name_the_node_of_errors_and_calls(denied_rows: list[dict[str, Any]]) -> None:
     _, text, _ = _cli(DENIED, ["--labels", str(LABELS)], denied_rows)
     assert "demo-agent  GET：HTTP 401  於 N1 檢查角色" in text
+
+
+def test_middleware_nodes_are_marked_technical_and_tools_carry_their_label() -> None:
+    """create_agent 的迴圈：middleware 節點標技術層；標籤檔的 `[tools]` 名字跟著工具呼叫。"""
+    from dev.trace.labels import parse_labels
+
+    rows = _agent(
+        _span("m", "wf", 1_002, 1_000, "execute_task model", gen_ai_operation_name="task", gen_ai_task_name="model"),
+        _span("lim", "wf", 2_100, 10, "execute_task ModelCallLimitMiddleware.before_model",
+              gen_ai_operation_name="task", gen_ai_task_name="ModelCallLimitMiddleware.before_model"),
+        _span("t", "wf", 2_200, 500, "execute_task tools", gen_ai_operation_name="task", gen_ai_task_name="tools"),
+        _span("call", "t", 2_210, 400, "tools/call fake_search", mcp_method_name="tools/call"),
+    )
+    labels = parse_labels({"tools": {"fake_search": {"label": "查關鍵字", "target": "keyword"}}}, "labels.toml")
+    summary = summarize([parse_span(r) for r in rows], labels=labels)
+    layers = {n["id"]: n.get("layer") for n in summary["nodes"] if n["kind"] == "node"}
+    assert layers == {"model": None, "ModelCallLimitMiddleware.before_model": "technical", "tools": None}
+    assert [(c["name"], c.get("label")) for c in summary["tool_calls"]] == [("fake_search", "查關鍵字")]

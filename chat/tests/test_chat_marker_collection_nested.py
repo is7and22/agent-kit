@@ -47,7 +47,7 @@ def _nested_flow():
 
 
 def test_巢狀_flow_的_llm_節點收得到():
-    """`agent` 在 `chat` subgraph 裡面，必須收得到。
+    """`model` 在 `chat` subgraph 裡面，必須收得到。
 
     **斷言的是 `IntentRouter.llm_reply_nodes`，不是直接呼叫 collector。** 那個
     property 才是 `_stream` 實際用的東西；直接呼叫 collector 的話，「遞迴有沒有在
@@ -58,13 +58,13 @@ def test_巢狀_flow_的_llm_節點收得到():
     # 先釘住它真的是巢狀的：改成扁平的話這條就不再守它要守的東西，應該紅。
     top = {n for n in g.nodes if not n.startswith("__")}
     assert "chat" in top, f"示範 flow 不再把 react subgraph 掛成 chat 節點了：{sorted(top)}"
-    assert "agent" not in top, "agent 變成最上層節點了：這條測試驗的巢狀情形已不存在"
+    assert "model" not in top, "model 變成最上層節點了：這條測試驗的巢狀情形已不存在"
 
     router = IntentRouter(
         flows={"nested": g}, default_flow="nested",
         checkpointer=MemorySaver(), confidence_threshold=0.5,
     )
-    assert "agent" in router.llm_reply_nodes
+    assert "model" in router.llm_reply_nodes   # create_agent 的模型節點（舊名 agent）
 
 
 def test_外層的_text_reply_節點照樣收得到():

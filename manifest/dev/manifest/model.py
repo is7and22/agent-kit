@@ -14,8 +14,8 @@
 `version` 與 `schemaVersion` 之後：
 
 1. 值為 `None` 的選填欄位視同沒寫（不出現在序列化結果）
-2. `nodes` 依 `id`、`edges` 依（`source`、`target`、`conditional`、`data.label`）、`groups` 與
-   `outcomes` 依 `id` 排序；節點的 `emits` 去重後排序。`examples` 的順序算內容，不排
+2. `nodes` 依 `id`、`edges` 依（`source`、`target`、`conditional`、`data.label`）、`groups`、
+   `outcomes`、`effects` 依 `id`、`tools` 依 `name` 排序；節點的 `emits` 去重後排序。`examples` 的順序算內容，不排
 3. `json.dumps(sort_keys=True, ensure_ascii=False, separators=(",", ":"))`，UTF-8 編碼後雜湊
 
 所以同一份內容換個 dict 鍵順序、換個節點或邊的列出順序，算出同一個值；改任何一個標籤、
@@ -32,11 +32,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 #: 格式版本。欄位加、刪、改意思都要升（schema 不收未知欄位，舊讀取端會拒收新欄位），同時改 README 與重新產生 JSON Schema。
 #: 新產的 manifest 一律帶這個值；驗證收 `SUPPORTED_SCHEMA_VERSIONS` 裡的每一版，存檔裡的舊版照樣讀得回來
-SCHEMA_VERSION: Literal[2] = 2
-#: 讀得懂的格式版本。1 → 2：節點宣告加選填的 `open_exit`
-SUPPORTED_SCHEMA_VERSIONS: tuple[int, ...] = (1, 2)
+SCHEMA_VERSION: Literal[3] = 3
+#: 讀得懂的格式版本。1 → 2：節點宣告加選填的 `open_exit`；2 → 3：領域層與技術層（`layer`、`tools`、`effects`）
+SUPPORTED_SCHEMA_VERSIONS: tuple[int, ...] = (1, 2, 3)
 #: 第一個有 `nodes[].metadata.open_exit` 的格式版本
 OPEN_EXIT_SINCE = 2
+#: 第一個有 `nodes[].metadata.layer`、頂層 `tools`、`effects` 的格式版本
+LAYERS_SINCE = 3
+#: `nodes[].metadata.layer` 唯一的值：這個節點只在技術層出現
+TECHNICAL = "technical"
 
 #: 每一層的開始與結束。邊可以接到它們，它們不列在 `nodes`
 START = "__start__"
@@ -70,6 +74,9 @@ class NodeMetadata(BaseModel):
     #: 這個節點是 Routing 的開放出口（分流認不出的問題由模型從唯讀工具自己挑著答）。
     #: 只寫 `true` 或不寫；紀錄與畫面靠它認出「這一輪走了出口」
     open_exit: Literal[True] | None = None
+    #: 只寫 `"technical"` 或不寫（3 版起）：這個節點只在技術層出現（例 LangChain middleware 的節點）。
+    #: 領域層不畫它；它真的起作用時，領域層改畫 `effects` 裡對應的那一句
+    layer: Literal["technical"] | None = None
 
 
 class Node(BaseModel):
@@ -110,6 +117,26 @@ class Edge(BaseModel):
         return self
 
 
+class ToolLabel(BaseModel):
+    """一個工具在領域層的名字（3 版起）。工具節點的一步依它組成「讀單子：<對象>」。"""
+
+    model_config = _STRICT
+
+    name: str = _TEXT
+    label: str = _TEXT
+    #: 選填：對象參數名。步驟事件與紀錄的 `toolCalls[].target` 是這個參數的值
+    target: str | None = Field(default=None, min_length=1)
+
+
+class EffectLabel(BaseModel):
+    """一種 middleware 結果在領域層的那一句（3 版起），例 `limit_reached` → 「查到上限，用手上的資料回答」。"""
+
+    model_config = _STRICT
+
+    id: str = _TEXT
+    label: str = _TEXT
+
+
 class Outcome(BaseModel):
     """整次執行的一種結果。"""
 
@@ -126,18 +153,32 @@ class Manifest(BaseModel):
         extra="forbid",
         populate_by_name=True,
         title="AgentManifest",
-        # 1 版沒有 `open_exit`：寫進 JSON Schema，只用 schema 驗證的讀取端也擋得到（Python 另由 cross_field_errors 擋）
+        # 舊版沒有的欄位寫進 JSON Schema，只用 schema 驗證的讀取端也擋得到（Python 另由 cross_field_errors 擋）：
+        # 1 版沒有 `open_exit`；1、2 版沒有 `layer`、`tools`、`effects`
         json_schema_extra={
-            "if": {"properties": {"schemaVersion": {"const": 1}}, "required": ["schemaVersion"]},
-            "then": {
-                "properties": {
-                    "nodes": {"items": {"properties": {"metadata": {"not": {"required": ["open_exit"]}}}}}
-                }
-            },
+            "allOf": [
+                {
+                    "if": {"properties": {"schemaVersion": {"const": 1}}, "required": ["schemaVersion"]},
+                    "then": {
+                        "properties": {
+                            "nodes": {"items": {"properties": {"metadata": {"not": {"required": ["open_exit"]}}}}}
+                        }
+                    },
+                },
+                {
+                    "if": {"properties": {"schemaVersion": {"enum": [1, 2]}}, "required": ["schemaVersion"]},
+                    "then": {
+                        "not": {"anyOf": [{"required": ["tools"]}, {"required": ["effects"]}]},
+                        "properties": {
+                            "nodes": {"items": {"properties": {"metadata": {"not": {"required": ["layer"]}}}}}
+                        },
+                    },
+                },
+            ],
         },
     )
 
-    schema_version: Literal[1, 2] = Field(default=SCHEMA_VERSION, alias="schemaVersion")
+    schema_version: Literal[1, 2, 3] = Field(default=SCHEMA_VERSION, alias="schemaVersion")
     id: str = _TEXT
     name: str = _TEXT
     version: str = Field(pattern=r"^[0-9a-f]{16}$")
@@ -146,6 +187,10 @@ class Manifest(BaseModel):
     edges: list[Edge] = Field(default_factory=list)
     examples: list[str] = Field(default_factory=list)
     outcomes: list[Outcome] | None = None
+    #: 3 版起，選填：工具在領域層的名字
+    tools: list[ToolLabel] | None = None
+    #: 3 版起，選填：middleware 起作用時領域層的那一句
+    effects: list[EffectLabel] | None = None
 
     @model_validator(mode="after")
     def _cross_field(self) -> Manifest:
@@ -189,6 +234,21 @@ def cross_field_errors(manifest: Manifest) -> list[str]:
                 f"節點 {old} 寫了 open_exit，但 schemaVersion 是 {manifest.schema_version}："
                 f"這個欄位從 {OPEN_EXIT_SINCE} 版才有"
             )
+    if manifest.schema_version < LAYERS_SINCE:
+        layered = [n.id for n in manifest.nodes if n.metadata.layer]
+        extra = [k for k in ("tools", "effects") if getattr(manifest, k) is not None]
+        if layered or extra:
+            errors.append(
+                f"schemaVersion 是 {manifest.schema_version}，卻寫了 {extra + ([f'nodes {layered} 的 layer'] if layered else [])}："
+                f"這些欄位從 {LAYERS_SINCE} 版才有"
+            )
+    for key, items, field_name in (
+        ("tools", manifest.tools, "name"),
+        ("effects", manifest.effects, "id"),
+    ):
+        keys = [getattr(i, field_name) for i in items or ()]
+        if len(set(keys)) != len(keys):
+            errors.append(f"{key} 的 {field_name} 重複：{sorted(keys)}")
     allowed = _endpoints(set(ids))
     for edge in manifest.edges:
         for end in (edge.source, edge.target):
@@ -225,6 +285,10 @@ def canonical_content(data: dict[str, Any]) -> dict[str, Any]:
     content["groups"] = sorted(content.get("groups") or [], key=lambda g: str(g.get("id")))
     if "outcomes" in content:
         content["outcomes"] = sorted(content["outcomes"], key=lambda o: str(o.get("id")))
+    if "tools" in content:
+        content["tools"] = sorted(content["tools"], key=lambda t: str(t.get("name")))
+    if "effects" in content:
+        content["effects"] = sorted(content["effects"], key=lambda e: str(e.get("id")))
     content.setdefault("examples", [])
     return content
 
@@ -266,18 +330,22 @@ def validate_manifest(data: dict[str, Any]) -> Manifest:
 
 __all__ = [
     "END",
+    "LAYERS_SINCE",
     "OPEN_EXIT_SINCE",
     "SCHEMA_VERSION",
     "SEP",
     "SUPPORTED_SCHEMA_VERSIONS",
     "START",
+    "TECHNICAL",
     "Edge",
     "EdgeData",
+    "EffectLabel",
     "Group",
     "Manifest",
     "Node",
     "NodeMetadata",
     "Outcome",
+    "ToolLabel",
     "canonical_content",
     "compute_version",
     "cross_field_errors",

@@ -15,7 +15,14 @@ emits = ["user"]             # 選填：這個節點會產出給誰看的內文
 
 [routes.route_after_collect] # 路由函式名（add_conditional_edges 的分支名，預設就是函式名）
 label = "欄位齊了嗎"          # 必填：菱形裡寫要判斷什麼
+
+[tools.read_ticket]          # 工具名（圖上工具節點裡的工具）
+label = "讀單子"              # 必填：領域層寫「做了什麼」
+target = "path"              # 選填：對象參數名，領域層組成「讀單子：<path 的值>」
 ```
+
+LangChain middleware 的節點（`<名字>.before_model` 這類）與 `create_agent` 的路由函式是框架的，
+不必宣告：沒寫時 `build_manifest` 用 `dev.manifest.framework` 的預設。
 
 沒寫 `[groups]` 的檔，節點的 `group` 同時是分組 id 與顯示名稱（graphdoc 既有的寫法）。
 宣告了圖上沒有的節點 id 或路由函式直接 raise：改了名字而沒改標籤檔，圖上會默默少一個名字。
@@ -36,6 +43,7 @@ FIELDS = MappingProxyType(
         "nodes": frozenset({"label", "domain", "group", "parallel_group", "emits"}),
         "routes": frozenset({"label"}),
         "groups": frozenset({"label"}),
+        "tools": frozenset({"label", "target"}),
     }
 )
 
@@ -49,6 +57,8 @@ class LabelFile:
     nodes: dict[str, NodeLabel]
     routes: dict[str, dict[str, str]]
     groups: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: 工具名 → `{"label", "target"?}`
+    tools: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def _text(value: object, where: str, required: bool) -> str | None:
@@ -70,6 +80,8 @@ def _entry(key: str, name: str, entry: Mapping[str, object], where: str) -> dict
     if extra:
         raise ValueError(f"{where} 有不認得的欄位 {extra}；合法欄位：{sorted(FIELDS[key])}")
     out: dict[str, Any] = {"label": _text(entry.get("label"), f"{where} 的 label", required=True)}
+    if key == "tools" and "target" in entry:
+        out["target"] = _text(entry["target"], f"{where} 的 target", required=True)
     if key != "nodes":
         return out
     out["domain"] = _text(entry.get("domain"), f"{where} 的 domain", required=False)
@@ -100,12 +112,13 @@ def parse_label_file(data: Mapping[str, object], source: str) -> LabelFile:
     unknown = sorted(set(data) - set(FIELDS))
     if unknown:
         raise ValueError(
-            f"{source} 有不認得的鍵 {unknown}；只認 [nodes.<節點 id>]、[routes.<路由函式名>] 與 [groups.<分組 id>]"
+            f"{source} 有不認得的鍵 {unknown}；只認 [nodes.<節點 id>]、[routes.<路由函式名>]、[groups.<分組 id>] 與 [tools.<工具名>]"
         )
     labels = LabelFile(
         nodes=_section(data, "nodes", source),
         routes=_section(data, "routes", source),
         groups=_section(data, "groups", source),
+        tools=_section(data, "tools", source),
     )
     if labels.groups:
         for node_id, entry in labels.nodes.items():
@@ -123,12 +136,21 @@ def read_label_file(path: Path) -> LabelFile:
         return parse_label_file(tomllib.load(f), path.name)
 
 
-def check_against_graph(labels: LabelFile, source: str, graph_ids: Iterable[str], routes: Iterable[str]) -> None:
-    """宣告了圖上沒有的節點 id 或路由函式就 raise，訊息列出是哪幾個。"""
-    for declared, known, what in (
+def check_against_graph(
+    labels: LabelFile,
+    source: str,
+    graph_ids: Iterable[str],
+    routes: Iterable[str],
+    tools: Iterable[str] | None = None,
+) -> None:
+    """宣告了圖上沒有的節點 id、路由函式或工具（有給 `tools` 時）就 raise，訊息列出是哪幾個。"""
+    checks: list[tuple[Mapping[str, Any], set[str], str]] = [
         (labels.nodes, set(graph_ids), "節點 id"),
         (labels.routes, set(routes), "路由函式"),
-    ):
+    ]
+    if tools is not None:
+        checks.append((labels.tools, set(tools), "工具"))
+    for declared, known, what in checks:
         missing = sorted(set(declared) - known)
         if missing:
             raise ValueError(f"{source} 宣告了圖上沒有的{what}：{missing}；圖上的{what}：{sorted(known)}")

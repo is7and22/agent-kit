@@ -34,6 +34,7 @@ from typing import Any
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.constants import TAG_NOSTREAM
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -1124,8 +1125,10 @@ class IntentRouter:
                 # 1) LLM token stream → event: text
                 #    **白名單**：只有帶 `@llm_reply_node` 宣告的節點，token 才外流給使用者。
                 #    沒宣告一律丟掉（fail closed），理由見 `declare/llm_reply.py`。
+                #    帶 `nostream` 標籤的模型呼叫一律不送（開放出口的迴圈，見 `dev.chat.open_exit`）：
+                #    白名單只認節點名，create_agent 的模型節點在每個 flow 都叫 `model`
                 if kind == "on_chat_model_stream":
-                    if node not in llm_reply_nodes:
+                    if node not in llm_reply_nodes or TAG_NOSTREAM in (ev.get("tags") or ()):
                         continue
                     chunk = data.get("chunk")
                     # chunk 的 `.content` 不保證是字串，有些 provider 每個 token 都是

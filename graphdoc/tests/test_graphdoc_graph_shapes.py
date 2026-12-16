@@ -72,3 +72,61 @@ def test_nested_subgraph_declared_by_mark_node() -> None:
     _, _, marked = generate(_project(lambda: _nested_agent(marked=True)))
     assert "f:sub" not in marked["undeclared"]["nodes"]
     assert next(n for n in marked["nodes"] if n["id"] == "f:sub")["label"] == "巢狀子圖"
+
+
+def _labeled(tmp_path: Any, build: Any, labels: str) -> GraphDocProject:
+    (tmp_path / "graphdoc.toml").write_text('title = "假"\nnode_labels = "node_labels.toml"\n', encoding="utf-8")
+    (tmp_path / "node_labels.toml").write_text(labels, encoding="utf-8")
+    return GraphDocProject(slug="shape", config_path=tmp_path / "graphdoc.toml", build_agent=build)
+
+
+def _not_checkpoints(errors: list[str]) -> list[str]:
+    """設定檔沒列檢查點，檢查點那幾條跟本測試無關。"""
+    return [e for e in errors if not e.startswith("檢查點未宣告")]
+
+
+def _limited_react_agent() -> IntentRouter:
+    from langchain.agents.middleware import ModelCallLimitMiddleware
+
+    llm = _FakeToolLlm(messages=iter([AIMessage(content="假")]))
+    flow = build_react_subgraph(llm=llm, tools=[lookup_item], system_prompt="假",
+                                middleware=[ModelCallLimitMiddleware(run_limit=2)])
+    return IntentRouter(flows={"react": flow}, default_flow="react", checkpointer=InMemorySaver())
+
+
+_PROJECT_NODES = """\
+[nodes.intercept_turn]
+label = "攔截"
+[nodes.intercept_reply]
+label = "攔截回覆"
+[nodes.classify_intent]
+label = "判斷意圖"
+[nodes.confirm_client_tool_calls]
+label = "確認工具呼叫"
+[nodes.react]
+label = "查資料流程"
+[nodes."react:model"]
+label = "想下一步"
+[nodes."react:tools"]
+label = "查"
+[routes.route_after_intercept]
+label = "攔截了嗎？"
+[routes.route]
+label = "走哪個流程？"
+[routes.route_after_flow]
+label = "流程結束後？"
+"""
+
+
+def test_require_declared_wants_tool_domain_names_but_not_middleware_nodes(tmp_path: Any) -> None:
+    """驗收 4：項目的工具沒寫領域名稱 → 紅；middleware 的節點與 create_agent 的路由不必宣告。"""
+    _, _, facts = generate(_labeled(tmp_path, _limited_react_agent, _PROJECT_NODES))
+    errors = _not_checkpoints(undeclared_errors(facts))
+    assert errors == ["工具的領域名稱未宣告（node_labels.toml 沒有 [tools.lookup_item]）：lookup_item"]
+    ids = [n["id"] for n in facts["nodes"]]
+    assert "react:ModelCallLimitMiddleware.before_model" in ids, "測試要有 middleware 節點才驗得到"
+
+    tools = '[tools.lookup_item]\nlabel = "查品項"\ntarget = "item_id"\n'
+    _, _, facts = generate(_labeled(tmp_path, _limited_react_agent, _PROJECT_NODES + tools))
+    assert _not_checkpoints(undeclared_errors(facts)) == []
+    assert facts["flowchart"]["tool_labels"] == {"lookup_item": "查品項"}

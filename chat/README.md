@@ -14,7 +14,7 @@ LangGraph 對話 agent 的共用機制層：AG-UI 端點與事件轉換、interr
 | `record_turns(...)`、`build_record_router(...)` | `dev.record.RecordStore`（`store(request)`）、`verify_token`、`version`、`trace_id_of`、選填的 `entry_of`，見「對話紀錄與訊號」 |
 | `build_record_admin_router(...)` | `store`（`dev.record.RecordAdminStore`）、`verify_token`、`agent_ids`、`scope_of`（誰看得到哪些租戶）、選填的 `trace_links`、`trace_retention_days`、`evidence_changed`、`evidence_changed_timeout`，見「管理端讀紀錄」 |
 | `LLMIntentClassifier(...)` | `llm`（要有 `with_config`：trace 靠它帶 kit 提示詞 `chat.intent_classifier` 的指紋） |
-| `build_react_subgraph(...)` | `llm`、`tools`、`system_prompt`（字串，或 `dev.prompts` 載入的提示詞；後者 trace 帶 `prompt.name`、`prompt.sha`） |
+| `build_react_subgraph(...)` | `llm`、`tools`、`system_prompt`（字串，或 `dev.prompts` 載入的提示詞；後者 trace 帶 `prompt.name`、`prompt.sha`）、選填的 `middleware`（LangChain middleware，原樣掛上，見「ReAct 迴圈：create_agent 與 middleware」） |
 | `build_react_open_exit(...)` | 同上，加必填的 `after`（後段節點）；`tools` 每個都要宣告唯讀，見「Routing 的開放出口」 |
 
 - `verify_token(request)` 驗不過自己丟 `HTTPException(401)`，驗過回 `{"tenant_id", "user_id", "user_token"}`。`dev.infra.security.JwtVerifier.verify_bearer` 是現成的一種
@@ -84,7 +84,7 @@ router = IntentRouter(
 )
 ```
 
-圖的形狀：`exit_agent ⇄ exit_tools`，回答後依序跑 `after` 的節點，最後 `exit_reply` 送出，再到結束。節點名刻意不用 `agent`、`reply` 這類常見名字：回覆白名單只認節點名、跨 flow 取聯集。`IntentRouter` 建構時會擋出口節點與別的 flow 的回覆節點同名。
+圖的形狀：`model ⇄ tools`（create_agent 的迴圈，掛了 middleware 會多出 middleware 的節點），迴圈結束後依序跑 `after` 的節點，最後 `exit_reply` 送出，再到結束。回覆白名單只認節點名、跨 flow 取聯集，ReAct 子圖的模型節點也叫 `model`；出口的模型呼叫帶 LangGraph 的 `nostream` 標籤，串流一律不送帶這個標籤的 token，同名也不會漏。`IntentRouter` 建構時擋出口的 `exit_reply` 與別的 flow 的回覆節點同名，也擋 `after` 的節點與迴圈的節點同名。
 
 ### 何時用
 
@@ -96,13 +96,65 @@ agent 已有分流、固定流程只涵蓋已知用途，而使用者常問流�
 
 1. 工具只能唯讀。建構時逐一看工具的宣告：本 kit 的 `@domain_tool(effect=Effect.READ)`（`metadata["effect"] == "read"`），或 MCP 工具的 `readOnlyHint: true`（`langchain-mcp-adapters` 放在 `metadata["readOnlyHint"]`）。沒宣告、宣告不是唯讀、兩種宣告互相矛盾，一律丟 `NotReadOnlyToolError`，訊息列出是哪幾個工具、該怎麼改。只看宣告，不看名稱或描述：叫 `get_*` 的工具照樣可能寫入。用戶端宣告的工具（`client_tools`）出口不綁，它們在建構時驗不到；模型照歷史喊出的未綁定呼叫會從回覆拿掉。宣告只保證有宣告，不保證宣告為真（見 `dev.chat.declare` 的「邊界」）
 2. 回答先過後段檢查才送出。`after` 必填、沒有預設；真的不要後段檢查寫 `after=()`，讓讀程式的人看得到這個決定。後段節點要改回答，回傳同一個 `id` 的 `AIMessage`（`add_messages` 依 id 取代）。另加一則會讓原文留在對話歷史，`exit_reply` 發現就丟錯。送給使用者的是後段跑完後最後一則 `AIMessage`
-3. 紀錄看得出這一輪走了出口。出口的 `exit_agent` 是圖節點，照核心既有路徑出現在 `STEP_*` 事件與紀錄的 `timing.nodes`（`<flow>/exit_agent`）；它帶開放出口宣告，`build_manifest` 寫成該節點的 `metadata.open_exit: true`（見 `manifest/README.md`）
+3. 紀錄看得出這一輪走了出口。出口的 `model` 是圖節點，照核心既有路徑出現在 `STEP_*` 事件與紀錄的 `timing.nodes`（`<flow>/model`）；它帶開放出口宣告，`build_manifest` 寫成該節點的 `metadata.open_exit: true`（見 `manifest/README.md`）
 
 ### 不串流的理由
 
-出口的模型 token 不串給使用者（`exit_agent` 不貼 `@llm_reply_node`）。使用者收到的是後段節點處理過的完整回答，由出口自帶的 `exit_reply`（`@text_reply_node`）一次送出，content block 只送文字。串流的話，使用者在後段檢查跑之前就收到原文：遮蔽、引用檢查改得到 state 與紀錄，改不到已經送出去的字。等待期間的進度由步驟事件提供。
+出口的模型 token 不串給使用者（模型呼叫帶 `nostream` 標籤，撞到上限時的收尾呼叫也一樣）。使用者收到的是後段節點處理過的完整回答，由出口自帶的 `exit_reply`（`@text_reply_node`）一次送出，content block 只送文字。串流的話，使用者在後段檢查跑之前就收到原文：遮蔽、引用檢查改得到 state 與紀錄，改不到已經送出去的字。等待期間的進度由步驟事件提供。
 
 所以後段節點不得自己宣告成回覆節點（`@text_reply_node`、`@llm_reply_node`），建構時會擋：那會讓使用者收到兩份，或收到未經檢查的原文。
+
+## ReAct 迴圈：create_agent 與 middleware
+
+`build_react_subgraph` 與 `build_react_open_exit` 的迴圈用 LangChain 的 `create_agent` 組，kit 自己的迴圈行為做成一個 middleware（`kit_loop`，`dev.chat.react_loop`）掛在最外層。呼叫端給的 `middleware=` 原樣接在它後面，kit 不設預設值：不給就沒有呼叫上限、也不裁剪上下文。
+
+### 跟直接用 create_agent 差在哪
+
+| 行為 | 直接用 `create_agent` | kit 的迴圈 |
+|---|---|---|
+| 系統提示詞 | 建構時固定一份 | 每輪重組：提示詞加 `client_context` 的內容；歷史第一則已是系統訊息就不加 |
+| 用戶端宣告的工具 | 沒有 | 子圖每輪從 state 的 `client_tools` 重新綁；開放出口不綁 |
+| 一次回覆同時有伺服器工具與用戶端工具 | 都送 `tools` 節點 | 先跑伺服器工具；只剩用戶端工具時結束這一輪，交給前端執行 |
+| 模型喊了沒綁的工具 | 送 `tools` 節點，回錯誤訊息給模型 | 開放出口從回覆拿掉（含 content block 裡的） |
+| 上限 middleware 撞到（`exit_behavior="end"`） | 回一則英文的假回覆就結束 | 拿掉那則，用已有的工具結果做一次不綁工具的收尾呼叫，見下 |
+| 串流 | 模型節點的 token 都會出去 | 子圖照 `@llm_reply_node` 串流；開放出口不串流 |
+| Prompt trace | 沒有 | 模型呼叫帶 `prompt.name`、`prompt.sha` |
+
+### 掛上限與裁剪
+
+```python
+from langchain.agents.middleware import ModelCallLimitMiddleware, ToolCallLimitMiddleware
+
+flow = build_react_subgraph(
+    llm=llm, tools=tools, system_prompt=prompt,
+    middleware=[
+        ModelCallLimitMiddleware(run_limit=5),                          # 一輪最多 5 次帶工具的模型呼叫
+        ToolCallLimitMiddleware(tool_name="search", run_limit=3),       # 單一工具一輪最多 3 次
+    ],
+)
+```
+
+兩種設定在 flow 子圖裡不報錯、只會靜默失效，建構時直接擋（`ValueError`）：
+
+- 上限的 `thread_limit`：計數放在迴圈自己的 state，子圖跨輪不留，每輪都從 0 算。用 `run_limit`
+- `SummarizationMiddleware`：它換掉前文的刪除傳不到外層圖，外層的對話歷史只會多一則英文摘要。前文要精簡在外層圖處理
+
+- 只有 `ModelCallLimitMiddleware`、`ToolCallLimitMiddleware`（含子類）撞到上限時才收尾：kit 替它們塞的假回覆打標記，收尾只認這個標記。呼叫端別的 middleware 自己產生的回覆（擋輸入的拒絕、遮蔽過的回答）原樣留著
+- 撞到上限不丟錯、不中斷：迴圈結束，kit 拿已有的工具結果再呼叫一次模型（不綁工具）產生回答。上限只計迴圈裡帶工具的呼叫，收尾那次另計，耗時與 token 記在 `<flow>/kit_loop.after_agent`。子圖的收尾回答照一般串流；開放出口的收尾回答一樣先跑 `after` 再送
+- LangChain 塞的英文假回覆不送給使用者、不進回答、也不留在對話歷史
+- 這一輪的 `outcome` 記 `limit_reached`；哪一個上限看 `STEP_FINISHED.metadata.effect` 落在哪個節點（例：`<flow>/ModelCallLimitMiddleware.before_model`），紀錄的 `timing.nodes[].effect` 同一份
+- `ToolCallLimitMiddleware` 的 `exit_behavior="continue"` 擋的是單一工具：迴圈繼續，那個節點記 `tool_limited`
+- 收尾呼叫失敗照一般錯誤處理，不重試
+- middleware 不得取名 `kit_loop`，建構時擋
+
+### 每一層看到什麼
+
+| 層 | 看到什麼 | 從哪裡讀 |
+|---|---|---|
+| 領域層（給使用者與營運） | 項目節點的標籤；工具呼叫寫「工具的領域名稱：對象」；middleware 真的起作用時一句結果（「查到上限，用手上的資料回答」；直接用 create_agent 掛 `SummarizationMiddleware` 的圖則是「前文太長，已精簡」）。沒起作用的 middleware 節點不出現 | `dev.manifest.domain_lines(manifest, steps)`，規則見 `manifest/README.md` |
+| 技術層（給開發） | 節點 id、middleware 原名（`ModelCallLimitMiddleware.before_model`）、耗時、token | `STEP_*` 事件、紀錄的 `timing.nodes`、`dev.trace` |
+
+工具的領域名稱寫在節點標籤檔的 `[tools]`；圖上的工具沒寫，`graphdoc --require-declared` 擋。
 
 ## 續跑的保證
 

@@ -19,7 +19,7 @@ from dev.contracts.doc_config import GeneratorConfig
 from dev.contracts.graph import flow_names_of
 from dev.contracts.slot import validate_slots
 from dev.contracts.standard_ref import describe_standard
-from dev.graphdoc.flowread import flow_structure, node_ids, route_names
+from dev.graphdoc.flowread import flow_structure, node_ids, route_names, tool_names
 from dev.graphdoc.graphread import bound_tool_objects, compiled_graph, raw_mermaid, read_graph
 from dev.graphdoc.invariants import (
     InvariantContext,
@@ -179,8 +179,9 @@ def _flowchart(config: GeneratorConfig, base_dir: Path, compiled: Any) -> dict[s
     structure = flow_structure(compiled)
     ids = node_ids(structure) if structure is not None else []
     routes = route_names(structure) if structure is not None else []
-    labels = load_labels(base_dir / config.node_labels, ids, routes) if config.node_labels else None
-    return flowchart_facts(structure, ids, routes, config.node_labels, labels)
+    tools = tool_names(compiled)
+    labels = load_labels(base_dir / config.node_labels, ids, routes, tools) if config.node_labels else None
+    return flowchart_facts(structure, ids, routes, config.node_labels, labels, tools)
 
 
 def collect(project: GraphDocProject) -> dict[str, Any]:

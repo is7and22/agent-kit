@@ -11,10 +11,13 @@ from typing import Any
 from langgraph.prebuilt import ToolNode
 
 from dev.chat.declare import FlowGraphs
+from dev.manifest.framework import is_middleware_node
 
 #: kit 自己的節點（框架節點）住在這些子套件的模組裡。只列 kit 的子套件：項目若也用
 #: `dev` 命名空間，不會因此被當成 kit 而躲過 `--require-declared`
 _KIT_PREFIXES = ("dev.chat.", "dev.contracts.", "dev.eval.", "dev.graphdoc.", "dev.infra.")
+#: `create_agent` 自己的節點（`model`）住在這裡；kit 的迴圈層用它組，算框架節點
+_FRAMEWORK_PREFIXES = ("langchain.agents.",)
 _DECL_ATTRS = ("__node_label__", "__node_reads__", "__node_writes__")
 
 
@@ -32,8 +35,12 @@ class GraphNode:
 
     @property
     def is_kit(self) -> bool:
+        """kit 或框架的節點。LangChain middleware 的節點（`<名字>.before_model` 這類）一律算框架，
+        項目自己寫的 middleware 也一樣：節點是 create_agent 依 hook 產的，不是項目加的。"""
+        if is_middleware_node(self.id):
+            return True
         module = getattr(self.fn, "__module__", "") or ""  # 動態取值：任意可呼叫物件
-        return module.startswith(_KIT_PREFIXES)
+        return module.startswith(_KIT_PREFIXES + _FRAMEWORK_PREFIXES)
 
     @property
     def local_id(self) -> str:

@@ -133,3 +133,21 @@ def route_names(level: dict[str, Any]) -> list[str]:
         if "graph" in node:
             out += route_names(node["graph"])
     return list(dict.fromkeys(out))
+
+
+def tool_names(compiled: Any) -> list[str]:
+    """圖上工具節點（`ToolNode` 這類有 `tools_by_name` 的）裡的工具名，依出現順序、不重複，展開深度與 `flow_structure` 相同。"""
+
+    def walk(builder: StateGraph, depth: int) -> list[str]:
+        out: list[str] = []
+        for spec in builder.nodes.values():
+            tools = getattr(spec.runnable, "tools_by_name", None)  # 動態取值：ToolNode 才有
+            if isinstance(tools, dict):
+                out += [str(name) for name in tools]
+            sub = _builder_of(spec.runnable) if depth < _MAX_DEPTH else None
+            if sub is not None:
+                out += walk(sub, depth + 1)
+        return out
+
+    builder = _builder_of(compiled)
+    return list(dict.fromkeys(walk(builder, 0))) if builder is not None else []

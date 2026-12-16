@@ -7,23 +7,24 @@
 1. **工具只能唯讀。** 每個工具都要宣告唯讀，沒宣告或宣告不是唯讀就在建構時丟
    `NotReadOnlyToolError`。只看宣告，不看名稱或描述：叫 `get_*` 的工具照樣可能寫入。
    用戶端宣告的工具（`client_tools`）不綁：那些在建構時驗不到；模型照歷史喊出的未綁定呼叫會被拿掉
-2. **回答先過後段檢查才送出。** 模型 token 不串給使用者（`exit_agent` 不貼
-   `@llm_reply_node`），後段節點跑完後由出口自帶的 `exit_reply`（`@text_reply_node`）送出
-   最終文字。串流的話使用者在後段檢查之前就收到原文，遮蔽、引用檢查都來不及。
-   後段節點改寫回答要用同一個 id 取代；用新 id 另加一則，原文會留在對話歷史，
-   `exit_reply` 發現就丟錯，不送出
-3. **紀錄看得出這一輪走了出口。** `exit_agent` 節點帶開放出口宣告，`build_manifest` 把它寫成
+2. **回答先過後段檢查才送出。** 模型 token 不串給使用者：迴圈裡的模型呼叫帶 `nostream` 標籤
+   （`IntentRouter` 的白名單見到就丟，同名的模型節點在別的 flow 有宣告也一樣），後段節點跑完後
+   由出口自帶的 `exit_reply`（`@text_reply_node`）送出最終文字。串流的話使用者在後段檢查之前就
+   收到原文，遮蔽、引用檢查都來不及。後段節點改寫回答要用同一個 id 取代；用新 id 另加一則，
+   原文會留在對話歷史，`exit_reply` 發現就丟錯，不送出
+3. **紀錄看得出這一輪走了出口。** 模型節點帶開放出口宣告，`build_manifest` 把它寫成
    `metadata.open_exit: true`；它是圖節點，所以出現在步驟事件與 `timing.nodes`
 
-圖的形狀：
+迴圈是 LangChain `create_agent`（見 `dev.chat.react_loop`），後段節點與 `exit_reply` 接在它的
+結束之後，整張是同一層圖：
 
-    START → exit_agent ⇄ exit_tools
-              ↓ 回答了（沒有要呼叫工具）
-            after[0] → after[1] → … → exit_reply → END
+    START → [middleware 的 before_* 節點] → model ⇄ tools
+              ↓ 回答了（沒有要呼叫工具），或撞到上限（kit_loop.after_agent 收尾）
+            kit_loop.after_agent → after[0] → after[1] → … → exit_reply → END
 
-節點名刻意不用 `agent`、`reply` 這類常見名字：`IntentRouter` 的回覆白名單只認節點名、跨 flow
-取聯集，別的 flow 有同名的回覆節點時，出口的原文會被當成回覆送出。`IntentRouter` 建構時另外
-用 `assert_open_exit_names_isolated` 擋撞名。
+`exit_reply` 的名字刻意不用 `reply` 這類常見名字：`IntentRouter` 的回覆白名單只認節點名、跨 flow
+取聯集，別的 flow 有同名的回覆節點時會互相干擾。`IntentRouter` 建構時另外用
+`assert_open_exit_names_isolated` 擋後段節點撞名。
 
 用法（接在 `IntentRouter` 的 `default_flow`）：
 
@@ -32,6 +33,7 @@
         tools=[lookup_tool],                  # 每個都要宣告唯讀
         system_prompt=load_prompt("open_exit.system", PROMPTS),
         after=[("redact", redact_node)],      # 必填；真的沒有後段檢查要寫 after=()
+        middleware=[ModelCallLimitMiddleware(run_limit=5)],   # 選填；kit 不預設上限
     )
     router = IntentRouter(flows={..., "open": open_exit}, default_flow="open", ...)
 """
@@ -40,10 +42,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import BaseTool
-from langgraph.graph import END, StateGraph
+from langgraph.graph import END
 from loguru import logger
 
 from dev.chat.declare._node_markers import _subgraph_of, collect_marked_nodes
@@ -54,7 +57,8 @@ from dev.chat.declare import (
     collect_text_reply_nodes,
     text_reply_node,
 )
-from dev.chat.flow_builders import _add_react_loop
+from dev.chat.react_loop import KIT_AFTER_AGENT, MODEL_NODE, build_react_loop, model_function
+from dev.chat.react_loop import TOOLS_NODE as LOOP_TOOLS_NODE
 from dev.chat.state import ChatState
 from dev.prompts import Prompt, RenderedPrompt
 
@@ -63,11 +67,14 @@ from dev.prompts import Prompt, RenderedPrompt
 #: chat 不載入 dev.manifest（`test_chat_shared_layer_conformance`）
 OPEN_EXIT_MARKER = "__open_exit__"
 
-AGENT_NODE = "exit_agent"
-TOOLS_NODE = "exit_tools"
+#: 出口的模型與工具節點（create_agent 的節點名）。舊版是 `exit_agent`、`exit_tools`
+AGENT_NODE = MODEL_NODE
+TOOLS_NODE = LOOP_TOOLS_NODE
 REPLY_NODE = "exit_reply"
-#: 出口自己用的節點名，`after` 不得重名
-RESERVED_NODES = frozenset({AGENT_NODE, TOOLS_NODE, REPLY_NODE})
+#: 迴圈裡會呼叫模型、且呼叫帶 `nostream` 標籤的節點：token 白名單同名也不放行
+_NOSTREAM_NODES = frozenset({MODEL_NODE, KIT_AFTER_AGENT})
+#: 出口自己用的節點名，`after` 不得重名（迴圈的節點名另外在建構時比對）
+RESERVED_NODES = frozenset({REPLY_NODE})
 
 #: MCP 工具的唯讀宣告（MCP 規格的 `ToolAnnotations.readOnlyHint`）。
 #: `langchain-mcp-adapters` 把工具的 annotations 放進 `BaseTool.metadata`
@@ -135,8 +142,12 @@ def build_react_open_exit(
     system_prompt: str | Prompt | RenderedPrompt,
     after: Sequence[tuple[str, Callable[..., Any] | Any]],
     name_for_log: str = "open_exit",
+    middleware: Sequence[AgentMiddleware] = (),
 ):
     """建構開放出口 subgraph。三個條件與圖的形狀見模組 docstring。
+
+    `middleware`：LangChain 的 `AgentMiddleware`，原樣掛在迴圈上。上限類 middleware 撞到時
+    不丟錯：kit 用已有的結果做一次不綁工具的收尾呼叫，這個回答照樣先跑 `after` 再送。
 
     `after`：模型回答之後依序要跑的節點（名稱, 節點），例如遮蔽、引用檢查。必填、沒有預設：
     真的不要後段檢查，寫 `after=()` 讓讀程式的人看得到這個決定。後段節點要改回答，就回傳
@@ -156,21 +167,26 @@ def build_react_open_exit(
     if not steps:
         logger.info(f"[Flow:{name_for_log}] 開放出口沒有後段檢查（after=()）")
 
-    builder = StateGraph(ChatState)
-    first = names[0] if names else REPLY_NODE
-    agent_node = _add_react_loop(
-        builder,
+    loop = build_react_loop(
         llm=llm,
         tools=tools,
         system_prompt=system_prompt,
-        name_for_log=name_for_log,
-        answered=first,
+        middleware=middleware,
         client_tools=False,
         stream=False,
-        agent_name=AGENT_NODE,
-        tools_name=TOOLS_NODE,
+        name_for_log=name_for_log,
     )
-    setattr(agent_node, OPEN_EXIT_MARKER, True)
+    setattr(model_function(loop), OPEN_EXIT_MARKER, True)
+    builder = loop.builder
+    # create_agent 已經編譯過一次（那份不用）；不重設的話 LangGraph 對之後的 add_node／add_edge 發警告
+    builder.compiled = False
+    taken = sorted(set(names) & set(builder.nodes))
+    if taken:
+        raise ValueError(f"after 的節點名 {taken} 跟迴圈的節點撞名，換個名字")
+    # 迴圈的結束（kit_loop.after_agent → END）改接到後段的第一個節點
+    first = names[0] if names else REPLY_NODE
+    builder.edges.discard((KIT_AFTER_AGENT, END))
+    builder.add_edge(KIT_AFTER_AGENT, first)
 
     for name, node in steps:
         builder.add_node(name, node)
@@ -239,8 +255,10 @@ def assert_open_exit_names_isolated(flows: Mapping[str, Any]) -> None:
         for other_name, other in flows.items():
             if other_name == exit_name:
                 continue
-            replies = collect_llm_reply_nodes(other, recursive=True) | collect_text_reply_nodes(other, recursive=True)
-            clash = sorted(own & replies)
+            # 模型 token：迴圈的模型呼叫帶 nostream 標籤，白名單見到就丟，同名不算撞
+            streamed = (own - _NOSTREAM_NODES) & collect_llm_reply_nodes(other, recursive=True)
+            texted = own & collect_text_reply_nodes(other, recursive=True)
+            clash = sorted(streamed | texted)
             if clash:
                 raise ValueError(
                     f"開放出口 {exit_name!r} 的節點 {clash} 與 flow {other_name!r} 的回覆節點同名。"

@@ -68,10 +68,10 @@ trace id  0af7651916cd43dd8448eb211c80319c
 | 摘要裡的 | span |
 |---|---|
 | 一次提問 | `invoke_agent <agent>`，祖先裡沒有另一個 invoke_agent 的那個（子圖也會產 invoke_agent） |
-| 節點 | `execute_task <節點>`。子圖裡的節點 id 是 `flow:node`，同 graphdoc；名稱等於 agent 名稱的是子圖外殼，略過 |
+| 節點 | `execute_task <節點>`。子圖裡的節點 id 是 `flow:node`，同 graphdoc；名稱等於 agent 名稱的是子圖外殼，略過。LangChain middleware 的節點（`<名字>.before_model` 這類）在 `--json` 多帶 `"layer": "technical"` |
 | 路由函式（`↳`） | 掛在節點底下的 `execute_task`：條件邊在節點之後跑 |
 | 模型呼叫 | `gen_ai.operation.name` 是 chat 一類的最外層 span；token 讀 `gen_ai.usage.*`。底下那個 chat span 是模型閘道，只算耗時、不重複計次 |
-| 工具呼叫 | `mcp.method.name = tools/call` 或 `execute_tool` 的最外層 span（agent 等它的時間） |
+| 工具呼叫 | `mcp.method.name = tools/call` 或 `execute_tool` 的最外層 span（agent 等它的時間）。標籤檔有 `[tools.<名字>]` 時 `--json` 多帶 `label` |
 | 其他 MCP 請求 | server/discover、tools/list 這類，依方法合計 |
 | 錯誤 | `span_status = ERROR`，訊息取 status message、exception 事件、HTTP 狀態碼 |
 

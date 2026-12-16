@@ -73,6 +73,8 @@ label = "欄位齊了嗎"           # 必填：菱形裡寫要判斷什麼
 - 解析由 `dev.manifest.labels` 負責，正式環境產生 manifest 讀的是同一份檔。manifest 多認的欄位（`[groups.<id>]`、`parallel_group`、`emits`）graphdoc 不輸出，facts 與流程圖不受影響，見 `manifest/README.md`
 - 宣告了圖上沒有的節點 id 或路由函式：產生器直接報錯並列出是哪些
 - 圖上有而沒宣告的節點顯示 id、路由函式顯示函式名，列在圖下的「未宣告」；設定了 `node_labels` 時 `--require-declared` 會擋
+- 框架的節點與路由不必宣告：LangChain middleware 的節點（`<名字>.<hook>`）不算未宣告；create_agent 的路由函式（`model_to_tools` 這些）沒宣告時用 `dev.manifest.ROUTE_LABELS` 的判斷文字
+- 工具的領域名稱寫在 `[tools.<工具名>]`（`label` 必填、`target` 選填）。圖上有工具節點時，工具沒寫算未宣告，facts 的 `flowchart` 多出 `tool_labels` 與 `undeclared_tool_labels`，設定了 `node_labels` 時 `--require-declared` 會擋
 - 沒有 `node_labels` 的設定檔照舊可用：流程圖顯示 id，其他段落不變，`--require-declared` 不因標籤擋
 
 ### 區（`group`）
@@ -99,7 +101,7 @@ markdown 的流程圖段下多一張「節點與區」表。
 | 未宣告 | 沒寫宣告：項目自有節點缺 `@node_io`／`mark_node`、tool 缺 `@domain_tool(effect=)`、檢查點沒有任何落點 | 擋 |
 | 無法判定 | 宣告了，靜態看不出有沒有兌現（例：`interrupt()`、只宣告護欄而沒有 `enforces` 指到政策） | 不擋 |
 
-kit 自己的框架節點（`IntentRouter` 的入口節點、ReAct 子圖的 agent 節點）不算在項目頭上；ReAct 子圖的 `ToolNode` 綁的是項目的 tool，歸項目，它本身就算工具呼叫的宣告。巢狀子圖（`add_node("x", compiled)`）在已編譯圖上 `mark_node` 就算宣告。
+kit 自己的框架節點（`IntentRouter` 的入口節點、ReAct 迴圈的 `model` 節點與所有 LangChain middleware 節點，項目自己寫的 middleware 也算）不算在項目頭上；ReAct 子圖的 `ToolNode` 綁的是項目的 tool，歸項目，它本身就算工具呼叫的宣告。巢狀子圖（`add_node("x", compiled)`）在已編譯圖上 `mark_node` 就算宣告。
 
 ## 不變量
 

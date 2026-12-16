@@ -211,12 +211,12 @@ async def test_one_turn_through_the_exit() -> None:
     assert reply == REWRITTEN, f"回答沒經過後段節點：{reply!r}"
     summary = timing.summary()
     assert summary is not None
-    assert "open/exit_agent" in [n.node for n in summary.nodes]
+    assert "open/model" in [n.node for n in summary.nodes]
 
     manifest = build_manifest(agent, labels=_labels(agent), id="demo", name="示範")
     exits = [n.id for n in manifest.nodes if n.metadata.open_exit]
-    assert exits == ["open/exit_agent"]
-    assert manifest.schema_version == 2
+    assert exits == ["open/model"]
+    assert manifest.schema_version == 3   # 3 版加了領域層與技術層的欄位
     validate_manifest(manifest.to_json())
 
 
@@ -264,10 +264,23 @@ async def test_react_flow_in_the_same_router_still_streams() -> None:
 
 def test_after_node_named_like_another_flows_reply_node_is_refused() -> None:
     """回覆白名單只認節點名：後段節點與別的 flow 的 `@llm_reply_node` 同名，它的 token 會被放行。"""
-    react = build_react_subgraph(llm=_model(), tools=[], system_prompt="s")   # 模型節點叫 agent
-    exit_flow = build_react_open_exit(llm=_model(), tools=[], system_prompt="s", after=[("agent", redact)])
-    with pytest.raises(ValueError, match="agent"):
-        IntentRouter(flows={"react": react, "open": exit_flow}, default_flow="open", checkpointer=MemorySaver())
+    # 一般 ReAct flow 的回覆節點（model、kit_loop.after_agent）跟出口的迴圈同名，後段節點用不到這兩個名字
+    # （建構時就擋，見下一條）；這裡用固定回覆 flow 的 `reply`
+    known = build_static_reply_subgraph("固定回答", label="固定")   # 回覆節點叫 reply
+    exit_flow = build_react_open_exit(llm=_model(), tools=[], system_prompt="s", after=[("reply", redact)])
+    with pytest.raises(ValueError, match="reply"):
+        IntentRouter(flows={"known": known, "open": exit_flow}, default_flow="open", checkpointer=MemorySaver())
+
+
+def test_after_node_cannot_take_a_loop_node_name() -> None:
+    with pytest.raises(ValueError, match="撞名"):
+        build_react_open_exit(llm=_model(), tools=[], system_prompt="s", after=[("model", redact)])
+
+
+def test_exit_model_node_sharing_a_name_with_a_streaming_flow_is_allowed() -> None:
+    """兩邊的模型節點都叫 model：出口的模型呼叫帶 nostream 標籤，白名單同名也不放行，所以不擋。"""
+    react = build_react_subgraph(llm=_model(), tools=[], system_prompt="s")
+    IntentRouter(flows={"react": react, "open": _exit([])}, default_flow="open", checkpointer=MemorySaver())
 
 
 async def test_after_node_appending_instead_of_replacing_fails() -> None:

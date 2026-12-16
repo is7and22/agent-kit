@@ -43,7 +43,7 @@ chat 那側的接法見 `chat/README.md`。
 ### 入口與耗時摘要
 
 - `entry`：這一輪從哪個入口來，值由項目定（例 `playground`、`web`、`mcp`），可空。測試入口的紀錄照存，顯不顯示由列出時的篩選決定
-- `timing`（jsonb，可空）：`{"total_ms", "nodes": [{"node", "duration_ms", "model_calls", "input_tokens", "output_tokens"}]}`。節點依走過的順序，同一節點走兩次就是兩項；子圖內的節點寫成 `外層/內層`。型別是 `TurnTiming`、`NodeTiming`
+- `timing`（jsonb，可空）：`{"total_ms", "nodes": [{"node", "duration_ms", "model_calls", "input_tokens", "output_tokens", "tool_calls"?, "effect"?}]}`。`tool_calls` 是工具節點這一步呼叫的工具 `[{"name", "target"?}]`（`target` 是標籤檔宣告的對象參數的值），`effect` 是 LangChain middleware 節點真的起作用時的結果種類（例 `limit_reached`）；兩者沒有就不寫，舊列沒有這兩個鍵。節點依走過的順序，同一節點走兩次就是兩項；子圖內的節點寫成 `外層/內層`。型別是 `TurnTiming`、`NodeTiming`
 - 耗時摘要在寫回答的當下於行程內收（`dev.chat.turn_timing`），不事後查追蹤服務；收不到就寫空，回答照寫
 
 - `version`（可空）：這一輪用的 manifest 版本，對到 `manifest_versions`。Python 型別上叫 `manifest_version`（`AgentVersion` 已經用了 `version` 這個名字），管理端單筆回應是 `manifestVersion`

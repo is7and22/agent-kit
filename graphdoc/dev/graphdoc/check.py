@@ -50,6 +50,8 @@ def undeclared_errors(facts: dict[str, Any]) -> list[str]:
         errors += [f"節點標籤未宣告（{flow['labels_file']} 沒有這一節）：{n}" for n in flow["undeclared"]]
         errors += [f"路由判斷未宣告（{flow['labels_file']} 沒有 [routes.{r}]）：{r}"
                    for r in flow["undeclared_routes"]]
+        errors += [f"工具的領域名稱未宣告（{flow['labels_file']} 沒有 [tools.{t}]）：{t}"
+                   for t in flow.get("undeclared_tool_labels", [])]
     return errors
 
 

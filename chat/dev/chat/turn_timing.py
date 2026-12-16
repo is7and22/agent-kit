@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -29,7 +29,8 @@ from uuid import UUID
 from langchain_core.callbacks import BaseCallbackHandler
 from loguru import logger
 
-from dev.record import NodeTiming, TurnTiming
+from dev.chat.react_loop import middleware_effect, tool_calls_of
+from dev.record import NodeTiming, ToolCallTarget, TurnTiming
 
 
 @dataclass
@@ -42,6 +43,8 @@ class _NodeRun:
     input_tokens: int = 0
     output_tokens: int = 0
     children: int = 0
+    tool_calls: tuple[tuple[str, Mapping[str, Any]], ...] = ()
+    effect: str | None = None
 
 
 class TurnTimingCollector(BaseCallbackHandler):
@@ -51,9 +54,13 @@ class TurnTimingCollector(BaseCallbackHandler):
     run_inline = True
     raise_error = False
 
-    def __init__(self, clock: Callable[[], float] = time.perf_counter) -> None:
+    def __init__(
+        self, clock: Callable[[], float] = time.perf_counter, *, targets: Mapping[str, str] | None = None
+    ) -> None:
         super().__init__()
         self._clock = clock
+        #: 工具名 → 對象參數名（標籤檔 `[tools]` 的 `target`，經 manifest 給）。沒給的工具只記名字
+        self.targets: Mapping[str, str] = dict(targets or {})
         self.started = clock()
         self._parents: dict[UUID, UUID | None] = {}
         self._nodes: dict[UUID, _NodeRun] = {}  # dict 保留插入順序＝開始順序
@@ -94,7 +101,9 @@ class TurnTimingCollector(BaseCallbackHandler):
                 parent = self._nearest_node(parent_run_id)
                 if parent is not None:
                     self._nodes[parent].children += 1
-                self._nodes[run_id] = _NodeRun(name=str(node), parent_node=parent, started=self._clock())
+                self._nodes[run_id] = _NodeRun(
+                    name=str(node), parent_node=parent, started=self._clock(), tool_calls=tuple(tool_calls_of(inputs))
+                )
         except Exception:  # noqa: BLE001 — 收集器不得中斷這一輪
             self._guard("on_chain_start")
 
@@ -108,6 +117,12 @@ class TurnTimingCollector(BaseCallbackHandler):
 
     def on_chain_end(self, outputs: Any, *, run_id: UUID, **kwargs: Any) -> None:
         self._end(run_id)
+        try:
+            run = self._nodes.get(run_id)
+            if run is not None:
+                run.effect = middleware_effect(run.name, outputs)
+        except Exception:  # noqa: BLE001
+            self._guard("on_chain_end")
 
     def on_chain_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         # interrupt 也走這裡（GraphInterrupt）：節點停在那一刻，耗時算到那一刻
@@ -174,15 +189,7 @@ class TurnTimingCollector(BaseCallbackHandler):
             # 只是包住子圖的外層節點不列，自己有模型呼叫的才留（不然 token 會不見）
             if run.children and not run.model_calls:
                 continue
-            nodes.append(
-                NodeTiming(
-                    node=self._path(run_id),
-                    duration_ms=_ms((run.ended if run.ended is not None else now) - run.started),
-                    model_calls=run.model_calls,
-                    input_tokens=run.input_tokens,
-                    output_tokens=run.output_tokens,
-                )
-            )
+            nodes.append(self._timing(run_id, run, now))
         return TurnTiming(total_ms=_ms(now - self.started), nodes=tuple(nodes))
 
     def node_runs(self) -> list[NodeTiming] | None:
@@ -194,16 +201,24 @@ class TurnTimingCollector(BaseCallbackHandler):
         if self._broken:
             return None
         now = self._clock()
-        return [
-            NodeTiming(
-                node=self._path(run_id),
-                duration_ms=_ms((run.ended if run.ended is not None else now) - run.started),
-                model_calls=run.model_calls,
-                input_tokens=run.input_tokens,
-                output_tokens=run.output_tokens,
-            )
-            for run_id, run in self._nodes.items()
-        ]
+        return [self._timing(run_id, run, now) for run_id, run in self._nodes.items()]
+
+    def _timing(self, run_id: UUID, run: _NodeRun, now: float) -> NodeTiming:
+        return NodeTiming(
+            node=self._path(run_id),
+            duration_ms=_ms((run.ended if run.ended is not None else now) - run.started),
+            model_calls=run.model_calls,
+            input_tokens=run.input_tokens,
+            output_tokens=run.output_tokens,
+            tool_calls=tuple(ToolCallTarget(name, self._target(name, args)) for name, args in run.tool_calls),
+            effect=run.effect,
+        )
+
+    def _target(self, tool: str, args: Mapping[str, Any]) -> str | None:
+        """對象參數的值，轉成字串；標籤檔沒宣告對象參數、或這次呼叫沒給，回 None。"""
+        param = self.targets.get(tool)
+        value = args.get(param) if param else None
+        return None if value is None else str(value)
 
     def _path(self, run_id: UUID) -> str:
         names: list[str] = []
