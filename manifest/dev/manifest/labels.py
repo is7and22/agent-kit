@@ -16,10 +16,15 @@ emits = ["user"]             # 選填：這個節點會產出給誰看的內文
 [routes.route_after_collect] # 路由函式名（add_conditional_edges 的分支名，預設就是函式名）
 label = "欄位齊了嗎"          # 必填：菱形裡寫要判斷什麼
 
-[tools.read_ticket]          # 工具名（圖上工具節點裡的工具）
+[tools.read_ticket]          # 工具名（圖上工具節點裡的工具，或自寫節點用 report_tool_call 回報的名字）
 label = "讀單子"              # 必填：領域層寫「做了什麼」
 target = "path"              # 選填：對象參數名，領域層組成「讀單子：<path 的值>」
+reported_by = ["fetch"]      # 選填：哪幾個自寫節點回報這個工具（圖節點 id）。不在工具節點裡的工具必填
 ```
+
+工具節點（`ToolNode`）裡的工具從圖上讀得到；自寫節點呼叫的工具（`report_tool_call`，或節點裡直接
+呼叫的 LangChain tool）從圖上讀不到，宣告時寫 `reported_by` 指出是哪幾個節點，節點 id 要在圖上。
+同一個工具兩邊都用，仍只寫一節。
 
 LangChain middleware 的節點（`<名字>.before_model` 這類）與 `create_agent` 的路由函式是框架的，
 不必宣告：沒寫時 `build_manifest` 用 `dev.manifest.framework` 的預設。
@@ -43,7 +48,7 @@ FIELDS = MappingProxyType(
         "nodes": frozenset({"label", "domain", "group", "parallel_group", "emits"}),
         "routes": frozenset({"label"}),
         "groups": frozenset({"label"}),
-        "tools": frozenset({"label", "target"}),
+        "tools": frozenset({"label", "target", "reported_by"}),
     }
 )
 
@@ -57,7 +62,7 @@ class LabelFile:
     nodes: dict[str, NodeLabel]
     routes: dict[str, dict[str, str]]
     groups: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: 工具名 → `{"label", "target"?}`
+    #: 工具名 → `{"label", "target"?, "reported_by"?}`
     tools: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
@@ -82,6 +87,8 @@ def _entry(key: str, name: str, entry: Mapping[str, object], where: str) -> dict
     out: dict[str, Any] = {"label": _text(entry.get("label"), f"{where} 的 label", required=True)}
     if key == "tools" and "target" in entry:
         out["target"] = _text(entry["target"], f"{where} 的 target", required=True)
+    if key == "tools" and "reported_by" in entry:
+        out["reported_by"] = _texts(entry["reported_by"], f"{where} 的 reported_by")
     if key != "nodes":
         return out
     out["domain"] = _text(entry.get("domain"), f"{where} 的 domain", required=False)
@@ -143,17 +150,29 @@ def check_against_graph(
     routes: Iterable[str],
     tools: Iterable[str] | None = None,
 ) -> None:
-    """宣告了圖上沒有的節點 id、路由函式或工具（有給 `tools` 時）就 raise，訊息列出是哪幾個。"""
+    """宣告了圖上沒有的節點 id、路由函式或工具（有給 `tools` 時）就 raise，訊息列出是哪幾個。
+
+    寫了 `reported_by` 的工具算圖上有（自寫節點回報的），但它列的節點 id 要在圖上。"""
+    ids = set(graph_ids)
+    stale = {t: sorted(set(e["reported_by"]) - ids) for t, e in labels.tools.items() if "reported_by" in e}
+    stale = {t: missing for t, missing in stale.items() if missing}
+    if stale:
+        raise ValueError(f"{source} 的工具 reported_by 寫了圖上沒有的節點 id：{stale}；圖上的節點 id：{sorted(ids)}")
     checks: list[tuple[Mapping[str, Any], set[str], str]] = [
-        (labels.nodes, set(graph_ids), "節點 id"),
+        (labels.nodes, ids, "節點 id"),
         (labels.routes, set(routes), "路由函式"),
     ]
     if tools is not None:
-        checks.append((labels.tools, set(tools), "工具"))
+        checks.append((labels.tools, set(tools) | set(reported_tools(labels)), "工具"))
     for declared, known, what in checks:
         missing = sorted(set(declared) - known)
         if missing:
             raise ValueError(f"{source} 宣告了圖上沒有的{what}：{missing}；圖上的{what}：{sorted(known)}")
 
 
-__all__ = ["FIELDS", "LabelFile", "check_against_graph", "parse_label_file", "read_label_file"]
+def reported_tools(labels: LabelFile) -> list[str]:
+    """寫了 `reported_by` 的工具名（自寫節點回報的），依標籤檔順序。"""
+    return [t for t, e in labels.tools.items() if "reported_by" in e]
+
+
+__all__ = ["FIELDS", "LabelFile", "check_against_graph", "parse_label_file", "read_label_file", "reported_tools"]

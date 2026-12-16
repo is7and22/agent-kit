@@ -84,7 +84,7 @@ app.include_router(
 | `edges[].data.label` | 條件邊必填，菱形裡的判斷文字；一般邊有標籤才帶 |
 | `examples[]` | 試問提示，對照 A2A Agent Card 的 `skills[].examples` |
 | `outcomes[]` | 選填：一輪結束時的結果種類，由 agent 宣告。執行時 agent 送哪一種，見最後一節 |
-| `tools[]` | 選填（3 版起）：工具的領域名稱，`{name, label, target?}`。`name` 是工具名，`label` 是領域層寫的「做了什麼」，`target` 是哪個參數當對象（領域層寫成「label：參數值」）。從標籤檔的 `[tools]` 來，只收圖上有的工具 |
+| `tools[]` | 選填（3 版起）：工具的領域名稱，`{name, label, target?}`。`name` 是工具名，`label` 是領域層寫的「做了什麼」，`target` 是哪個參數當對象（領域層寫成「label：參數值」）。從標籤檔的 `[tools]` 來，收圖上工具節點裡的工具，與寫了 `reported_by` 的自寫節點工具 |
 | `effects[]` | 選填（3 版起）：middleware 起作用時領域層寫的句子，`{id, label}`。圖上有 middleware 節點時，`build_manifest` 寫入 kit 內建的那幾句（`dev.manifest.EFFECT_LABELS`） |
 
 驗證分兩層：
@@ -151,7 +151,10 @@ label = "走哪個流程？"           # 必填
 [tools.read_ticket]             # 工具名
 label = "讀單子"                # 必填：領域層的名字
 target = "path"                 # 選填：當對象的參數名
+reported_by = ["flow:fetch"]    # 選填：哪幾個自寫節點回報這個工具（圖節點 id）
 ```
+
+自寫節點呼叫的工具（`report_tool_call` 回報的，或節點裡直接呼叫的 LangChain tool）從圖上讀不到，宣告時寫 `reported_by`，列出呼叫它的節點；節點 id 不在圖上就 raise（改了節點名字而沒改標籤檔）。寫了 `reported_by` 的工具進 `tools[]`，回報時照它的 `target` 取對象。同一個工具 ToolNode 與自寫節點都用，仍只寫一節，`tools[]` 只有一列。`reported_by` 只用來對照圖，不進 manifest。沒宣告的工具照舊只記名字。
 
 框架的節點與路由不必宣告：LangChain middleware 的節點自動標成技術層；create_agent 的路由函式（`model_to_tools`、`tools_to_model`、`model_to_model`、`jump_edge`）沒宣告時用 `dev.manifest.ROUTE_LABELS` 的判斷文字。圖上的工具沒寫 `[tools]`，`build_manifest` 不擋（領域層改寫工具名），擋在 `graphdoc --require-declared`。
 

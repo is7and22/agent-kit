@@ -75,6 +75,7 @@ label = "欄位齊了嗎"           # 必填：菱形裡寫要判斷什麼
 - 圖上有而沒宣告的節點顯示 id、路由函式顯示函式名，列在圖下的「未宣告」；設定了 `node_labels` 時 `--require-declared` 會擋
 - 框架的節點與路由不必宣告：LangChain middleware 的節點（`<名字>.<hook>`）不算未宣告，kit 外層的上下文管理節點（`ThreadTurnLimit.before_agent`、`SummarizationMiddleware.before_agent`）同形狀也一樣；create_agent 的路由函式（`model_to_tools` 這些）沒宣告時用 `dev.manifest.ROUTE_LABELS` 的判斷文字
 - 工具的領域名稱寫在 `[tools.<工具名>]`（`label` 必填、`target` 選填）。圖上有工具節點時，工具沒寫算未宣告，facts 的 `flowchart` 多出 `tool_labels` 與 `undeclared_tool_labels`，設定了 `node_labels` 時 `--require-declared` 會擋
+- 自寫節點回報的工具（`report_tool_call`）從圖上讀不到：寫了 `[tools.<工具名>]` 要加 `reported_by = ["<圖節點 id>"]`，否則算宣告了圖上沒有的工具而報錯；`reported_by` 的節點 id 不在圖上也報錯。沒宣告的回報 `--require-declared` 不擋：產生文件時看不到執行期回報了哪些名字，紀錄照舊只記名字
 - 沒有 `node_labels` 的設定檔照舊可用：流程圖顯示 id，其他段落不變，`--require-declared` 不因標籤擋
 
 ### 區（`group`）

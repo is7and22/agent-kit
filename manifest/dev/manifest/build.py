@@ -19,7 +19,7 @@
 | `groups` | 標籤檔 `[groups]`；沒寫時取節點 `group` 的值，id 與名稱相同 |
 | `nodes[].metadata.open_exit` | 節點函式上的開放出口宣告（`build_react_open_exit` 貼的），不從標籤檔讀 |
 | `nodes[].metadata.layer` | LangChain middleware 的節點一律 `"technical"`（`dev.manifest.framework`） |
-| `tools` | 標籤檔 `[tools.<工具名>]`，只收圖上工具節點裡有的工具 |
+| `tools` | 標籤檔 `[tools.<工具名>]`，收圖上工具節點裡有的工具，與寫了 `reported_by` 的自寫節點工具；同名只一列 |
 | `effects` | 圖上有 middleware 節點時，kit 內建的結果文字（`dev.manifest.framework.EFFECT_LABELS`） |
 
 正式環境要的是完整的名字：圖上有節點或路由函式沒在標籤檔宣告就 raise，列出是哪幾個。框架的節點與
@@ -35,7 +35,7 @@ from typing import Any
 
 from dev.manifest.flowread import flow_structure, node_ids, open_exit_ids, route_names, tool_names
 from dev.manifest.framework import EFFECT_LABELS, ROUTE_LABELS, is_middleware_node
-from dev.manifest.labels import LabelFile, check_against_graph, read_label_file
+from dev.manifest.labels import LabelFile, check_against_graph, read_label_file, reported_tools
 from dev.manifest.model import SEP, TECHNICAL, Manifest, make_manifest
 
 
@@ -144,8 +144,11 @@ def build_manifest(
     }
     if outcomes is not None:
         data["outcomes"] = [dict(o) for o in outcomes]
+    # 工具節點的工具在前、自寫節點回報的在後，同名只一列；reported_by 只用來對照圖，不進 manifest
+    names = list(dict.fromkeys([*tools, *reported_tools(label_file)]))
     declared_tools = [
-        {"name": t, **label_file.tools[t]} for t in tools if t in label_file.tools
+        {"name": t, **{k: v for k, v in label_file.tools[t].items() if k != "reported_by"}}
+        for t in names if t in label_file.tools
     ]
     if declared_tools:
         data["tools"] = declared_tools

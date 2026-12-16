@@ -106,6 +106,29 @@ def test_label_file_tool_entry_shape(tmp_path: Path) -> None:
         read_label_file(_labels(tmp_path, '[tools.fake_search]\nlabel = "x"\nextra = 1\n'))
 
 
+def test_tool_on_tool_node_and_reported_by_custom_node_is_one_row(tmp_path: Path) -> None:
+    """同一個工具 ToolNode 與自寫節點都用：一節宣告、manifest 一列。會紅：產生兩列或 reported_by 漏進 manifest。"""
+    text = LABELS.replace('target = "keyword"\n', 'target = "keyword"\nreported_by = ["react:model"]\n')
+    manifest = build_manifest(_agent(), labels=_labels(tmp_path, text), id="demo", name="示範")
+    assert [(t.name, t.label, t.target) for t in manifest.tools or ()] == [("fake_search", "查關鍵字", "keyword")]
+    assert manifest.to_json()["tools"] == [{"name": "fake_search", "label": "查關鍵字", "target": "keyword"}]
+
+
+def test_reported_tool_is_declared_without_a_tool_node(tmp_path: Path) -> None:
+    """不在工具節點裡的工具寫了 reported_by 就收；節點 id 不在圖上就 raise。會紅：照舊擋掉或不查節點 id。"""
+    text = LABELS + '\n[tools.read_remote]\nlabel = "讀遠端"\ntarget = "ref"\nreported_by = ["react:model"]\n'
+    manifest = build_manifest(_agent(), labels=_labels(tmp_path, text), id="demo", name="示範")
+    assert [(t.name, t.target) for t in manifest.tools or ()] == [("fake_search", "keyword"), ("read_remote", "ref")]
+    assert domain_lines(manifest, [{"node": "react/model", "tool_calls": [{"name": "read_remote", "target": "R-1"}]}]) \
+        == ["讀遠端：R-1"]
+
+    stale = LABELS + '\n[tools.read_remote]\nlabel = "讀遠端"\nreported_by = ["react:gone"]\n'
+    with pytest.raises(ValueError, match="react:gone"):
+        build_manifest(_agent(), labels=_labels(tmp_path, stale), id="demo", name="示範")
+    with pytest.raises(ValueError, match="reported_by"):
+        read_label_file(_labels(tmp_path, '[tools.x]\nlabel = "x"\nreported_by = []\n'))
+
+
 def _hand_made(schema_version: int, **top: Any) -> dict[str, Any]:
     data: dict[str, Any] = {"id": "demo", "name": "示範", "schemaVersion": schema_version,
                             "nodes": [{"id": "a", "metadata": {"label": "甲"}}], **top}

@@ -346,6 +346,17 @@ app.include_router(
         ...
     ```
 
+    要記對象、在領域層顯示中文名稱，在標籤檔宣告這個工具並寫 `reported_by` 指出回報它的節點（見 `manifest/README.md`）：
+
+    ```toml
+    [tools.get_item]
+    label = "讀品項"
+    target = "ref"
+    reported_by = ["flow:read_item"]
+    ```
+
+    沒宣告的照舊只記名字，不丟例外
+
     sync 節點用 `report_tool_call`。在圖外呼叫不做事、不丟例外。經 LangChain tool 的呼叫不要再回報，否則記兩筆。底下是 custom event `kit_tool_called`（`TOOL_CALLED_EVENT`），要在別的執行緒或沒帶 contextvar 的地方回報，把節點的 `config` 用 `config=` 傳進去
 
 `build_record_router` 的三條路徑都只碰呼叫者自己的資料：

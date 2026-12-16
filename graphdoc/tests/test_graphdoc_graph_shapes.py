@@ -130,3 +130,15 @@ def test_require_declared_wants_tool_domain_names_but_not_middleware_nodes(tmp_p
     _, _, facts = generate(_labeled(tmp_path, _limited_react_agent, _PROJECT_NODES + tools))
     assert _not_checkpoints(undeclared_errors(facts)) == []
     assert facts["flowchart"]["tool_labels"] == {"lookup_item": "查品項"}
+
+
+def test_require_declared_accepts_a_reported_tool_and_does_not_ask_for_undeclared_reports(tmp_path: Any) -> None:
+    """自寫節點回報的工具寫 `reported_by` 宣告：不算「圖上沒有」；沒宣告的回報從圖上讀不到，不擋。
+
+    會紅：宣告了自寫節點的工具就 raise，或 `--require-declared` 要求回報的工具一定宣告。"""
+    tools = (
+        '[tools.lookup_item]\nlabel = "查品項"\n'
+        '[tools.read_remote]\nlabel = "讀遠端"\ntarget = "ref"\nreported_by = ["react:model"]\n'
+    )
+    _, _, facts = generate(_labeled(tmp_path, _limited_react_agent, _PROJECT_NODES + tools))
+    assert _not_checkpoints(undeclared_errors(facts)) == []

@@ -15,6 +15,7 @@ label = "欄位齊了嗎"          # 必填：菱形裡寫要判斷什麼
 [tools.read_ticket]           # 工具名（圖上工具節點裡的工具）
 label = "讀單子"              # 必填：領域層寫「做了什麼」
 target = "path"               # 選填：對象參數名
+reported_by = ["flow:fetch"]  # 選填：回報這個工具的自寫節點（圖節點 id）；不在工具節點裡的工具必填
 ```
 
 框架的節點與路由（LangChain middleware 的節點、create_agent 的路由函式，見 `dev.manifest.framework`）
