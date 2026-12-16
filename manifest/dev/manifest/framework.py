@@ -35,6 +35,7 @@ EFFECT_LABELS = MappingProxyType(
         "limit_reached": "查到上限，用手上的資料回答",
         "tool_limited": "這項查詢到上限，改用手上的資料",
         "context_trimmed": "前文太長，已精簡",
+        "thread_limit_reached": "這段對話已到上限",
     }
 )
 

@@ -29,7 +29,7 @@ kit 不設任何預設的上限或摘要門檻：兩樣都要呼叫端給。
 
 | 節點 | 做什麼 | 起作用時 |
 |---|---|---|
-| `ThreadTurnLimit.before_agent` | 數這段對話跑了幾輪（外層 state 的 `thread_turns`，跨輪保留），到上限就回 `reply` 結束這一輪 | 結果 `limit_reached`，outcome 也是；看節點名知道是整段上限 |
+| `ThreadTurnLimit.before_agent` | 數這段對話問了幾題（外層 state 的 `thread_turns`，跨輪保留），到上限就回 `reply` 結束這一輪 | 結果 `thread_limit_reached`（領域層「這段對話已到上限」），outcome 記 `limit_reached` |
 | `SummarizationMiddleware.before_agent` | 呼叫端給的 `SummarizationMiddleware` 判斷要不要摘要；要就把較早的前文換成一則摘要，存回外層的對話 | 結果 `context_trimmed` |
 
 節點名是 middleware 的形狀（`<名字>.<hook>`），所以 manifest 與 graphdoc 當框架節點（技術層、
@@ -39,8 +39,12 @@ kit 不設任何預設的上限或摘要門檻：兩樣都要呼叫端給。
 原樣接在摘要與保留的訊息後面。不這樣切的話，門檻設小時剛問的題會被一起摘掉，下一步接不上，
 也不會有錯誤訊息。
 
-一次 run 算一輪：使用者送一句、agent 主動開場、前端工具執行完帶結果回來，各算一輪。
-interrupt 之後的 resume 不從頭跑，不算。
+只算使用者送出的提問：這一輪的最後一則是使用者訊息、而且不是 agent 主動開場（`agent_initiated`）。
+沒有使用者訊息的 run（進頁開場、前端工具執行完帶結果回來）不計數、也不擋；interrupt 之後的 resume
+不從頭跑，本來就不經過這裡。
+
+重新載入對話時，摘要之前的訊息不會回到畫面：外層存的對話已經換成摘要，`ThreadHistoryReader`
+也不把摘要訊息送給前端。
 """
 from __future__ import annotations
 
@@ -53,11 +57,12 @@ from langgraph.graph import END, StateGraph
 from loguru import logger
 
 from dev.chat.declare import text_reply_node
-from dev.chat.react_loop import LIMIT_MARK, LIMIT_REACHED
+from dev.chat.react_loop import LIMIT_MARK, THREAD_LIMIT_REACHED
 from dev.contracts.node_io import mark_node, route_labels
 
-#: 外層 state 裡整段對話的輪數（`dev.chat.state.ChatState` 有這個欄位；自組的外層圖要自己宣告）
+#: 外層 state 裡整段對話問過幾題，與這一輪撞到上限沒有（`dev.chat.state.ChatState` 有這兩個欄位；自組的外層圖要自己宣告）
 THREAD_TURNS = "thread_turns"
+THREAD_LIMIT_HIT = "thread_limit_hit"
 #: 外層節點的 hook 名：在進子圖（agent）之前
 _HOOK = "before_agent"
 #: 整段上限節點的名字與節點名
@@ -102,6 +107,14 @@ def turn_start(messages: Sequence[AnyMessage]) -> int:
     return len(messages)
 
 
+def _is_question(state: dict[str, Any]) -> bool:
+    """這一輪是使用者送出的提問：不是 agent 主動開場，最後一則是使用者訊息（摘要訊息不算）。"""
+    if state.get("agent_initiated"):
+        return False
+    messages = state.get("messages") or []
+    return bool(messages) and isinstance(messages[-1], HumanMessage) and not is_summary(messages[-1])
+
+
 def _summary_node_name(summarization: SummarizationMiddleware) -> str:
     return f"{summarization.name}.{_HOOK}"
 
@@ -109,13 +122,14 @@ def _summary_node_name(summarization: SummarizationMiddleware) -> str:
 def _turn_limit_node(limit: ThreadTurnLimit) -> Callable[..., Any]:
     @text_reply_node
     async def thread_turn_limit(state: dict[str, Any]) -> dict[str, Any]:
+        if not _is_question(state):
+            return {THREAD_LIMIT_HIT: False}
         used = int(state.get(THREAD_TURNS) or 0)
         if used < limit.max_turns:
-            return {THREAD_TURNS: used + 1}
-        logger.info(f"[ThreadContext] 整段對話到上限（{limit.max_turns} 輪），這一輪只回收尾句")
-        # 撞到也加一：路由看 `thread_turns > max_turns` 判斷這一輪撞到了沒，不看訊息
-        reply = AIMessage(content=limit.reply, response_metadata={LIMIT_MARK: LIMIT_REACHED})
-        return {THREAD_TURNS: used + 1, "messages": [reply]}
+            return {THREAD_TURNS: used + 1, THREAD_LIMIT_HIT: False}
+        logger.info(f"[ThreadContext] 整段對話到上限（{limit.max_turns} 題），這一輪只回收尾句")
+        reply = AIMessage(content=limit.reply, response_metadata={LIMIT_MARK: THREAD_LIMIT_REACHED})
+        return {THREAD_LIMIT_HIT: True, "messages": [reply]}
 
     mark_node(thread_turn_limit, label="整段對話上限", phase="入口")
     return thread_turn_limit
@@ -124,7 +138,8 @@ def _turn_limit_node(limit: ThreadTurnLimit) -> Callable[..., Any]:
 def _turn_limit_route(limit: ThreadTurnLimit) -> Callable[..., str]:
     @route_labels({_HIT: "整段對話到上限，回收尾句", _WITHIN: "還沒到上限"})
     def route_after_thread_turn_limit(state: dict[str, Any]) -> str:
-        return _HIT if int(state.get(THREAD_TURNS) or 0) > limit.max_turns else _WITHIN
+        # 上限節點每輪都寫這個欄位，所以讀到的一定是這一輪的
+        return _HIT if state.get(THREAD_LIMIT_HIT) else _WITHIN
 
     return route_after_thread_turn_limit
 
@@ -183,10 +198,12 @@ class ThreadContext:
         channels = getattr(builder, "channels", {})  # 動態取值：StateGraph 的 channel 表
         if "messages" not in channels:
             raise ValueError("外層圖的 state 要有 messages")
-        if self.turn_limit is not None and THREAD_TURNS not in channels:
+        missing = [k for k in (THREAD_TURNS, THREAD_LIMIT_HIT) if k not in channels]
+        if self.turn_limit is not None and missing:
             raise ValueError(
-                f"整段對話上限的計數要存在外層 state：state schema 加 `{THREAD_TURNS}: int | None`"
-                "（`dev.chat.state.ChatState` 已有）。沒有它計數每輪歸零，上限永遠撞不到"
+                f"整段對話上限的計數要存在外層 state：state schema 加 `{THREAD_TURNS}: int | None`、"
+                f"`{THREAD_LIMIT_HIT}: bool | None`（`dev.chat.state.ChatState` 已有），缺 {missing}。"
+                "沒有它計數每輪歸零，上限永遠撞不到"
             )
         entry = then
         if self.summarization is not None:
@@ -205,6 +222,7 @@ class ThreadContext:
 
 __all__ = [
     "SUMMARY_SOURCE",
+    "THREAD_LIMIT_HIT",
     "THREAD_TURNS",
     "TURN_LIMIT",
     "TURN_LIMIT_NODE",

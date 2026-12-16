@@ -35,7 +35,7 @@ from dev.chat.declare import Effect, domain_tool
 from dev.chat.flow_builders import build_react_subgraph
 from dev.chat.history import ThreadHistoryReader
 from dev.chat.intent_router import IntentRouter
-from dev.chat.react_loop import CONTEXT_TRIMMED, LIMIT_REACHED, sent_context_trimmed
+from dev.chat.react_loop import CONTEXT_TRIMMED, LIMIT_REACHED, THREAD_LIMIT_REACHED, sent_context_trimmed
 from dev.chat.state import ChatState
 from dev.chat.thread_context import TURN_LIMIT_NODE, ThreadContext, ThreadTurnLimit, is_summary
 from dev.chat.turn_timing import TurnTimingCollector
@@ -302,15 +302,21 @@ async def test_thread_turn_limit_hits_on_the_fourth_turn_and_says_which_limit() 
     finished = next(e for e in fourth if e["type"] == "RUN_FINISHED")
     assert finished["result"]["outcome"] == LIMIT_REACHED
     steps = [e for e in fourth if e["type"] == "STEP_FINISHED"]
-    assert [e["stepName"] for e in steps if e["metadata"].get("effect") == LIMIT_REACHED] == [TURN_LIMIT_NODE]
+    # 看得出是整段上限：結果種類跟單輪上限分開，落在整段上限的節點
+    assert [(e["stepName"], e["metadata"]["effect"]) for e in steps if e["metadata"].get("effect")] == [
+        (TURN_LIMIT_NODE, THREAD_LIMIT_REACHED)
+    ]
     assert [a.outcome for a in store.answers] == ["done", "done", "done", LIMIT_REACHED]
     timing = store.answers[3].timing
-    assert timing is not None and [n.node for n in timing.nodes if n.effect == LIMIT_REACHED] == [TURN_LIMIT_NODE]
+    assert timing is not None
+    assert [(n.node, n.effect) for n in timing.nodes if n.effect] == [(TURN_LIMIT_NODE, THREAD_LIMIT_REACHED)]
     # 前 3 輪節點有跑、沒有結果
     for run in runs[:3]:
         assert not [e for e in run if e["type"] == "STEP_FINISHED" and e["metadata"].get("effect")]
     lines = domain_lines(manifest, [step_from_event(e["stepName"], e["metadata"]) for e in steps])
-    assert lines.count(EFFECT_LABELS[LIMIT_REACHED]) == 1
+    assert lines.count(EFFECT_LABELS[THREAD_LIMIT_REACHED]) == 1
+    assert EFFECT_LABELS[THREAD_LIMIT_REACHED] != EFFECT_LABELS[LIMIT_REACHED]
+    assert EFFECT_LABELS[LIMIT_REACHED] not in lines
     assert not any("ThreadTurnLimit" in line for line in lines), lines
     validate_manifest(manifest.to_json())
 
@@ -328,6 +334,53 @@ async def test_thread_turn_limit_keeps_replying_after_it_is_hit() -> None:
 
 class Plain(TypedDict):
     messages: Annotated[list, add_messages]
+
+
+async def test_runs_without_a_user_message_are_not_counted() -> None:
+    """進頁開場 3 次再問 3 題：上限 3 時第 3 題照答，第 4 題才撞。"""
+    model = _model()
+    flow = build_react_subgraph(llm=model, tools=[], system_prompt="s")
+    agent = IntentRouter(flows={"react": flow}, default_flow="react", checkpointer=MemorySaver(),
+                         entry_flow="react",
+                         thread_context=ThreadContext(turn_limit=ThreadTurnLimit(max_turns=3, reply=LIMIT_REPLY)))
+
+    async def open_page() -> None:
+        async for _ in agent.astream_events(thread_id="t", message=None):
+            pass
+
+    for _ in range(3):
+        await open_page()
+    replies = [await agent.chat(thread_id="t", message=q) for q in ("一", "二", "三", "四")]
+    assert replies[:3] == [_answer(3), _answer(4), _answer(5)]
+    assert replies[3] == LIMIT_REPLY
+    # 撞到之後進頁開場不計數、也不擋
+    await open_page()
+    assert model.i == 7
+    graph = agent.get_compiled_graph()
+    state = await graph.aget_state({"configurable": {"thread_id": "t"}})
+    assert state.values["thread_turns"] == 3
+
+
+async def test_client_tool_result_run_is_not_counted() -> None:
+    """前端工具帶結果回來的 run 不是提問：不計數。"""
+    seen: list[int] = []
+
+    async def flow(state: ChatState) -> dict[str, Any]:
+        seen.append(len(state["messages"]))
+        return {"messages": [AIMessage(content="好")]}
+
+    builder = StateGraph(ChatState)
+    builder.add_node("flow", flow)
+    builder.add_edge("flow", END)
+    limit = ThreadContext(turn_limit=ThreadTurnLimit(max_turns=1, reply=LIMIT_REPLY))
+    builder.add_edge(START, limit.add_to(builder, then="flow"))
+    graph = builder.compile(checkpointer=MemorySaver())
+    config = {"configurable": {"thread_id": "t"}}
+    await graph.ainvoke({"messages": [HumanMessage(content="問")]}, config)
+    out = await graph.ainvoke({"messages": [ToolMessage(content="前端做完了", tool_call_id="nav-1")]}, config)
+    assert out["messages"][-1].content == "好" and out["thread_turns"] == 1
+    out = await graph.ainvoke({"messages": [HumanMessage(content="再問")]}, config)
+    assert out["messages"][-1].content == LIMIT_REPLY
 
 
 def test_turn_limit_needs_the_counter_in_the_outer_state() -> None:
@@ -361,7 +414,7 @@ async def test_context_hook_works_on_a_self_built_outer_graph() -> None:
     for n in range(1, 7):
         out = await graph.ainvoke({"messages": [HumanMessage(content=f"問 {n}")]}, config)
     assert out["messages"][-1].content == LIMIT_REPLY
-    assert out["thread_turns"] == 6
+    assert out["thread_turns"] == 5
     assert any(is_summary(m) for m in out["messages"])
 
 

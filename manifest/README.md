@@ -199,8 +199,8 @@ target = "path"                 # 選填：當對象的參數名
 - `stepIndex` 是這一輪的第幾步，從 1 起算；同一節點走兩次，兩步的 `stepIndex` 不同。只送 manifest 裡有的節點
 - `status`：`success`、`error`、`interrupted`、`cancelled`。`errorCode` 只放例外類別名，不帶內文與堆疊。節點丟例外或被中斷時，還沒結束的步驟在終結事件前一定會補上 `STEP_FINISHED`
 - `durationMs`、`modelCalls`、token 與寫進紀錄的耗時摘要是同一份資料（`TurnTimingCollector`）
-- `toolCalls`：工具節點這一步跑了哪些工具，`[{name, target?}]`；`target` 是 `tools[].target` 指的參數值。`effect`：middleware 節點這一步真的起作用才有（`limit_reached` 上限擋下迴圈或整段對話到上限、`tool_limited` 單一工具到上限、`context_trimmed` 前文被精簡）。`context_trimmed` 也會落在子圖的模型節點（`<flow>/model`）：呼叫端的 middleware 裁剪了這次送出的內容。外層的上下文管理節點（`ThreadTurnLimit.before_agent`、`SummarizationMiddleware.before_agent`，見 `dev.chat.thread_context`）是 middleware 的形狀，同樣當框架節點。紀錄的 `timing.nodes[]` 帶同樣的 `tool_calls`、`effect`
-- outcome：迴圈被上限 middleware 擋下而 agent 沒宣告別的結果時是 `limit_reached`。agent 在串流裡送 `{"event": "outcome", "data": {"id": "<outcomes[].id>"}}` 宣告；沒宣告時是 `done`、`interrupt`、`error`、`cancelled`、`incomplete` 之一。目前只有自己實作 `ChatAgent` 的 agent 送得出這個事件，`IntentRouter` 的節點還沒有宣告管道，結果只會是預設種類
+- `toolCalls`：工具節點這一步跑了哪些工具，`[{name, target?}]`；`target` 是 `tools[].target` 指的參數值。`effect`：middleware 節點這一步真的起作用才有（`limit_reached` 上限擋下迴圈、`thread_limit_reached` 整段對話到上限、`tool_limited` 單一工具到上限、`context_trimmed` 前文被精簡）。`context_trimmed` 也會落在子圖的模型節點（`<flow>/model`）：呼叫端的 middleware 裁剪了這次送出的內容。外層的上下文管理節點（`ThreadTurnLimit.before_agent`、`SummarizationMiddleware.before_agent`，見 `dev.chat.thread_context`）是 middleware 的形狀，同樣當框架節點。紀錄的 `timing.nodes[]` 帶同樣的 `tool_calls`、`effect`
+- outcome：迴圈被上限 middleware 擋下、或整段對話到上限，而 agent 沒宣告別的結果時是 `limit_reached`（哪一種看 `effect`）。agent 在串流裡送 `{"event": "outcome", "data": {"id": "<outcomes[].id>"}}` 宣告；沒宣告時是 `done`、`interrupt`、`error`、`cancelled`、`incomplete` 之一。目前只有自己實作 `ChatAgent` 的 agent 送得出這個事件，`IntentRouter` 的節點還沒有宣告管道，結果只會是預設種類
 
 ### 詳細程度
 

@@ -151,7 +151,7 @@ flow = build_react_subgraph(
 
 | 層 | 放什麼 | 改不改存起來的對話 | 例 |
 |---|---|---|---|
-| 外層（對話狀態所在的那一層） | 輪與輪之間的對話摘要、整段對話上限 | 改：摘要換掉較早的前文，存回外層的對話。這是唯一改存起來的對話的地方 | 40 輪的長對話：第 N 輪前文到門檻，較早的幾十則換成一則摘要，之後每輪送給模型的前文都是「摘要＋最近幾則＋這一輪」；跑到第 200 輪撞整段上限，回項目給的那一句 |
+| 外層（對話狀態所在的那一層） | 輪與輪之間的對話摘要、整段對話上限 | 改：摘要換掉較早的前文，存回外層的對話。這是唯一改存起來的對話的地方 | 40 輪的長對話：第 N 輪前文到門檻，較早的幾十則換成一則摘要，之後每輪送給模型的前文都是「摘要＋最近幾則＋這一輪」；問到第 201 題撞整段上限，回項目給的那一句 |
 | 子圖（同一輪的 ReAct 迴圈） | 只改這次送給模型的內容的裁剪 | 不改：checkpoint、紀錄的 `answers` 照原文 | 同一輪讀 6 份資料：第 7 次模型呼叫時，前 5 份的工具結果換成替換字樣再送出，最新一份照原文；存起來的 6 份工具結果都是原文 |
 
 外層用 `dev.chat.thread_context`：
@@ -175,7 +175,8 @@ builder.add_edge(START, entry)
 - 摘要的參數照 LangChain `SummarizationMiddleware` 的。只摘這一輪之前的對話：這一輪從最後一則使用者訊息算起，原樣接在後面，剛問的題不會被摘掉。`trigger` 也只算這一輪之前的對話
 - 整段上限的路由 `route_after_thread_turn_limit` 是框架路由，標籤檔不必宣告
 - 摘要訊息的身分是使用者訊息（LangChain 的做法），`ThreadHistoryReader` 不把它送給前端
-- 整段上限的計數存在外層 state 的 `thread_turns`，跨輪保留。一次 run 算一輪（含 agent 主動開場、前端工具帶結果回來）；interrupt 之後的 resume 不算。撞到時不丟錯：回 `reply`，這一輪不進子圖，`outcome` 記 `limit_reached`，`STEP_FINISHED.metadata.effect` 落在 `ThreadTurnLimit.before_agent`
+- 重新載入時，摘要之前的訊息不會回到畫面
+- 整段上限的計數存在外層 state 的 `thread_turns`，跨輪保留。只算使用者送出的提問：沒有使用者訊息的 run（進頁開場 `run({})`、前端工具帶結果回來、interrupt 之後的 resume）不計數也不擋。撞到時不丟錯：回 `reply`，這一輪不進子圖，`outcome` 記 `limit_reached`；結果是 `thread_limit_reached`（落在 `ThreadTurnLimit.before_agent`，領域層「這段對話已到上限」），跟單輪上限的 `limit_reached`（「查到上限，用手上的資料回答」）分開
 - 摘要真的換掉前文時，那一步記 `context_trimmed`，領域層出現「前文太長，已精簡」；沒摘要不出現
 - kit 不設預設的上限與門檻：`max_turns`、`reply`、摘要的 `trigger` 都由項目給
 

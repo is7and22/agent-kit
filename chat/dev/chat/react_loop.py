@@ -94,6 +94,11 @@ LIMIT_REACHED = "limit_reached"
 TOOL_LIMITED = "tool_limited"
 #: 前文被摘要或裁掉
 CONTEXT_TRIMMED = "context_trimmed"
+#: 整段對話到上限（外層的 `dev.chat.thread_context.ThreadTurnLimit`）。跟 `LIMIT_REACHED`（這一題查太多）分開；
+#: 這一輪的 outcome 兩者都記 `limit_reached`
+THREAD_LIMIT_REACHED = "thread_limit_reached"
+#: 這一輪撞到的上限是哪一種都算 `limit_reached` 的結果
+LIMIT_EFFECTS = frozenset({LIMIT_REACHED, THREAD_LIMIT_REACHED})
 
 
 def middleware_of(node_name: str) -> tuple[str, str] | None:
@@ -127,7 +132,7 @@ def middleware_effect(node_name: str, outputs: Any) -> str | None:
         return CONTEXT_TRIMMED if outputs.get("messages") else None
     if middleware == "ThreadTurnLimit" and hook == "before_agent":
         # 外層的整段對話上限（`dev.chat.thread_context`）：撞到時回收尾句
-        return LIMIT_REACHED if outputs.get("messages") else None
+        return THREAD_LIMIT_REACHED if outputs.get("messages") else None
     return None
 
 
@@ -163,6 +168,7 @@ class ChatAgentState(AgentState):
     client_tools: NotRequired[list | None]
     confirmed_client_tool_call_ids: NotRequired[list | None]
     thread_turns: NotRequired[int | None]
+    thread_limit_hit: NotRequired[bool | None]
 
 
 def _calls(message: Any) -> list[dict[str, Any]]:
@@ -511,7 +517,9 @@ __all__ = [
     "CONTEXT_TRIMMED",
     "CONTEXT_TRIMMED_EVENT",
     "KIT_SENT_CONTEXT",
+    "LIMIT_EFFECTS",
     "LIMIT_REACHED",
+    "THREAD_LIMIT_REACHED",
     "TOOL_LIMITED",
     "MODEL_NODE",
     "TOOLS_NODE",

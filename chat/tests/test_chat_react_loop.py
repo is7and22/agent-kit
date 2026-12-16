@@ -35,7 +35,7 @@ from dev.chat.declare import Effect, domain_tool
 from dev.chat.flow_builders import build_react_subgraph
 from dev.chat.intent_router import IntentRouter
 from dev.chat.open_exit import build_react_open_exit
-from dev.chat.react_loop import CONTEXT_TRIMMED, LIMIT_REACHED, TOOL_LIMITED, ChatAgentState
+from dev.chat.react_loop import CONTEXT_TRIMMED, LIMIT_REACHED, THREAD_LIMIT_REACHED, TOOL_LIMITED, ChatAgentState
 from dev.chat.state import ChatState
 from dev.chat.turn_timing import TurnTimingCollector
 from dev.manifest import EFFECT_LABELS, LabelFile, build_manifest, domain_lines, step_from_event, validate_manifest
@@ -347,7 +347,7 @@ def test_agent_state_keeps_every_chat_state_field() -> None:
 
 def test_effect_ids_match_the_manifest_texts() -> None:
     """結果種類由 chat 判斷、文字在 manifest：兩邊各一份，id 不同步的話領域層只會印 id。"""
-    assert {LIMIT_REACHED, TOOL_LIMITED, CONTEXT_TRIMMED} == set(EFFECT_LABELS)
+    assert {LIMIT_REACHED, TOOL_LIMITED, CONTEXT_TRIMMED, THREAD_LIMIT_REACHED} == set(EFFECT_LABELS)
 
 
 async def test_middleware_name_collision_with_kit_is_refused() -> None:

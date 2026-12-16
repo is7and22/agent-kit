@@ -40,7 +40,7 @@ STEP、`RUN_STARTED`、`RUN_ERROR` 的其餘欄位放各事件的 `metadata`，�
 
 agent 送 `{"event": "outcome", "data": {"id": "<結果種類>"}}` 宣告這一輪的結果種類（manifest 的
 `outcomes`）；沒宣告時是終結的種類：`done`、`interrupt`、`error`、`cancelled`、`incomplete`，
-或 `limit_reached`（上限類 middleware 擋下迴圈、kit 用已有的結果收尾，見 `dev.chat.react_loop`；
+或 `limit_reached`（上限類 middleware 擋下迴圈、kit 用已有的結果收尾，見 `dev.chat.react_loop`；或整段對話到上限，見 `dev.chat.thread_context`；
 是哪一個上限看那一步 `STEP_FINISHED.metadata.effect` 與紀錄 `timing.nodes[].effect`）。紀錄的 `outcome` 欄與 `RUN_FINISHED.result.outcome` 是同一個值。
 
 ## agent 交的紀錄部分
@@ -88,7 +88,7 @@ from dev.chat.record import (
     role_from_identity,
     write_turn,
 )
-from dev.chat.react_loop import LIMIT_REACHED
+from dev.chat.react_loop import LIMIT_EFFECTS, LIMIT_REACHED
 from dev.chat.record_part import collect_record_part
 from dev.record import AgentVersion, RecordStore, TurnKind
 
@@ -349,9 +349,9 @@ class _Steps:
         )
 
     def limit_reached(self) -> bool:
-        """這一輪有上限類 middleware 擋下迴圈（kit 已用已有的結果收尾）。"""
+        """這一輪撞到上限：上限類 middleware 擋下迴圈（kit 已用已有的結果收尾），或整段對話到上限。"""
         summary = self.snapshot()
-        return summary is not None and any(n.effect == LIMIT_REACHED for n in summary.nodes)
+        return summary is not None and any(n.effect in LIMIT_EFFECTS for n in summary.nodes)
 
     def snapshot(self) -> TurnTiming | None:
         """這一輪的耗時摘要，只算一次：`RUN_FINISHED` 的總數與寫進紀錄的摘要用同一份。"""

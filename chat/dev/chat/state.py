@@ -21,7 +21,7 @@
     thread_id:   對話鍵。原本只是 checkpointer 的定址鍵（在 config 裡），節點需要
                  把紀錄綁到某一次對話時讀不到，所以同樣放進 state。
     tenant_id:   租戶 id。理由同 `user_id`：寫入下游紀錄時需要歸屬到哪個租戶。
-    thread_turns: 整段對話跑過幾輪，`dev.chat.thread_context` 的整段上限用。存在外層 state 才跨輪保留；
+    thread_turns: 整段對話問過幾題，`dev.chat.thread_context` 的整段上限用。存在外層 state 才跨輪保留；
                  沒掛整段上限時一直是 None。
 """
 from __future__ import annotations
@@ -79,5 +79,7 @@ class ChatState(TypedDict):
     # 可能只同意其中一個。布林擋不住「確認了 A 而 B 也跟著過去」。
     confirmed_client_tool_call_ids: list | None
 
-    # 整段對話跑過幾輪（`dev.chat.thread_context.ThreadTurnLimit`）。放外層 state：子圖的 state 每輪從頭算
+    # 整段對話問過幾題（`dev.chat.thread_context.ThreadTurnLimit`）。放外層 state：子圖的 state 每輪從頭算
     thread_turns: int | None
+    # 這一輪撞到整段上限沒有。上限節點每輪都寫，路由只看這一輪的值
+    thread_limit_hit: bool | None
