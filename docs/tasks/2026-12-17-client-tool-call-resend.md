@@ -1,3 +1,11 @@
+---
+type: ticket
+status: dispatched
+session: backend-ak-client-tool-resend
+repo: agent-kit
+maps_to: [賦能]
+dispatched_at: 2026-12-16T15:52:44
+---
 # 舊的前端工具呼叫每一輪都再送一次
 
 主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
@@ -44,3 +52,4 @@ authorized: 「確定要處理不需要我確認就直接派工」（2026-12-16�
 3. 3.11、3.14 全部測試、mypy、lint-imports、pre-commit 綠；併 main 並 push，傳 [完成] 後停
 
 ## 進度
+- 15:52 session-window：派出 backend-ak-client-tool-resend
