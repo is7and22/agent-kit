@@ -8,7 +8,7 @@ dependencies = [
     "dev-contracts",
     "dev-eval[langfuse]",
     "dev-graphdoc",
-    "dev-infra[google,mcp]",
+    "dev-infra[celery,google,mcp]",
     "dev-manifest",
     "dev-prompts",
     "dev-record[postgres]",

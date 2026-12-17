@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from contextlib import AbstractContextManager
 from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -68,6 +69,7 @@ from dev.chat.state import ChatState
 from dev.chat.thread_context import ThreadContext
 from dev.chat.turn_interceptor import TurnInterceptor
 from dev.contracts.graph import EdgeSpec, NodeSpec
+from dev.contracts.inference import CallPolicy, InferencePriority, call_policy
 from dev.contracts.llm import extract_text
 from dev.contracts.node_io import mark_node, route_labels
 from dev.contracts.run_config import RunContext, build_run_config
@@ -261,6 +263,8 @@ class IntentRouter:
         entry_flow: str | None = None,
         client_tools_without_confirm: Iterable[str] | None = None,
         thread_context: ThreadContext | None = None,
+        inference_priority: InferencePriority | str | None = None,
+        turn_timeout_s: float | None = None,
     ):
         """`intent_classifier`：**主分類器**（例如 `EmbeddingIntentClassifier`）。只回答
         「這句話像哪個 intent、分數多少」；升不升級、要不要離開表單都不是它的事。
@@ -306,6 +310,10 @@ class IntentRouter:
 
         `thread_context`：輪與輪之間的上下文管理（整段對話上限、對話摘要），掛在每一輪的最前面，
         見 `dev.chat.thread_context`。預設 None：不摘要、沒有整段上限。
+
+        `inference_priority`／`turn_timeout_s`：整張圖（一輪）的推論優先序與時限，見
+        `dev.contracts.inference`。每一輪開始時生效，節點與單次呼叫可以再宣告、內層優先；
+        節點的時限不會超過這一輪剩下的時間。預設 None：不帶優先序 header、不限時。
         """
         if checkpointer is None:
             raise ValueError("checkpointer 不可為 None：由組裝根注入")
@@ -352,6 +360,11 @@ class IntentRouter:
         if thread_context is not None and not isinstance(thread_context, ThreadContext):
             raise TypeError(f"thread_context 要是 ThreadContext，收到 {type(thread_context).__name__}")
         self._thread_context = thread_context
+        # 建構期就驗值，設錯不要等到第一輪才炸
+        with call_policy(priority=inference_priority, timeout_s=turn_timeout_s):
+            pass
+        self._inference_priority = inference_priority
+        self._turn_timeout_s = turn_timeout_s
         self._graph: CompiledStateGraph | None = None
         # `text_reply_nodes` 的 lazy 快取，None 代表還沒算過（見該 property）。
         self._text_reply_nodes_cache: frozenset[str] | None = None
@@ -825,6 +838,10 @@ class IntentRouter:
             callbacks=(*self._callbacks, *callbacks),
         )
 
+    def _turn_policy(self) -> AbstractContextManager[CallPolicy]:
+        """這一輪的推論優先序與時限；時限從這一輪開始算。"""
+        return call_policy(priority=self._inference_priority, timeout_s=self._turn_timeout_s)
+
     # ── 非串流版 ─────────────────────────────────────────────────────
     async def chat(
         self,
@@ -854,7 +871,8 @@ class IntentRouter:
         if tenant_id:
             stream_input["tenant_id"] = tenant_id
         # LangGraph 接受部分 state 當輸入，但型別宣告要求完整的 ChatState
-        result = await self._get_graph().ainvoke(stream_input, config=config)  # type: ignore[arg-type]
+        with self._turn_policy():
+            result = await self._get_graph().ainvoke(stream_input, config=config)  # type: ignore[arg-type]
         last_msg = result["messages"][-1]
         # `.content` 不保證是字串，用 `extract_text` 統一還原成純字串。
         reply = extract_text(last_msg.content) if hasattr(last_msg, "content") else str(last_msg)
@@ -1161,11 +1179,12 @@ class IntentRouter:
                 # `stream_mode`／`subgraphs` 經 astream_events 轉給圖的 astream：輸出變成根圖的
                 # `on_chain_stream`，其他事件（模型 token、工具、節點結束）不受影響
                 step_kwargs: dict[str, Any] = {"stream_mode": ["tasks"], "subgraphs": True} if stream_steps else {}
-                async for ev in self._get_graph().astream_events(
-                    stream_input, config=config, version="v2",  # type: ignore[arg-type]  # 部分 state 當輸入，LangGraph 接受但型別宣告要求完整 ChatState
-                    **step_kwargs,
-                ):
-                    await queue.put(ev)
+                with self._turn_policy():
+                    async for ev in self._get_graph().astream_events(
+                        stream_input, config=config, version="v2",  # type: ignore[arg-type]  # 部分 state 當輸入，LangGraph 接受但型別宣告要求完整 ChatState
+                        **step_kwargs,
+                    ):
+                        await queue.put(ev)
             except Exception as exc:  # noqa: BLE001 — 轉交給消費端統一處理錯誤
                 await queue.put(exc)
             finally:

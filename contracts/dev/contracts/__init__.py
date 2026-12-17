@@ -25,6 +25,8 @@
 | `external_call` | 對外資料流宣告（`ExternalDataFlow`） |
 | `llm` | LLM 回應正規化（`extract_text`） |
 | `run_config` | 執行期設定的鍵與讀取 |
+| `inference` | 推論呼叫的優先序與時限（`call_policy`、`with_call_policy`）、超載／逾時／模型錯誤三類 |
+| `submit` | 派背景工作的 port（`TaskSubmitter`） |
 | `tool_access` | 節點要哪些 tool、組裝時只發宣告的那些（`@requires_tools`、`grant_tools`） |
 | `guardrail` | 護欄政策：rail、指法、標準出處，與三條組裝期斷言（`GuardrailPolicies`） |
 | `standard_ref` | 標準出處（`StandardRef`、`LOCAL`） |

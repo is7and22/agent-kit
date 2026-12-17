@@ -73,3 +73,12 @@ authorized: 「先寫代碼.明天透過跳板可以呼叫〔客戶〕正式環�
 
 ## 進度
 - 20:42 session-window：派出 backend-ak-overload-deadline
+- 20:48 backend-ak-overload-deadline：開工。技術 skill `python-expert` 載不到（本機 skill 清單與 repo `.claude/` 都沒有這份），照 repo 既有慣例寫
+
+### 步 0
+
+- `llm_errors.classify_failure()`：429 → `RATE_LIMITED`；503 與其他 5xx、`APIConnectionError`（含其子類 `APITimeoutError`）→ `UNAVAILABLE`；不帶 `Retry-After`；逾時與「連不上」不分
+- LLM 工廠：`build_llm()` 的 `ChatOpenAI(timeout=spec.timeout, max_retries=1 或 spec 值)`；`via_gateway()` 固定 `max_retries=1`；autoconfig 讀 `LLM_TIMEOUT`（預設 60）、`LLM_MAX_RETRIES`。openai SDK（鎖檔 3.65，底層 httpx2）對 429、5xx、逾時、連線錯誤都會重試，只有回應帶 `x-should-retry: false` 時不重試；SDK 送出時丟出的 `OpenAIError` 子類原樣往外丟、不重試
+- 圖或節點層級的時限：沒有。`IntentRouter._stream` 只有 heartbeat 的 `wait_for(queue.get())`，不限圖的總時間
+- 送 header 的位置：LLM 沒有任何自訂 header；MCP 的身分 header 在 `mcp_protocol`
+- 寫入端函式（預定）：`dev.contracts.inference.call_policy()`／`with_call_policy()`（宣告優先序與時限，ContextVar 往下傳）；`dev.infra.llm_policy`（httpx 事件鉤子加 header、改逾時、時限已過就擋、429/503 標不重試；`ChatOpenAI` 子類在非同步路徑用 `asyncio.timeout` 中止並翻譯錯誤）；`dev.infra.llm_errors.to_inference_error()`；`dev.contracts.submit.TaskSubmitter` 與 `dev.infra.submit.InProcessSubmitter`、`CelerySubmitter`

@@ -1,5 +1,8 @@
 """自動配置：照約定的環境變數名把 LLM、MCP、checkpointer、JWT 驗證、log 五樣組好。
 
+另有選用的第六樣：派背景工作的 submitter（`dev.contracts.submit.TaskSubmitter`）。它預設
+不開，設了 `SUBMIT_BACKEND` 或引用端傳了物件才有，沒設也不報缺值。
+
 `dev.infra` 只有本模組讀環境變數；其他模組照舊由呼叫端給值。本模組不另寫一套建構，
 組裝一律經既有的 `llm_spec`、`checkpointer`、`security`、`mcp_protocol`、`log`。
 
@@ -25,7 +28,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Collection, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -35,6 +38,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from loguru import logger
 
+from dev.contracts.submit import TaskSubmitter
 from dev.infra.checkpointer import open_postgres_checkpointer
 from dev.infra.llm_fake import FakeToolCallingModel
 from dev.infra.llm_spec import LlmProvider, LlmSpec, build_llm
@@ -54,8 +58,11 @@ _MCP_SERVER_NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: `gateway_api_key` 會撞到生效設定表的閘道金鑰欄
 _MCP_RESERVED_NAMES = frozenset({MCP_DEFAULT_SERVER, "gateway", "gateway_api_key"})
 
-Part = Literal["llm", "mcp", "checkpointer", "jwt", "log"]
+Part = Literal["llm", "mcp", "checkpointer", "jwt", "log", "submit"]
 PARTS: tuple[Part, ...] = ("llm", "mcp", "checkpointer", "jwt", "log")
+#: 選用的幾樣：預設不開、不在 `PARTS` 裡；有設定才出現在生效設定表
+OPTIONAL_PARTS: tuple[Part, ...] = ("submit",)
+SUBMIT_BACKENDS = ("inprocess", "celery")
 
 # 每一樣的開關變數
 ENABLED_ENV: dict[Part, str] = {
@@ -105,7 +112,9 @@ class InfraSettings:
     def table(self) -> str:
         """生效設定表。密鑰與連線字串的密碼已遮。"""
         rows = [f"{'樣':<13}{'來源':<8}值"]
-        for part in PARTS:
+        for part in (*PARTS, *OPTIONAL_PARTS):
+            if part not in self.parts:
+                continue
             setting = self.parts[part]
             shown = " ".join(f"{k}={v}" for k, v in setting.shown.items())
             rows.append(f"{part:<13}{setting.source:<8}{shown}".rstrip())
@@ -127,6 +136,7 @@ class Infra:
     log: logging.Logger | None
     settings: InfraSettings
     mcp_servers: McpServers | None = None
+    submitter: TaskSubmitter | None = None
 
 
 # ── 遮罩 ─────────────────────────────────────────────────────────────
@@ -244,6 +254,7 @@ def _read_llm(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
     timeout = r.number("LLM_TIMEOUT", 60, int)
     retries_raw = r.optional("LLM_MAX_RETRIES")
     max_retries = r.number("LLM_MAX_RETRIES", 0, int) if retries_raw else None
+    retry_overloaded = r.flag("LLM_RETRY_OVERLOADED", False)
     values = {
         "fake": False,
         "provider": provider,
@@ -253,6 +264,7 @@ def _read_llm(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
         "temperature": temperature,
         "timeout": timeout,
         "max_retries": max_retries,
+        "retry_overloaded": retry_overloaded,
     }
     shown = {
         "provider": provider.value,
@@ -262,6 +274,7 @@ def _read_llm(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
         "temperature": str(temperature),
         "timeout": str(timeout),
         "max_retries": "(provider 預設)" if max_retries is None else str(max_retries),
+        "retry_overloaded": "1" if retry_overloaded else "0",
     }
     return values, shown
 
@@ -331,6 +344,40 @@ def _read_mcp(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
     return values, shown
 
 
+def _celery_missing() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("celery") is None
+
+
+def _read_submit(r: _Reader, backend: str) -> tuple[dict[str, Any], dict[str, str]]:
+    """`SUBMIT_BACKEND=inprocess|celery`；celery 要 `CELERY_BROKER_URL`，`SUBMIT_QUEUES` 是 `類別=佇列,...`。"""
+    if backend not in SUBMIT_BACKENDS:
+        r.invalid.append(f"SUBMIT_BACKEND={backend!r} 要是 {list(SUBMIT_BACKENDS)} 之一")
+        return {"backend": backend}, {}
+    if backend == "inprocess":
+        return {"backend": backend}, {"backend": backend}
+    broker = r.required("CELERY_BROKER_URL")
+    result_backend = r.optional("CELERY_RESULT_BACKEND") or None
+    queues: dict[str, str] = {}
+    for pair in r.names("SUBMIT_QUEUES", ()):
+        kind, sep, queue = pair.partition("=")
+        if not sep or not kind.strip() or not queue.strip():
+            r.invalid.append(f"SUBMIT_QUEUES 的 {pair!r} 要寫成 類別=佇列")
+            continue
+        queues[kind.strip()] = queue.strip()
+    if _celery_missing():
+        r.invalid.append("SUBMIT_BACKEND=celery 但沒裝 celery：裝 dev-infra[celery]")
+    values = {"backend": backend, "broker": broker, "result_backend": result_backend, "queues": queues}
+    shown = {
+        "backend": backend,
+        "broker": mask_conninfo(broker) if broker else "(空)",
+        "result_backend": mask_conninfo(result_backend) if result_backend else "(無)",
+        "queues": ",".join(f"{k}={v}" for k, v in queues.items()) or "(Celery 路由)",
+    }
+    return values, shown
+
+
 def _read_checkpointer(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
     url = r.required("CHECKPOINT_DB_URL")
     schema = r.optional("CHECKPOINT_SCHEMA") or None
@@ -381,9 +428,9 @@ def resolve_settings(
     - `disable`：關掉的那幾樣，不讀、不報缺值
     - `log_name`：log 的 logger 名由引用端給時，不讀 `LOG_NAME`
     """
-    unknown = set(disable) - set(PARTS)
+    unknown = set(disable) - set(PARTS) - set(OPTIONAL_PARTS)
     if unknown:
-        raise ValueError(f"disable 只收 {PARTS}，收到 {sorted(unknown)}")
+        raise ValueError(f"disable 只收 {PARTS + OPTIONAL_PARTS}，收到 {sorted(unknown)}")
     r = _Reader(os.environ if env is None else env)
     parts: dict[Part, PartSetting] = {}
     values: dict[Part, dict[str, Any]] = {}
@@ -406,6 +453,12 @@ def resolve_settings(
             v, shown = _read_log(r, log_name)
         values[part] = v
         parts[part] = PartSetting("環境變數", shown)
+    if "submit" in given:
+        parts["submit"] = PartSetting("引用端物件")
+    elif "submit" not in disable and (backend := r.optional("SUBMIT_BACKEND").strip().lower()):
+        v, shown = _read_submit(r, backend)
+        values["submit"] = v
+        parts["submit"] = PartSetting("環境變數", shown)
     if r.missing or r.invalid:
         raise InfraConfigError(r.missing, r.invalid)
     return InfraSettings(parts=parts, values=values)
@@ -432,6 +485,17 @@ def _build_mcp_servers(v: Mapping[str, Any], identity: IdentitySource | None) ->
     return McpServers(specs, identity=identity)
 
 
+def _build_submitter(v: Mapping[str, Any], handlers: Mapping[str, Callable[..., Any]] | None, name: str) -> TaskSubmitter:
+    from dev.infra.submit import CelerySubmitter, InProcessSubmitter
+
+    if v["backend"] == "inprocess":
+        return InProcessSubmitter(handlers or {})
+    from celery import Celery
+
+    app = Celery(name, broker=v["broker"], backend=v["result_backend"])
+    return CelerySubmitter(app, queues=v["queues"])
+
+
 def _build_llm(v: Mapping[str, Any]) -> BaseChatModel:
     if v["fake"]:
         return FakeToolCallingModel()
@@ -444,6 +508,7 @@ def _build_llm(v: Mapping[str, Any]) -> BaseChatModel:
             temperature=v["temperature"],
             timeout=v["timeout"],
             max_retries=v["max_retries"],
+            retry_overloaded=v["retry_overloaded"],
         )
     )
 
@@ -461,6 +526,8 @@ async def autoconfigure(
     env: Mapping[str, str] | None = None,
     mcp_servers: McpServers | None = None,
     mcp_identity: IdentitySource | None = None,
+    submitter: TaskSubmitter | None = None,
+    submit_handlers: Mapping[str, Callable[..., Any]] | None = None,
 ) -> AsyncIterator[Infra]:
     """組好五樣交回引用端；離開時關掉自己開的資源（checkpointer 的連線池）。
 
@@ -470,6 +537,10 @@ async def autoconfigure(
     MCP：傳 `mcp` 或 `mcp_servers` 任一個就不讀 MCP 的環境變數。`mcp_identity` 是每次
     MCP 呼叫前取這一輪使用者身分的 callable（例：讀呼叫端自己的 ContextVar），交給
     從環境變數組的每個伺服器；不給就不帶身分。
+
+    submitter：傳 `submitter` 就原樣交回；否則看 `SUBMIT_BACKEND`。`inprocess` 用
+    `submit_handlers`（工作名稱 → 函式）在行程內同步執行；`celery` 照 `CELERY_BROKER_URL`
+    造 Celery app，app 名用 log 的名稱。沒設 `SUBMIT_BACKEND` 時 `Infra.submitter` 是 `None`。
     """
     if mcp_identity is not None and (mcp is not None or mcp_servers is not None):
         raise ValueError("mcp_identity 只給從環境變數組的伺服器；引用端給的 mcp、mcp_servers 自己帶 identity")
@@ -477,6 +548,8 @@ async def autoconfigure(
     given = [p for p, obj in objects.items() if obj is not None]
     if mcp_servers is not None and "mcp" not in given:
         given.append("mcp")
+    if submitter is not None:
+        given.append("submit")
     settings = resolve_settings(env, given=given, disable=disable, log_name=log_name)
     vals = settings.values
 
@@ -488,6 +561,9 @@ async def autoconfigure(
         mcp_servers = _build_mcp_servers(vals["mcp"], mcp_identity)
     if objects["mcp"] is None and mcp_servers is not None and MCP_DEFAULT_SERVER in mcp_servers:
         objects["mcp"] = mcp_servers.get(MCP_DEFAULT_SERVER)
+    if "submit" in vals:
+        app_name = vals["log"]["name"] if "log" in vals else (log_name or "dev-infra")
+        submitter = _build_submitter(vals["submit"], submit_handlers, app_name)
     if "jwt" in vals:
         objects["jwt"] = JwtVerifier(
             secret=vals["jwt"]["secret"],
@@ -510,4 +586,5 @@ async def autoconfigure(
             log=objects["log"],
             settings=settings,
             mcp_servers=mcp_servers,
+            submitter=submitter,
         )

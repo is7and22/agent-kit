@@ -55,6 +55,9 @@ class LlmSpec:
     streaming: bool = False
     # None＝各 provider 的預設：OPENAI_COMPATIBLE 為 1，GOOGLE_GENAI 不傳、用套件預設
     max_retries: int | None = None
+    # 429、503 要不要交給 SDK 照 max_retries 重試。預設不要：超載時重試只會把排隊拉更長。
+    # 只對 OPENAI_COMPATIBLE 有作用
+    retry_overloaded: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.provider, LlmProvider):
@@ -82,13 +85,18 @@ class LlmSpec:
 def build_llm(spec: LlmSpec) -> BaseChatModel:
     """照 spec 造出 LLM 實例。純函式，不快取、不讀任何設定。
 
+    OPENAI_COMPATIBLE 造的是 `PolicyChatOpenAI`（`ChatOpenAI` 的子類）：讀
+    `dev.contracts.inference` 的優先序與時限宣告、429/503 預設不重試、錯誤換成 kit 的錯誤類，
+    見 `dev.infra.llm_policy`。GOOGLE_GENAI 沒有這些。
+
     不認識的 provider 直接 raise，不留「預設走某一支」的後門——那種後門會讓一個打錯
     的 provider 悄悄拿到錯的模型。
     """
     if spec.provider is LlmProvider.OPENAI_COMPATIBLE:
-        from langchain_openai import ChatOpenAI
+        from dev.infra.llm_policy import PolicyChatOpenAI, build_http_clients
 
-        return ChatOpenAI(
+        http_client, http_async_client = build_http_clients(retry_overloaded=spec.retry_overloaded)
+        return PolicyChatOpenAI(
             model=spec.model,
             api_key=SecretStr(spec.api_key),   # 欄位別名；與 openai_api_key= 等價，型別宣告只認別名
             base_url=spec.api_base,
@@ -96,6 +104,8 @@ def build_llm(spec: LlmSpec) -> BaseChatModel:
             timeout=spec.timeout,
             max_retries=1 if spec.max_retries is None else spec.max_retries,
             streaming=spec.streaming,
+            http_client=http_client,
+            http_async_client=http_async_client,
         )
 
     if spec.provider is LlmProvider.GOOGLE_GENAI:

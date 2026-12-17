@@ -163,12 +163,14 @@ source_modules =
     dev.infra.llm_errors
     dev.infra.llm_factory
     dev.infra.llm_fake
+    dev.infra.llm_policy
     dev.infra.llm_spec
     dev.infra.log
     dev.infra.mcp_client
     dev.infra.mcp_factory
     dev.infra.mcp_protocol
     dev.infra.security
+    dev.infra.submit
 forbidden_modules =
     dev.infra.autoconfig
 

@@ -13,7 +13,9 @@ agent 端接外部資源的轉接：JWT 驗證、Postgres checkpointer、LLM 建
 | `dev.infra.llm_spec` | `LlmSpec`（provider、模型、金鑰） | `build_llm()`：純函式，每次造新的 |
 | `dev.infra.llm_factory` | 各角色的 `LlmSpec`、閘道位址 | `LlmRoles`（依角色快取）、`via_gateway()` |
 | `dev.infra.llm_fake` | 無 | `FakeToolCallingModel`：不碰網路，回呼叫第一個綁定工具的 tool call |
-| `dev.infra.llm_errors` | openai 的例外 | `classify_failure()`：對到 `LlmFailure`（限流、連不上），認不得回 `None` |
+| `dev.infra.llm_errors` | openai 的例外 | `to_inference_error()`：換成超載、逾時、一般模型錯誤三類；`classify_failure()`：對到 `LlmFailure`（限流、連不上），認不得回 `None` |
+| `dev.infra.llm_policy` | 無（`build_llm()` 自動套上） | `PolicyChatOpenAI`：讀優先序與時限宣告、429/503 不重試、錯誤換成 kit 的錯誤類 |
+| `dev.infra.submit` | 工作函式，或 `Celery` app | `InProcessSubmitter`、`CelerySubmitter`：`dev.contracts.submit.TaskSubmitter` 的兩個轉接 |
 | `dev.infra.mcp_protocol` | MCP 位址、逾時、選用的 header、`trace_meta` 與 `identity` | `McpProtocolClient`：走 MCP 協定的 `list_tools()` / `list_tool_defs()` / `call_tool()`，失敗一律 `McpCallFailed` |
 | `dev.infra.mcp_factory` | 各伺服器的 `McpServerSpec`、閘道位址、取身分的 callable | `McpServers`（依名稱快取）、`via_mcp_gateway()` |
 | `dev.infra.mcp_client` | 端點位址、選用的 `on_fallback` | `McpClient`：對自訂端點 `POST {"name", "arguments"}`（不是 MCP 協定），帶 circuit breaker 的 `call()` / `query()` |
@@ -89,6 +91,7 @@ Google GenAI 是選用安裝：`dev-infra[google]`。MCP 協定客戶端也是�
 | | `LLM_TEMPERATURE` | | `0.3` |
 | | `LLM_TIMEOUT` | | `60`（秒） |
 | | `LLM_MAX_RETRIES` | | provider 預設（`openai_compatible` 為 1） |
+| | `LLM_RETRY_OVERLOADED` | | `0`：429、503 不重試；`1` 交回 SDK 照 `LLM_MAX_RETRIES` 重試 |
 | MCP | `MCP_URL` | `MCP_URL` 與 `MCP_SERVERS` 至少一個 | 組成名為 `default` 的伺服器，一律直連；`Infra.mcp` 就是它 |
 | | `MCP_TIMEOUT` | | `10`（秒）；也是各伺服器逾時的預設 |
 | | `MCP_SERVERS` | | 具名伺服器，逗號分隔（例 `github,drive`）；名稱小寫英數與底線，`default`、`gateway`、`gateway_api_key` 保留 |
@@ -109,6 +112,10 @@ Google GenAI 是選用安裝：`dev-infra[google]`。MCP 協定客戶端也是�
 | log | `LOG_NAME` | 是，`autoconfigure(log_name=...)` 給了就不讀 | |
 | | `LOG_LEVEL` | | `INFO` |
 | | `LOG_BRIDGE_LOGURU` | | `1`（loguru 轉進 `<LOG_NAME>.kit`） |
+| submit（選用） | `SUBMIT_BACKEND` | | 不設＝不組、不報缺值；`inprocess` 或 `celery` |
+| | `CELERY_BROKER_URL` | `celery` 時是 | |
+| | `CELERY_RESULT_BACKEND` | | 不設（不存結果） |
+| | `SUBMIT_QUEUES` | | 佇列類別對到實際佇列：`類別=佇列`，逗號分隔；不設照 Celery 路由 |
 
 LLM 經 `llm_spec.build_llm()`、checkpointer 經 `open_postgres_checkpointer()`、JWT 經 `JwtVerifier`、MCP 經 `McpServers` 與 `McpProtocolClient`、log 經 `configure_logging()`，不另寫一套。只要檢查設定、不組物件時用 `resolve_settings()`。
 
@@ -132,7 +139,62 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 ```
 
+submitter 傳 `autoconfigure(submitter=...)` 就原樣交回。`SUBMIT_BACKEND=inprocess` 時用 `submit_handlers={"工作名稱": 函式}` 在行程內同步執行；`celery` 時造一個 `Celery` app（名稱用 log 名稱）。結果在 `Infra.submitter`，沒設就是 `None`。
+
 `verify_token` 要在建 router 時給，而 `infra` 在 lifespan 裡才有：傳 `verify_token=lambda r: r.app.state.infra.jwt.verify_bearer(r)`。
+
+## 超載、優先序與時限
+
+`build_llm()` 造的 OpenAI 相容模型（含 `via_gateway()` 改指向閘道的）都套上這一節的行為。Google GenAI 沒有。
+
+**錯誤類**（定義在 `dev.contracts.inference`，`dev.chat` 也能 import）
+
+| 類 | 什麼時候 | 帶什麼 | 該怎麼辦 |
+|---|---|---|---|
+| `InferenceOverloaded` | 429、503 | `retry_after`（`Retry-After` 或 `retry-after-ms` 的秒數，沒帶是 `None`）、`status_code` | 晚點再來或降級回覆；kit 不自動重試 |
+| `InferenceTimeout` | 超過節點、整張圖或 `LlmSpec.timeout` 的時限 | | 不要立刻重試，會再撞同一個上限 |
+| `InferenceModelError` | 其他 4xx、5xx、連不上 | `status_code` | 照原本的錯誤處理 |
+
+三類都是 `InferenceError` 的子類，彼此不互為子類。換出來的例外同時是原本的 openai 例外（429 的 `InferenceOverloaded` 仍是 `openai.RateLimitError`），原本 `except openai.*` 的程式與 `classify_failure()` 照舊可用。
+
+**不重試**：openai SDK 預設會照 `max_retries` 重試 429 與 503。kit 在回應加 `x-should-retry: false` 關掉，閘道才不會在超載時收到更多請求。要交回 SDK 重試：`LlmSpec(retry_overloaded=True)` 或 `LLM_RETRY_OVERLOADED=1`。逾時與連不上照舊由 `max_retries` 決定。
+
+**優先序 header**：`x-inference-priority`，值 `critical`、`standard`、`sheddable`。這個名字與值是跟閘道的約定，不得改。沒宣告就不帶，閘道當 `standard` 或依呼叫來源對應。
+
+**宣告**：圖、節點、單次呼叫三層都可以宣告，越內層越優先。時限是截止時刻：內層的時限取「自己的秒數」與「外層剩下的時間」較小者。
+
+```python
+from dev.contracts.inference import InferenceOverloaded, InferenceTimeout, call_policy, with_call_policy
+
+builder.add_node("draft", draft)                                                       # 沿用整張圖的
+builder.add_node("answer", with_call_policy(answer, priority="critical", timeout_s=10))  # 節點
+
+with call_policy(priority="sheddable", timeout_s=30):                                   # 整張圖
+    await graph.ainvoke(state, config)
+
+with call_policy(priority="critical"):                                                  # 單次呼叫
+    reply = await llm.ainvoke(messages)
+```
+
+用 `IntentRouter` 的話，整張圖這一層給建構參數：`IntentRouter(..., inference_priority="standard", turn_timeout_s=60)`，每一輪開始時起算。
+
+**時限怎麼生效**：每次送出（含 SDK 的重試）前看剩多少時間，已過就不送、直接丟 `InferenceTimeout`；沒過就把這次請求的連線、讀、寫逾時都壓到剩餘時間以內。非同步呼叫（`ainvoke`、`astream`）另外用 `asyncio.timeout` 限總時間，到時取消進行中的請求並關掉那條連線，閘道靠連線關閉通知 GPU 停。同步呼叫（`invoke`、`stream`）只有逐段逾時，串流時每段都沒超過、總時間仍可能超過；要嚴格上限就用非同步呼叫。
+
+## 派背景工作
+
+消費端只認 `dev.contracts.submit.TaskSubmitter`，不 import 佇列套件：
+
+```python
+def schedule(submitter: TaskSubmitter, thread_id: str) -> str:
+    return submitter.submit("digest.build", {"thread_id": thread_id}, queue="batch")
+```
+
+組裝根注入其中一個轉接：
+
+- `InProcessSubmitter({"digest.build": build_digest})`：行程內同步執行，`submit()` 回來時工作已做完，工作丟的例外原樣往外丟。開發與測試用
+- `CelerySubmitter(celery_app, queues={"batch": "q-batch"})`：選用安裝 `dev-infra[celery]`。工作在這個行程有註冊就 `apply_async`（`task_always_eager` 會生效），沒註冊用 `send_task` 只送名稱
+
+參數要能序列化，跨行程才送得過去。
 
 ## 最小用法（不用自動配置）
 
