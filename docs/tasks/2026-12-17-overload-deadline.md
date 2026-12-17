@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-overload-deadline
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-17T20:42:58
 ---
 # 超載錯誤類、優先序 header、節點與整張圖的時限、派背景工作的 port
 
@@ -71,3 +72,4 @@ authorized: 「先寫代碼.明天透過跳板可以呼叫市府正式環境的g
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 20:42 session-window：派出 backend-ak-overload-deadline
