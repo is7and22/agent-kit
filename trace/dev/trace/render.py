@@ -38,12 +38,25 @@ def _tokens(item: Mapping[str, Any]) -> str:
             f" / 合計 {_num(item['total_tokens'])} tokens")
 
 
+def _observed(node: Mapping[str, Any]) -> str:
+    """接了 kit `NodeObserver` 的節點：排隊、執行兩段與結果。沒有排入時間的排隊印「—」。"""
+    queue = "—" if node.get("queue_ms") is None else f"{node['queue_ms']:.1f} ms"
+    result = node["outcome"]
+    if node.get("error_type"):
+        result += f" {node['error_type']}"
+    if node.get("retries"):
+        result += f"，重試 {node['retries']} 次"
+    return f"排隊 {queue} / 執行 {_ms(node['duration_us'])}  {result}"
+
+
 def render_text(summary: Mapping[str, Any], *, tz: tzinfo) -> str:
     lines: list[str] = []
     start = datetime.fromtimestamp(summary["start_ns"] // 1000 / 1_000_000, tz=tz)
     roots = summary["roots"]
     lines.append(f"時間      {start.isoformat(sep=' ', timespec='milliseconds')}")
     lines.append(f"trace id  {summary['trace_id']}")
+    if summary.get("correlation_id"):
+        lines.append(f"關聯編號  {summary['correlation_id']}")
     lines.append(f"總耗時    {_ms(summary['agent_duration_us'])}（invoke_agent 根 {len(roots)} 個）；"
                  f"整條 trace {_ms(summary['trace_duration_us'])}、{summary['span_count']} 個 span")
 
@@ -55,7 +68,10 @@ def render_text(summary: Mapping[str, Any], *, tz: tzinfo) -> str:
         indent = "  " * n["depth"]
         mark = "↳ " if n["kind"] == "route" else ""
         error = "  錯誤" if n["error"] else ""
-        lines.append(f"  {_offset(n['offset_us']):>11}  {indent}{mark}{name}  {_ms(n['duration_us'])}{error}")
+        if "outcome" in n:
+            lines.append(f"  {_offset(n['offset_us']):>11}  {indent}{mark}{name}  {_observed(n)}")
+        else:
+            lines.append(f"  {_offset(n['offset_us']):>11}  {indent}{mark}{name}  {_ms(n['duration_us'])}{error}")
 
     calls = summary["model_calls"]
     totals = summary["model_totals"]
@@ -64,7 +80,8 @@ def render_text(summary: Mapping[str, Any], *, tz: tzinfo) -> str:
     for i, c in enumerate(calls, 1):
         gateway = f"（閘道 {_ms(c['gateway_duration_us'])}）" if c["gateway_duration_us"] is not None else ""
         error = "  錯誤" if c["error"] else ""
-        lines.append(f"  {i}. {c['model'] or '?'}  {_tokens(c)}  {_ms(c['duration_us'])}{gateway}{_where(c)}{error}")
+        first = f"（首字 {c['ttft_ms']:.1f} ms）" if "ttft_ms" in c else ""
+        lines.append(f"  {i}. {c['model'] or '?'}  {_tokens(c)}  {_ms(c['duration_us'])}{first}{gateway}{_where(c)}{error}")
     if calls:
         lines.append(f"  合計  {_tokens(totals)}  {_ms(totals['duration_us'])}")
 

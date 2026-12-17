@@ -570,6 +570,73 @@ async def search(state):
 
 送出的訊號先放在這一輪的暫存裡，`record_turns` 寫完回答後才連到那筆回答寫入。沒接 `record_turns` 時送出不會出錯，訊號直接丟掉。
 
+## 節點 span 的判斷欄位：`NodeObserver`
+
+給監控介面判斷「慢在等還是慢在做」、錯在哪個節點、慢的是哪一筆。kit 不依賴 OpenTelemetry，自己不開 span：`dev.chat.span_fields.NodeObserver` 是一個 LangChain callback handler，依 run 算出欄位，在每個 run 結束時呼叫項目注入的 `sink(run_id, attributes)`，由項目寫上自己追蹤的那個 span。
+
+```python
+from dev.chat.span_fields import NodeObserver
+
+observer = NodeObserver(
+    sink,                          # 項目注入：(run_id, attributes) → 寫上那個 run 的 span
+    correlation_id="ticket-0001",  # 選填：項目的關聯編號，識別字形狀（英數與 _.:/@+-，最長 128）
+    enqueued_at=job.enqueued_at,   # 選填：任務排入佇列的時間，epoch 秒（time.time() 同一個時鐘）
+)
+async for event in router.astream_events(thread_id=..., message=..., callbacks=[observer]):
+    ...
+```
+
+一輪用一個。**排在追蹤的 handler 前面**：sink 在 run 的結束 callback 裡呼叫，追蹤先把 span 關了就寫不上，也不會報錯。OpenTelemetry 的 LangChain instrumentation 把自己的 handler 接在每個 callback manager 的最後，所以放進 `callbacks` 就對；Langfuse 這類放在 `callbacks` 裡的，`NodeObserver` 要排在它前面。
+
+### 屬性
+
+| 鍵 | 在哪種 span | 意義 |
+|---|---|---|
+| `kit.correlation_id` | 全部 | 項目宣告的關聯編號；沒給就不記 |
+| `kit.queue.duration_ms` | 根、入口節點 | 排入時間到開始執行。入口節點是最外層第一步的節點（含重試）；後面的節點是在等前一個節點，不記。沒給排入時間就不記，不拿開始時間代替 |
+| `kit.node.outcome` | 根、節點 | `success`、`error`、`interrupted`、`cancelled` |
+| `error.type` | 根、節點 | 失敗時的例外類別名，不帶訊息 |
+| `kit.node.retries` | 節點 | 這次執行前，同一步同一節點已失敗幾次（LangGraph `RetryPolicy` 每次重試是一個新的 run） |
+| `gen_ai.request.model` | 模型呼叫 | 模型名（LangChain 的 `ls_model_name`） |
+| `gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens` | 模型呼叫 | 模型回的用量；沒回就不記 |
+| `gen_ai.response.finish_reasons` | 模型呼叫 | 結束原因（string[]） |
+| `kit.llm.streaming` | 模型呼叫 | 這次有沒有串流 |
+| `kit.llm.time_to_first_token_ms` | 模型呼叫 | 串流時開始到第一個有內容的片段（空片段不算）；非串流不記 |
+| `kit.retrieval.requested` | 檢索 | 要求幾筆。callback 拿不到 retriever 的 `k`，由呼叫端宣告：`retriever.with_config(metadata={"kit.retrieval.requested": 5})` |
+| `kit.retrieval.returned` | 檢索 | 回傳幾筆 |
+
+- 名稱照 OpenTelemetry GenAI 語意慣例，慣例沒有的用 `kit.` 前綴。耗時不另記，span 自己的長度就是
+- 「根」是 graph 的 root chain run。OpenTelemetry instrumentation 底下它是 `LangGraph.workflow` 那個 span；外面那層 `invoke_agent` 是 instrumentation 自己包的，沒有 run id，kit 寫不到
+- 模型端的重試（SDK 的 `max_retries`）在 callback 看不到，不在 `kit.node.retries` 裡
+
+### 內容不進 span
+
+sink 收到的屬性過白名單（`SPAN_ATTRIBUTES`）：鍵只能是上表的，值只能是數字、布林或識別字形狀的短字串，不合的鍵整個丟掉並記 error log。使用者原文、prompt、模型輸出、錯誤訊息原文都不會經 kit 交出去。
+
+kit 擋不到追蹤自己記的內容，這是項目的責任：
+
+- `opentelemetry-instrumentation-langchain` 預設把 prompt 與模型輸出寫上 span。關掉要設 `TRACELOOP_TRACE_CONTENT=false`（該套件 README 的 Privacy 段）
+- 同一個套件在 run 失敗時把 `str(error)` 寫進 span status、並 `record_exception`（含訊息與堆疊），沒有設定可關。例外訊息帶使用者原文的節點，原文會進監控；要擋得在項目的 span processor 或 collector 過濾
+
+### 項目的 sink 範例（OpenTelemetry LangChain instrumentation）
+
+instrumentation 依 LangChain run id 記它開的 span。它的 handler 在每個 callback manager 建立時被加進去，可以從一個空的 manager 拿到。`spans` 是該套件的內部欄位，升版要重驗：
+
+```python
+from langchain_core.callbacks import CallbackManager
+
+LangchainInstrumentor().instrument()
+handler = next(h for h in CallbackManager(handlers=[]).handlers
+               if type(h).__name__ == "TraceloopCallbackHandler")
+
+def sink(run_id, attributes):
+    holder = handler.spans.get(run_id)
+    if holder is not None:
+        holder.span.set_attributes(dict(attributes))
+```
+
+OpenObserve 把屬性名的 `.` 換成 `_`（`kit.node.outcome` → `kit_node_outcome`）。`dev-trace` 摘要讀得到這些欄位時多印排隊、執行與結果，見 `trace/README.md`。
+
 ## 圖的描述介面
 
 `dev.chat.declare` 有兩個結構性介面：`GraphIntrospectable`（中立的節點、邊、flow 名，與 `dev.contracts.graph` 同一個物件）與 `FlowGraphs`（各 flow 與整張的已編譯 LangGraph 圖）。v0.5.0 起只實作後者那三個成員的類別不再算 `GraphIntrospectable`，見根目錄 README 的「相容性變更」。`IntentRouter` 兩個都滿足。

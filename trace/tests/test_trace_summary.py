@@ -268,3 +268,39 @@ def test_middleware_nodes_are_marked_technical_and_tools_carry_their_label() -> 
     layers = {n["id"]: n.get("layer") for n in summary["nodes"] if n["kind"] == "node"}
     assert layers == {"model": None, "ModelCallLimitMiddleware.before_model": "technical", "tools": None}
     assert [(c["name"], c.get("label")) for c in summary["tool_calls"]] == [("fake_search", "查關鍵字")]
+
+
+# ---- kit `NodeObserver` 的欄位：有才印，沒接的輸出不變 -------------------------------------
+
+def test_observed_fields_print_queue_run_outcome_and_first_token() -> None:
+    rows = _agent(
+        _span("t1", "wf", 1_002, 4_000, "execute_task ask", gen_ai_operation_name="task", gen_ai_task_name="ask",
+              kit_node_outcome="success", kit_queue_duration_ms=3500, kit_node_retries=0,
+              kit_correlation_id="fake-call-001"),
+        _span("llm0", "t1", 1_100, 2_000, "ChatOpenAI.chat", span_kind="3", gen_ai_operation_name="chat",
+              gen_ai_request_model="fake-model", kit_llm_time_to_first_token_ms=640),
+        _span("t2", "wf", 5_100, 1_000, "execute_task fail", gen_ai_operation_name="task", gen_ai_task_name="fail",
+              span_status="ERROR", kit_node_outcome="error", error_type="KeyError", kit_node_retries=2),
+    )
+    rows[1]["kit_correlation_id"] = "fake-call-001"
+    summary = summarize([parse_span(r) for r in rows])
+    ask, fail = summary["nodes"]
+    assert (ask["outcome"], ask["queue_ms"], ask["retries"]) == ("success", 3500, 0)
+    assert (fail["outcome"], fail["error_type"], fail["retries"]) == ("error", "KeyError", 2)
+    assert "queue_ms" not in fail
+    assert summary["model_calls"][0]["ttft_ms"] == 640
+    assert summary["correlation_id"] == "fake-call-001"
+    text = render_text(summary, tz=UTC)
+    assert "關聯編號  fake-call-001" in text
+    assert "ask  排隊 3500.0 ms / 執行 4.0 ms  success" in text
+    assert "fail  排隊 — / 執行 1.0 ms  error KeyError，重試 2 次" in text
+    assert "2.0 ms（首字 640.0 ms）" in text
+
+
+def test_without_observed_fields_nodes_print_as_before() -> None:
+    rows = _agent(_span("t1", "wf", 1_002, 4_000, "execute_task ask", gen_ai_operation_name="task",
+                        gen_ai_task_name="ask"))
+    summary = summarize([parse_span(r) for r in rows])
+    assert set(summary["nodes"][0]) == {"kind", "id", "label", "depth", "offset_us", "duration_us", "error"}
+    assert "correlation_id" not in summary
+    assert "ask  4.0 ms" in render_text(summary, tz=UTC)

@@ -13,6 +13,10 @@
 | 其他 MCP 請求 | 有 `mcp_method_name` 而不是 tools/call 的最外層 span（server/discover、tools/list…） |
 | 錯誤 | `span_status = ERROR` |
 
+kit 的 `NodeObserver` 寫的欄位（`kit_node_outcome`、`kit_queue_duration_ms`…）有才帶：節點多帶
+`outcome`、`queue_ms`、`error_type`、`retries`，模型呼叫多帶 `ttft_ms`，子樹裡有關聯編號時帶 `correlation_id`。
+沒接的項目輸出跟以前一樣。
+
 一律用同一個 trace id 撈到的全部 span 算，不只走 invoke_agent 子樹：graph 之前連 MCP、
 HTTP 入口這些 span 不在子樹裡，只走子樹會少算。不在子樹的另列一段，模型、工具、錯誤也標出來。
 
@@ -118,6 +122,13 @@ def _error_message(span: Span) -> str:
     return "；".join(parts) if parts else "（沒有訊息）"
 
 
+def _observed(span: Span) -> dict[str, Any]:
+    """kit 經 sink 寫上節點 span 的欄位，有才帶。"""
+    fields = {"outcome": span.outcome, "queue_ms": span.queue_ms,
+              "error_type": span.error_type if span.outcome == "error" else None, "retries": span.retries}
+    return {k: v for k, v in fields.items() if v is not None}
+
+
 def _sum(values: Iterable[int | None]) -> int:
     return sum(v for v in values if v is not None)
 
@@ -189,6 +200,7 @@ class _Summarizer:
                          "duration_us": span.duration_us, "error": span.is_error}
                 if _MIDDLEWARE_NODE.match(_task_name(span)):
                     entry["layer"] = "technical"
+                entry.update(_observed(span))
                 out.append(entry)
         return out
 
@@ -232,6 +244,8 @@ class _Summarizer:
                 "offset_us": self._offset(span), "in_subtree": span.span_id in self.subtree,
                 "error": span.is_error or (gateway is not None and gateway.is_error),
             })
+            if span.time_to_first_token_ms is not None:
+                out[-1]["ttft_ms"] = span.time_to_first_token_ms
         return out
 
     def tool_calls(self) -> list[dict[str, Any]]:
@@ -315,7 +329,7 @@ def summarize(spans: Iterable[Span], *, labels: NodeLabels | None = None, links:
     tools = s.tool_calls()
     first = min(x.start_ns for x in s.tree.spans)
     last = max(x.end_ns for x in s.tree.spans)
-    return {
+    summary: dict[str, Any] = {
         "trace_id": s.roots[0].trace_id,
         "start_ns": s.origin,
         "start_utc": _ns_to_iso(s.origin),
@@ -340,3 +354,8 @@ def summarize(spans: Iterable[Span], *, labels: NodeLabels | None = None, links:
         "outside_subtree": s.outside(),
         "urls": s.urls(links or Links()),
     }
+    # kit 的根屬性寫在 root chain run 的 span（`LangGraph.workflow`），不在 invoke_agent 上：取子樹裡第一個有的
+    correlation = next((x.correlation_id for x in s.tree.spans if x.span_id in s.subtree and x.correlation_id), None)
+    if correlation is not None:
+        summary["correlation_id"] = correlation
+    return summary

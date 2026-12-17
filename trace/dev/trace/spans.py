@@ -43,6 +43,13 @@ class Span:
     output_tokens: int | None
     total_tokens: int | None
     http_status: str | None
+    # kit 的 `NodeObserver` 經項目 sink 寫的欄位（`dev.chat.span_fields`）；沒接就是 None
+    correlation_id: str | None = None
+    queue_ms: int | None = None
+    outcome: str | None = None
+    error_type: str | None = None
+    retries: int | None = None
+    time_to_first_token_ms: int | None = None
 
     @property
     def is_error(self) -> bool:
@@ -135,4 +142,10 @@ def parse_span(row: Mapping[str, object]) -> Span:
         output_tokens=_int(row, "gen_ai_usage_output_tokens"),
         total_tokens=_int(row, "gen_ai_usage_total_tokens"),
         http_status=_text(row, "http_status_code") or _text(row, "http_response_status_code"),
+        correlation_id=_text(row, "kit_correlation_id"),
+        queue_ms=_int(row, "kit_queue_duration_ms"),
+        outcome=_text(row, "kit_node_outcome"),
+        error_type=_text(row, "error_type"),
+        retries=_int(row, "kit_node_retries"),
+        time_to_first_token_ms=_int(row, "kit_llm_time_to_first_token_ms"),
     )

@@ -75,6 +75,16 @@ trace id  0af7651916cd43dd8448eb211c80319c
 | 其他 MCP 請求 | server/discover、tools/list 這類，依方法合計 |
 | 錯誤 | `span_status = ERROR`，訊息取 status message、exception 事件、HTTP 狀態碼 |
 
+項目接了 kit 的 `NodeObserver`（`chat/README.md`「節點 span 的判斷欄位」）時，多讀這些欄位，有才印：
+
+| 欄位 | 摘要裡 |
+|---|---|
+| `kit_node_outcome`、`kit_queue_duration_ms`、`error_type`、`kit_node_retries` | 節點行改成 `排隊 3500.0 ms / 執行 4.0 ms  success`；失敗多印例外類別名，重試過多印次數；沒有排入時間的排隊印 `—`。`--json` 的節點多帶 `outcome`、`queue_ms`、`error_type`、`retries` |
+| `kit_llm_time_to_first_token_ms` | 模型呼叫的耗時後多印 `（首字 640.0 ms）`；`--json` 多帶 `ttft_ms` |
+| `kit_correlation_id` | trace id 下多一行 `關聯編號`；`--json` 多帶 `correlation_id` |
+
+沒接的項目輸出跟以前一樣。
+
 一律用同一個 trace id 撈全部 span 再算，不只走 invoke_agent 子樹：HTTP 入口、graph 之前連 MCP 的 span 不在子樹裡。不在子樹的另列一段；模型、工具、錯誤若落在子樹外，標「（子樹外）」。
 
 ## 時間單位
