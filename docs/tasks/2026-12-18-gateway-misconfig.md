@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-gateway-misconfig
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-18T06:54:22
+closed_at: 2026-12-18T07:03:53
+closed_sha: "335e205"
 ---
 # 推論錯誤分類照閘道回應碼表：設定錯另成一類，不當成超載
 
@@ -97,3 +99,4 @@ authorized: 「要」（2026-12-18，使用者對協調 mini-16 (3)；回「要�
   6. 3.11 與 3.14 全套 1004 passed、58 skipped；mypy、lint-imports、pre-commit 綠
 
   **diff 審查**：唯讀子代理審 `origin/main..HEAD`。項目指定的 `python-expert` skill 在這台機器上沒有安裝（找遍 `~/.claude` 與 dave，前一張單也同樣找不到），照一般 Python 正確性審查。結論無必修。審查者看過 openai SDK 原始碼：非 JSON body 以去空白字串存在 `exc.body`；串流錯誤在丟例外前已讀 body；鉤子裡讀 body 後 SDK 用快取，連線照常歸還。審查者也用突變測試確認會紅。已修：infra README 模組表「三類」改「四類」；`InferenceOverloaded`、`InferenceModelError` docstring 註明閘道設定錯除外；`classify_failure` 對純的 `InferenceMisconfigured` 與 `_dual` 造的結果一致（5xx 回 `UNAVAILABLE`）。不修：測試用 `httpx` 造例外（既有測試同樣做法）；fixture 加 `wait_closed`（3.12 起會等 keep-alive 連線，可能卡住）；404 只測非串流（SDK 本就不重試 404）
+- 07:03 session-window：結案 backend-ak-gateway-misconfig @ 335e205
