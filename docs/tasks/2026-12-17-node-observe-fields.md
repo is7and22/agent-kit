@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-node-observe-fields
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-17T18:17:17
+closed_at: 2026-12-17T18:32:01
+closed_sha: e26694b
 ---
 # 節點 span 分出等待與執行，帶判斷所需的欄位
 
@@ -127,3 +129,4 @@ kit 本身不產生 span。現有 span 由消費端注入的 OpenTelemetry LangC
 - 不修：平行同步節點時 `_failures` 非原子遞增，只影響計數，一輪一個 observer
 - 五條新測試拿修正前的實作跑都紅，修正後全套 920 passed（3.11、3.14），mypy、pre-commit 綠
 - 18:31 backend-ak-node-observe-fields：審查意見已修，併 main
+- 18:32 session-window：結案 backend-ak-node-observe-fields @ e26694b
