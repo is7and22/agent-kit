@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-readme-arch
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-18T07:10:30
 ---
 # README 加架構圖：kit 在執行層與推論層之間的位置
 
@@ -71,3 +72,4 @@ authorized: 「架構圖收錄在agent kit read」（2026-12-18，使用者對�
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 07:10 session-window：派出 backend-ak-readme-arch
