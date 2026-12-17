@@ -6,11 +6,14 @@
 2. **時限**：每次送出（含 SDK 的重試）先看剩多少時間；已過就不送、直接丟逾時。
    沒過就把這次請求的 connect、read、write、pool 逾時都壓到剩餘時間以內
 3. **超載不重試**：429、503 的回應加 `x-should-retry: false`，openai SDK 看到就不重試。
-   SDK 預設會重試這兩個狀態碼，不關的話超載時排隊只會更長，而且沒有任何錯誤訊息
+   SDK 預設會重試這兩個狀態碼，不關的話超載時排隊只會更長，而且沒有任何錯誤訊息。
+   閘道的設定錯（503 `no backends available`）不管 `retry_overloaded` 都標不重試：要讀 body
+   才分得出來，所以鉤子對那幾個狀態碼先把 body 讀進來（錯誤回應本來就會被 SDK 讀完）
 4. **非同步呼叫的總時間**：`ainvoke`、`astream` 用 `asyncio.timeout` 包住，到時取消
    進行中的請求；取消會關掉那條連線，閘道靠連線關閉通知 GPU 停。逐段逾時（第 2 點）
    只限每一段讀寫，串流時每段都沒超過、總時間卻可能超過，所以要另外包
-5. **錯誤類**：丟出前換成 `InferenceOverloaded`、`InferenceTimeout`、`InferenceModelError`
+5. **錯誤類**：丟出前換成 `InferenceMisconfigured`、`InferenceOverloaded`、`InferenceTimeout`、
+   `InferenceModelError`；串流在開始前收到錯誤回應也走同一條
 
 同步呼叫（`invoke`、`stream`）只有第 2 點的逐段逾時，加上串流時每段之間檢查時限：同步
 路徑無法從外面取消一個阻塞中的讀取，單一段讀取最多等到送出時剩下的秒數。要嚴格的上限
@@ -30,7 +33,7 @@ from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
 
 from dev.contracts.inference import PRIORITY_HEADER, InferenceTimeout, current_call_policy
-from dev.infra.llm_errors import OVERLOAD_STATUSES, to_inference_error
+from dev.infra.llm_errors import MISCONFIG_STATUSES, OVERLOAD_STATUSES, gateway_misconfig_detail, to_inference_error
 
 _TIMEOUT_KEYS = ("connect", "read", "write", "pool")
 
@@ -59,11 +62,27 @@ def _mark_no_retry(response: Any) -> None:
         response.headers["x-should-retry"] = "false"
 
 
+def _needs_body(response: Any) -> bool:
+    return response.status_code in MISCONFIG_STATUSES and response.headers.get("x-should-retry") != "false"
+
+
+def _mark_misconfig(response: Any) -> None:
+    if gateway_misconfig_detail(response.status_code, response.text) is not None:
+        response.headers["x-should-retry"] = "false"
+
+
+def _mark_misconfig_sync(response: Any) -> None:
+    if _needs_body(response):
+        response.read()
+        _mark_misconfig(response)
+
+
 def build_http_clients(*, retry_overloaded: bool = False, proxy: str | None = None) -> tuple[Any, Any]:
     """回傳 `(同步, 非同步)` 兩個 http client，給 `ChatOpenAI(http_client=, http_async_client=)`。
 
     用 openai 自己的預設 client（同樣的連線上限與轉址設定），只多掛事件鉤子。
-    `retry_overloaded=True` 時不標 `x-should-retry`，429、503 交回 SDK 照 `max_retries` 重試。
+    `retry_overloaded=True` 時不標 `x-should-retry`，429、503 交回 SDK 照 `max_retries` 重試；
+    閘道的設定錯照樣標不重試。
     `proxy`：給了就兩個 client 都經這個代理。
     """
 
@@ -73,11 +92,19 @@ def build_http_clients(*, retry_overloaded: bool = False, proxy: str | None = No
     async def on_response(response: Any) -> None:
         _mark_no_retry(response)
 
+    async def on_response_misconfig(response: Any) -> None:
+        if _needs_body(response):
+            await response.aread()
+            _mark_misconfig(response)
+
     sync_hooks: dict[str, list[Any]] = {"request": [_prepare], "response": []}
     async_hooks: dict[str, list[Any]] = {"request": [on_request], "response": []}
     if not retry_overloaded:
         sync_hooks["response"].append(_mark_no_retry)
         async_hooks["response"].append(on_response)
+    # 排在後面：已標不重試的就不必讀 body
+    sync_hooks["response"].append(_mark_misconfig_sync)
+    async_hooks["response"].append(on_response_misconfig)
     extra: dict[str, Any] = {"proxy": proxy} if proxy else {}
     return (
         openai.DefaultHttpxClient(event_hooks=sync_hooks, **extra),

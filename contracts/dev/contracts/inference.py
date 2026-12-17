@@ -142,9 +142,9 @@ def with_call_policy(
 
 # ── 錯誤類 ───────────────────────────────────────────────────────────
 #
-# 三類分開，因為消費端該做的事不同：超載是閘道叫你晚點再來（照 `retry_after` 退，
+# 四類分開，因為消費端該做的事不同：超載是閘道叫你晚點再來（照 `retry_after` 退，
 # 或降級回覆）；逾時是自己訂的上限到了（不該立刻重試，重試只會再撞同一個上限）；
-# 一般模型錯誤照原本的錯誤處理。
+# 設定錯是部署設定對不上，重試不會好，要通知維運；一般模型錯誤照原本的錯誤處理。
 
 
 class InferenceError(Exception):
@@ -176,3 +176,17 @@ class InferenceTimeout(InferenceError):
 
 class InferenceModelError(InferenceError):
     """其他模型呼叫錯誤：4xx、503 以外的 5xx、連不上。"""
+
+
+class InferenceMisconfigured(InferenceError):
+    """閘道回的設定錯（例：503 `no backends available`、404 `route not found`）。
+
+    部署設定對不上，重試不會好：立即失敗，通知維運。kit 一律不重試，`retry_overloaded`
+    也不改變。`detail` 是閘道回的原文（去頭尾空白）。
+    """
+
+    detail: str = ""
+
+    def __init__(self, message: str = "", *, status_code: int | None = None, detail: str = "") -> None:
+        super().__init__(message, status_code=status_code)
+        self.detail = detail

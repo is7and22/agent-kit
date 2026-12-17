@@ -5,7 +5,7 @@
 v0.5.0 起另有：節點要哪些 tool（`tool_access`）、護欄政策（`guardrail`）、標準出處
 （`standard_ref`）、表單欄位（`slot`），以及文件產生器的設定與不變量檔 schema
 （`doc_config`、`invariant`）。產生器本身在 `dev-graphdoc`。
-另有推論呼叫的優先序與時限宣告、超載／逾時／模型錯誤三類（`inference`），以及派背景
+另有推論呼叫的優先序與時限宣告、超載／逾時／設定錯／模型錯誤四類（`inference`），以及派背景
 工作的 port（`submit`）；讀它們的轉接在 `dev-infra`，用法見 `dev-infra` 的 README。
 
 只放宣告，不放執行機制；不依賴其他 `dev-*` 子套件（葉節點）。

@@ -14,7 +14,7 @@ agent 端接外部資源的轉接：JWT 驗證、Postgres checkpointer、LLM 建
 | `dev.infra.llm_factory` | 各角色的 `LlmSpec`、閘道位址 | `LlmRoles`（依角色快取）、`via_gateway()` |
 | `dev.infra.llm_fake` | 無 | `FakeToolCallingModel`：不碰網路，回呼叫第一個綁定工具的 tool call |
 | `dev.infra.llm_errors` | openai 的例外 | `to_inference_error()`：換成超載、逾時、一般模型錯誤三類；`classify_failure()`：對到 `LlmFailure`（限流、連不上），認不得回 `None` |
-| `dev.infra.llm_policy` | 無（`build_llm()` 自動套上） | `PolicyChatOpenAI`：讀優先序與時限宣告、429/503 不重試、錯誤換成 kit 的錯誤類 |
+| `dev.infra.llm_policy` | 無（`build_llm()` 自動套上） | `PolicyChatOpenAI`：讀優先序與時限宣告、429/503 與閘道設定錯不重試、錯誤換成 kit 的錯誤類 |
 | `dev.infra.submit` | 工作函式，或 `Celery` app | `InProcessSubmitter`、`CelerySubmitter`：`dev.contracts.submit.TaskSubmitter` 的兩個轉接 |
 | `dev.infra.mcp_protocol` | MCP 位址、逾時、選用的 header、`trace_meta` 與 `identity` | `McpProtocolClient`：走 MCP 協定的 `list_tools()` / `list_tool_defs()` / `call_tool()`，失敗一律 `McpCallFailed` |
 | `dev.infra.mcp_factory` | 各伺服器的 `McpServerSpec`、閘道位址、取身分的 callable | `McpServers`（依名稱快取）、`via_mcp_gateway()` |
@@ -151,13 +151,33 @@ submitter 傳 `autoconfigure(submitter=...)` 就原樣交回。`SUBMIT_BACKEND=i
 
 | 類 | 什麼時候 | 帶什麼 | 該怎麼辦 |
 |---|---|---|---|
-| `InferenceOverloaded` | 429、503 | `retry_after`（`Retry-After` 或 `retry-after-ms` 的秒數，沒帶是 `None`）、`status_code` | 晚點再來或降級回覆；kit 不自動重試 |
+| `InferenceMisconfigured` | 閘道回的設定錯：503 純文字 `no backends available`、404 純文字 `route not found` | `detail`（閘道原文）、`status_code` | 立即失敗，通知維運。部署設定對不上（例：只改了 picker 的位址、沒重新產出閘道設定；base URL 或路徑錯），重試不會好；kit 一律不重試 |
+| `InferenceOverloaded` | 其他 429、503 | `retry_after`（`Retry-After` 或 `retry-after-ms` 的秒數，沒帶是 `None`）、`status_code` | 晚點再來或降級回覆；kit 不自動重試 |
 | `InferenceTimeout` | 超過節點、整張圖或 `LlmSpec.timeout` 的時限 | | 不要立刻重試，會再撞同一個上限 |
 | `InferenceModelError` | 其他 4xx、5xx、連不上 | `status_code` | 照原本的錯誤處理 |
 
-三類都是 `InferenceError` 的子類，彼此不互為子類。換出來的例外同時是原本的 openai 例外（429 的 `InferenceOverloaded` 仍是 `openai.RateLimitError`），原本 `except openai.*` 的程式與 `classify_failure()` 照舊可用。
+四類都是 `InferenceError` 的子類，彼此不互為子類。換出來的例外同時是原本的 openai 例外（429 的 `InferenceOverloaded` 仍是 `openai.RateLimitError`，`no backends available` 的 `InferenceMisconfigured` 仍是 `openai.InternalServerError`），原本 `except openai.*` 的程式與 `classify_failure()` 照舊可用。
 
-**不重試**：openai SDK 預設會照 `max_retries` 重試 429 與 503。kit 在回應加 `x-should-retry: false` 關掉，閘道才不會在超載時收到更多請求。要交回 SDK 重試：`LlmSpec(retry_overloaded=True)` 或 `LLM_RETRY_OVERLOADED=1`。逾時與連不上照舊由 `max_retries` 決定。
+**怎麼分**：照 infra-kit endpoint-picker README「回應碼」一節的表。同一個 503 有四種意義，只看狀態碼分不出來：
+
+| 回應 | 分辨 | kit 的類 |
+|---|---|---|
+| 429 picker 飽和 | JSON `error.type` 是 `overloaded`，帶 `Retry-After` | `InferenceOverloaded` |
+| 429 vLLM 限流 | JSON，沒有 `Retry-After` | `InferenceOverloaded` |
+| 503 picker 全部摘除 | JSON `error.type` 是 `unavailable`，帶 `Retry-After` | `InferenceOverloaded` |
+| 503 閘道 | 純文字 `no backends available` | `InferenceMisconfigured` |
+| 503 閘道（實例掛了） | 純文字 `connection refused` | `InferenceOverloaded` |
+| 503 vLLM | JSON，沒有 `Retry-After` | `InferenceOverloaded` |
+| 500 閘道（連不上 picker） | 純文字 `external processing failed` | `InferenceModelError` |
+| 504 閘道 | 純文字 `request timeout` | `InferenceModelError` |
+| 404 閘道 | 純文字 `route not found` | `InferenceMisconfigured` |
+| 其他 4xx、5xx | | `InferenceModelError` |
+
+純文字先去頭尾空白再比對。字樣是那張表記的閘道版本實測的，閘道升版時跟著那張表對一次。串流請求在開始前收到錯誤回應，分法相同。
+
+**觀測**：`NodeObserver` 記的 `error.type` 就是上面的類名，儀表板分得出 `InferenceMisconfigured` 與 `InferenceOverloaded`。
+
+**不重試**：openai SDK 預設會照 `max_retries` 重試 429 與 503。kit 在回應加 `x-should-retry: false` 關掉，閘道才不會在超載時收到更多請求。要交回 SDK 重試：`LlmSpec(retry_overloaded=True)` 或 `LLM_RETRY_OVERLOADED=1`。逾時與連不上照舊由 `max_retries` 決定。`InferenceMisconfigured` 不管這個設定都不重試。
 
 **優先序 header**：`x-inference-priority`，值 `critical`、`standard`、`sheddable`。這個名字與值是跟閘道的約定，不得改。沒宣告就不帶，閘道當 `standard` 或依呼叫來源對應。
 

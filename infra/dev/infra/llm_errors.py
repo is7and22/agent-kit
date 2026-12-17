@@ -2,8 +2,8 @@
 
 兩種用法：
 
-- `to_inference_error()`：openai 的例外 → `dev.contracts.inference` 的三類（超載、逾時、
-  一般模型錯誤）。`build_llm()` 造的 OpenAI 相容模型已經在丟出前換好，消費端直接
+- `to_inference_error()`：openai 的例外 → `dev.contracts.inference` 的四類（超載、逾時、
+  設定錯、一般模型錯誤）。`build_llm()` 造的 OpenAI 相容模型已經在丟出前換好，消費端直接
   `except InferenceOverloaded`。
 - `classify_failure()`：舊介面，對到 `LlmFailure`（限流、連不上）。照舊可用。
 
@@ -25,6 +25,7 @@ import openai
 
 from dev.contracts.inference import (
     InferenceError,
+    InferenceMisconfigured,
     InferenceModelError,
     InferenceOverloaded,
     InferenceTimeout,
@@ -32,6 +33,13 @@ from dev.contracts.inference import (
 
 #: 歸成「超載」的狀態碼：閘道滿了回 429，上游暫時不收回 503
 OVERLOAD_STATUSES = frozenset({429, 503})
+
+#: 閘道回的設定錯：（狀態碼, 純文字 body 去頭尾空白）。重試不會好，一律不重試。
+#: 分辨規則照 infra-kit endpoint-picker README「回應碼」一節（agentgateway v1.7.0 實測的字樣）：
+#: 同是 503 純文字，`connection refused`（實例掛了、可重試）不在這裡，照舊歸超載
+GATEWAY_MISCONFIG = frozenset({(503, "no backends available"), (404, "route not found")})
+#: 會出設定錯的狀態碼；回應鉤子只對這幾個讀 body
+MISCONFIG_STATUSES = frozenset(status for status, _ in GATEWAY_MISCONFIG)
 
 
 class LlmFailure(enum.Enum):
@@ -56,6 +64,14 @@ def classify_failure(exc: BaseException) -> LlmFailure | None:
     if isinstance(exc, InferenceTimeout):
         return LlmFailure.UNAVAILABLE
     return None
+
+
+def gateway_misconfig_detail(status_code: int, body: object) -> str | None:
+    """閘道回的設定錯 → 閘道原文；不是就回 `None`。`body` 要是純文字（JSON 的 body 不算）。"""
+    if not isinstance(body, str):
+        return None
+    text = body.strip()
+    return text if (status_code, text) in GATEWAY_MISCONFIG else None
 
 
 def parse_retry_after(headers: Mapping[str, str] | None) -> float | None:
@@ -101,14 +117,21 @@ def _dual(kit_cls: type[InferenceError], exc: BaseException, **attrs: Any) -> In
 
 
 def to_inference_error(exc: BaseException) -> InferenceError | None:
-    """openai 的例外 → 超載、逾時或一般模型錯誤；已經是 kit 的錯誤類就原樣回；其他回 `None`。
+    """openai 的例外 → 設定錯、超載、逾時或一般模型錯誤；已經是 kit 的錯誤類就原樣回；其他回 `None`。
 
-    - 429、503 → `InferenceOverloaded`，帶 `Retry-After` 的秒數
+    - 閘道的設定錯（`GATEWAY_MISCONFIG`）→ `InferenceMisconfigured`，帶閘道原文。先於超載判斷：
+      503 `no backends available` 只差在 body
+    - 其他 429、503 → `InferenceOverloaded`，帶 `Retry-After` 的秒數
     - `APITimeoutError` → `InferenceTimeout`
     - 其他 `openai.APIError`（4xx、其他 5xx、連不上）→ `InferenceModelError`
     """
     if isinstance(exc, InferenceError):
         return exc
+    if isinstance(exc, openai.APIStatusError):
+        # openai 把讀不成 JSON 的 body 存成去頭尾空白的字串
+        detail = gateway_misconfig_detail(exc.status_code, exc.body)
+        if detail is not None:
+            return _dual(InferenceMisconfigured, exc, status_code=exc.status_code, detail=detail)
     if isinstance(exc, openai.APIStatusError) and exc.status_code in OVERLOAD_STATUSES:
         return _dual(
             InferenceOverloaded,
