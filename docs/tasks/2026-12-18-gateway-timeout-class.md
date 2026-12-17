@@ -65,3 +65,4 @@ authorized: 「要」（2026-12-18，使用者對協調 mini-16 (3)；回「agen
 - 07:07 backend-ak-gateway-timeout：3.11、3.14 全套各 1016 passed、58 skipped；pre-commit 綠
 - 07:07 backend-ak-gateway-timeout：暫定：`python-expert` skill 在這台與 repo 都找不到（Skill 工具回 Unknown skill），照現有程式的寫法寫。風險低，不開 diff 審查子代理
 - 07:07 backend-ak-gateway-timeout：觀察（沒改）：`dev.contracts.inference` 的 `InferenceModelError` docstring 寫「503 以外的 5xx」，現在 504 `request timeout` 歸逾時，字面略不準；契約檔不改，交協調決定要不要另開單
+- 07:09 backend-ak-gateway-timeout：協調裁定改契約說明文字：`InferenceModelError`、`InferenceTimeout`、`InferenceMisconfigured` 三個 docstring 對齊現在的分類（504 `request timeout` 歸逾時、`connection refused` 歸超載），行為不動；3.11、3.14 全套與 pre-commit 綠

@@ -171,18 +171,27 @@ class InferenceOverloaded(InferenceError):
 
 
 class InferenceTimeout(InferenceError):
-    """呼叫超過時限（節點、整張圖或 LLM 設定的 timeout），進行中的連線已關閉。"""
+    """呼叫超過時限，不要立刻重試。
+
+    兩種來源：kit 自己的時限（節點、整張圖或 LLM 設定的 timeout，進行中的連線已關閉，
+    `status_code` 是 `None`）；閘道的請求時限到了（504 純文字 `request timeout`，`status_code` 是 504）。
+    kit 一律不自動重試這一類。
+    """
 
 
 class InferenceModelError(InferenceError):
-    """其他模型呼叫錯誤：4xx、503 以外的 5xx、連不上（閘道設定錯除外）。"""
+    """其他模型呼叫錯誤：4xx、503 以外的 5xx、連不上。
+
+    不含閘道設定錯（歸 `InferenceMisconfigured`）與閘道 504 `request timeout`（歸 `InferenceTimeout`）。
+    """
 
 
 class InferenceMisconfigured(InferenceError):
     """閘道回的設定錯（例：503 `no backends available`、404 `route not found`）。
 
-    部署設定對不上，重試不會好：立即失敗，通知維運。kit 一律不重試，`retry_overloaded`
-    也不改變。`detail` 是閘道回的原文（去頭尾空白）。
+    只認這兩種純文字 body；同是閘道純文字的 503 `connection refused` 歸 `InferenceOverloaded`、
+    504 `request timeout` 歸 `InferenceTimeout`。部署設定對不上，重試不會好：立即失敗，通知維運。
+    kit 一律不重試，`retry_overloaded` 也不改變。`detail` 是閘道回的原文（去頭尾空白）。
     """
 
     detail: str = ""
