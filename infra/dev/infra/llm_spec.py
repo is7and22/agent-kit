@@ -93,9 +93,11 @@ def build_llm(spec: LlmSpec) -> BaseChatModel:
     的 provider 悄悄拿到錯的模型。
     """
     if spec.provider is LlmProvider.OPENAI_COMPATIBLE:
-        from dev.infra.llm_policy import PolicyChatOpenAI, build_http_clients
+        from dev.infra.llm_policy import PolicyChatOpenAI, build_http_clients, default_proxy
 
-        http_client, http_async_client = build_http_clients(retry_overloaded=spec.retry_overloaded)
+        http_client, http_async_client = build_http_clients(
+            retry_overloaded=spec.retry_overloaded, proxy=default_proxy()
+        )
         return PolicyChatOpenAI(
             model=spec.model,
             api_key=SecretStr(spec.api_key),   # 欄位別名；與 openai_api_key= 等價，型別宣告只認別名
@@ -106,6 +108,7 @@ def build_llm(spec: LlmSpec) -> BaseChatModel:
             streaming=spec.streaming,
             http_client=http_client,
             http_async_client=http_async_client,
+            openai_proxy=None,  # 代理已交給上面的 client
         )
 
     if spec.provider is LlmProvider.GOOGLE_GENAI:

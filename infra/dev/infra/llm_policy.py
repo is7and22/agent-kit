@@ -12,8 +12,9 @@
    只限每一段讀寫，串流時每段都沒超過、總時間卻可能超過，所以要另外包
 5. **錯誤類**：丟出前換成 `InferenceOverloaded`、`InferenceTimeout`、`InferenceModelError`
 
-同步呼叫（`invoke`、`stream`）只有第 2 點的逐段逾時，沒有總時間的上限：同步路徑無法從
-外面取消一個阻塞中的讀取。要嚴格的上限就用非同步呼叫。
+同步呼叫（`invoke`、`stream`）只有第 2 點的逐段逾時，加上串流時每段之間檢查時限：同步
+路徑無法從外面取消一個阻塞中的讀取，單一段讀取最多等到送出時剩下的秒數。要嚴格的上限
+就用非同步呼叫。
 """
 
 from __future__ import annotations
@@ -58,11 +59,12 @@ def _mark_no_retry(response: Any) -> None:
         response.headers["x-should-retry"] = "false"
 
 
-def build_http_clients(*, retry_overloaded: bool = False) -> tuple[Any, Any]:
+def build_http_clients(*, retry_overloaded: bool = False, proxy: str | None = None) -> tuple[Any, Any]:
     """回傳 `(同步, 非同步)` 兩個 http client，給 `ChatOpenAI(http_client=, http_async_client=)`。
 
     用 openai 自己的預設 client（同樣的連線上限與轉址設定），只多掛事件鉤子。
     `retry_overloaded=True` 時不標 `x-should-retry`，429、503 交回 SDK 照 `max_retries` 重試。
+    `proxy`：給了就兩個 client 都經這個代理。
     """
 
     async def on_request(request: Any) -> None:
@@ -76,10 +78,22 @@ def build_http_clients(*, retry_overloaded: bool = False) -> tuple[Any, Any]:
     if not retry_overloaded:
         sync_hooks["response"].append(_mark_no_retry)
         async_hooks["response"].append(on_response)
+    extra: dict[str, Any] = {"proxy": proxy} if proxy else {}
     return (
-        openai.DefaultHttpxClient(event_hooks=sync_hooks),
-        openai.DefaultAsyncHttpxClient(event_hooks=async_hooks),
+        openai.DefaultHttpxClient(event_hooks=sync_hooks, **extra),
+        openai.DefaultAsyncHttpxClient(event_hooks=async_hooks, **extra),
     )
+
+
+def default_proxy() -> str | None:
+    """`ChatOpenAI` 本來會用的代理（langchain-openai 從 `OPENAI_PROXY` 讀）。
+
+    自帶 http client 時 `ChatOpenAI` 不收 `openai_proxy`（同時給會建構失敗），所以先取出來
+    交給 `build_http_clients()`，代理設定照舊生效。值由 langchain-openai 的欄位預設決定，kit 不自己讀環境變數。
+    """
+    factory = ChatOpenAI.model_fields["openai_proxy"].default_factory
+    value = factory() if factory is not None else None  # type: ignore[call-arg]
+    return value or None
 
 
 def _raise_translated(exc: Exception) -> None:
@@ -116,8 +130,14 @@ class PolicyChatOpenAI(ChatOpenAI):
         run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
+        policy = current_call_policy()
         try:
-            yield from super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs)
+            for chunk in super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs):
+                # 同步路徑取消不了阻塞中的讀取，至少每段之間檢查：上游一直有細流進來也停得下
+                remaining = policy.remaining()
+                if remaining is not None and remaining <= 0:
+                    raise _timeout()
+                yield chunk
         except Exception as exc:
             _raise_translated(exc)
             raise

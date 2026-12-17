@@ -71,3 +71,39 @@ def test_kit_timeout_classifies_as_unavailable() -> None:
 def test_openai_compatible_builds_policy_model() -> None:
     llm = build_llm(LlmSpec(provider=LlmProvider.OPENAI_COMPATIBLE, model="m", api_key="test-key"))
     assert isinstance(llm, PolicyChatOpenAI)
+
+
+def test_openai_proxy_env_still_builds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """設了 OPENAI_PROXY 的部署：自帶 http client 時不能讓 ChatOpenAI 再收 openai_proxy。"""
+    monkeypatch.setenv("OPENAI_PROXY", "http://127.0.0.1:3128")
+    llm = build_llm(LlmSpec(provider=LlmProvider.OPENAI_COMPATIBLE, model="m", api_key="test-key"))
+    assert isinstance(llm, PolicyChatOpenAI)
+    assert llm.openai_proxy is None
+
+
+def test_sync_stream_checks_deadline_between_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    from langchain_core.messages import AIMessageChunk, HumanMessage
+    from langchain_core.outputs import ChatGenerationChunk
+    from langchain_openai import ChatOpenAI
+
+    from dev.contracts.inference import call_policy
+
+    def slow_chunks(self: object, *args: object, **kwargs: object) -> object:
+        for _ in range(100):
+            time.sleep(0.05)
+            yield ChatGenerationChunk(message=AIMessageChunk(content="x"))
+
+    monkeypatch.setattr(ChatOpenAI, "_stream", slow_chunks)
+    # 指向沒人聽的埠：萬一沒走到替換的 _stream 也不會送到外面
+    spec = LlmSpec(
+        provider=LlmProvider.OPENAI_COMPATIBLE, model="m", api_key="test-key",
+        api_base="http://127.0.0.1:9/v1", streaming=True, max_retries=0,
+    )
+    llm = build_llm(spec)
+    got = []
+    started = time.monotonic()
+    with pytest.raises(InferenceTimeout), call_policy(timeout_s=0.3):
+        for chunk in llm.stream([HumanMessage(content="hi")]):
+            got.append(chunk)
+    assert time.monotonic() - started < 0.6
+    assert 0 < len(got) < 100
