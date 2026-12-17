@@ -1,0 +1,73 @@
+---
+type: ticket
+status: open
+session: backend-ak-overload-deadline
+repo: agent-kit
+maps_to: [賦能]
+---
+# 超載錯誤類、優先序 header、節點與整張圖的時限、派背景工作的 port
+
+主題歸：mini-16 (3)（協調 session 名稱，回報與提問用 SendMessage 傳給它）
+角色：backend
+範圍：`infra/`（LLM 工廠、`llm_errors`、新的 submit 轉接）、`contracts/`（submit port）、圖的執行入口（時限）、對應測試與 README
+契約：跨 repo 的 header 約定見下「優先序 header」，infra-kit 同日的 picker-backpressure 單用同一份，不得各自改名
+對應：賦能（使用者看不到：尖峰時重要請求不被拖累、卡住的步驟有上限）
+讀取：消費端捕捉超載與逾時錯誤類；消費端用 submit port 派工作
+風險：中（改 LLM 呼叫路徑與錯誤分類；分錯會讓該重試的不重試，或超載時重試把排隊拉更長）
+舊版 app 相容：不適用（kit 內部；新增錯誤類與設定，不帶設定時行為不變）
+authorized: 「現在如果要對比 tp1999 這些功能都要上去.包含 aegra」（2026-12-17，使用者對協調 mini-16 (3)）
+authorized: 「先寫代碼.明天透過跳板可以呼叫市府正式環境的gpu」（2026-12-17，使用者對協調 mini-16 (3)）
+協調解讀（可駁回）：本單只做 kit 側；閘道判斷在 infra-kit，項目怎麼用另開單。
+
+## 一句話
+
+閘道滿了會對「可丟」的請求回 429。kit 要讓消費端宣告每次呼叫的優先序、把 429 認成「超載」而不是一般錯誤、替每個節點與整張圖訂時限，並提供派背景工作的 port，讓項目不必 import 佇列套件。
+
+## 優先序 header（跨 repo 約定）
+
+- header 名 `x-inference-priority`，值 `critical`、`standard`、`sheddable`
+- 消費端可以在圖、節點或單次呼叫宣告，越內層越優先；沒宣告就不帶 header（閘道當 `standard` 或依呼叫來源對應）
+
+## 這一步要改
+
+0. 先盤點（寫進進度「步 0」段）：`llm_errors` 現在怎麼分類 429、503 與逾時；LLM 工廠的 timeout 與 SDK 重試設定；kit 有沒有圖或節點層級的時限；送出 header 的位置
+1. 錯誤類：429 與 503 歸成「超載」類，帶 `Retry-After`（有的話）；kit 預設不自動重試這類（SDK 的自動重試對這兩個狀態碼要關掉或由設定控制）
+2. 優先序：依上面的約定加 header
+3. 時限：節點時限與整張圖的時限都可設定。模型呼叫的實際 timeout 取「節點時限」與「整張圖剩餘時間」的較小者；超過時中止進行中的呼叫（關閉連線，閘道靠這個通知 GPU 停）並丟「逾時」類錯誤，與超載、模型錯誤分開
+4. submit port：`contracts/` 定介面（工作名稱、參數、可選的佇列類別），`infra/` 給兩個轉接：Celery（可選依賴）與行程內同步執行（開發與測試用）；納入 autoconfig
+5. README：錯誤類一覽、header 約定、時限怎麼設、submit 怎麼注入
+
+## 最容易漏的地方
+
+- SDK 內建重試常常預設會重試 429，kit 不關的話「預設不重試」是假的，而且沒有錯誤訊息，只是排隊變長。測試要用假伺服器數實際收到幾次請求
+- 逾時要真的中止連線，只丟例外而讓背景的 HTTP 請求繼續跑，GPU 不會停
+- 整張圖剩餘時間要往下傳；只看節點時限會讓最後一個節點超過整張圖的上限
+
+## 不要做
+
+- 不做閘道端判斷；不碰任何項目的程式
+- 單子、README、測試不得出現任何客戶、主機、業務名詞（公開 repo）
+
+實際路徑：消費端圖執行 → kit 依宣告加 header、算 timeout → 閘道 → 429 時 kit 丟超載類；逾時時 kit 關連線、丟逾時類；消費端呼叫 submit → 注入的轉接派工作
+寫入端：LLM 工廠（header 與 timeout）、`llm_errors`（分類）、圖執行入口（剩餘時間）、submit 轉接（步 0 寫出函式名）
+驗收分派：執行者自驗
+手冊：不適用（理由：kit 開發者文件，README 即是）
+資源：手機 無；頻道 無；併主幹 照收尾規則；閘門 無；等 無
+
+## 驗收
+
+1. 測試：假伺服器回 429 帶 `Retry-After: 3`，消費端收到超載類、帶 3 秒，假伺服器只收到 1 次請求。會紅：SDK 或 kit 自動重試
+2. 測試：圖宣告 `sheddable`、某節點宣告 `critical`，該節點的請求帶 `critical`，其他節點帶 `sheddable`；都沒宣告時不帶 header
+3. 測試：整張圖時限 2 秒，第一個節點用掉 1.5 秒，第二個節點的模型呼叫 timeout 不超過 0.5 秒；假伺服器在逾時後看到連線關閉。會紅：只看節點時限，或沒關連線
+4. 測試：逾時、超載、一般模型錯誤是三個不同類
+5. 測試：注入行程內轉接，submit 的工作被執行且收到參數；Celery 轉接用 eager 模式跑一次
+6. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠
+
+收尾：照 agent-kit 收尾規則，併 main 並 push；打 tag 由協調決定，執行 session 不打。
+技術 skill：`python-expert`
+
+## 落點
+
+（結案時照 dev-checks ticket-format 填）
+
+## 進度
