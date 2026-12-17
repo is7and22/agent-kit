@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-gateway-timeout
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-18T07:04:45
+closed_at: 2026-12-18T07:09:56
+closed_sha: 3ca52a6
 ---
 # 閘道 504 request timeout 歸逾時類，不讓 SDK 自動重試
 
@@ -66,3 +68,4 @@ authorized: 「要」（2026-12-18，使用者對協調 mini-16 (3)；回「agen
 - 07:07 backend-ak-gateway-timeout：暫定：`python-expert` skill 在這台與 repo 都找不到（Skill 工具回 Unknown skill），照現有程式的寫法寫。風險低，不開 diff 審查子代理
 - 07:07 backend-ak-gateway-timeout：觀察（沒改）：`dev.contracts.inference` 的 `InferenceModelError` docstring 寫「503 以外的 5xx」，現在 504 `request timeout` 歸逾時，字面略不準；契約檔不改，交協調決定要不要另開單
 - 07:09 backend-ak-gateway-timeout：協調裁定改契約說明文字：`InferenceModelError`、`InferenceTimeout`、`InferenceMisconfigured` 三個 docstring 對齊現在的分類（504 `request timeout` 歸逾時、`connection refused` 歸超載），行為不動；3.11、3.14 全套與 pre-commit 綠
+- 07:09 session-window：結案 backend-ak-gateway-timeout @ 3ca52a6
