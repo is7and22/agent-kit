@@ -57,11 +57,16 @@ REFUSED = Row("503 閘道 connection refused", 503, b"connection refused", "text
 VLLM_503 = Row("503 vLLM", 503, _json("InternalServerError"), "application/json", InferenceOverloaded)
 EXT_PROC = Row("500 閘道 external processing failed", 500, b"external processing failed", "text/plain",
                InferenceModelError)
-GW_TIMEOUT = Row("504 閘道 request timeout", 504, b"request timeout", "text/plain", InferenceModelError)
+GW_TIMEOUT = Row("504 閘道 request timeout", 504, b"request timeout", "text/plain", InferenceTimeout)
+OTHER_504_TEXT = Row("504 其他純文字", 504, b"gateway timeout", "text/plain", InferenceModelError)
+OTHER_504_JSON = Row("504 JSON", 504, _json("request timeout"), "application/json", InferenceModelError)
 NO_ROUTE = Row("404 閘道 route not found", 404, b"route not found", "text/plain", InferenceMisconfigured)
 VLLM_400 = Row("400 vLLM", 400, _json("BadRequestError"), "application/json", InferenceModelError)
 
-TABLE = [PICKER_429, VLLM_429, PICKER_503, NO_BACKENDS, REFUSED, VLLM_503, EXT_PROC, GW_TIMEOUT, NO_ROUTE, VLLM_400]
+TABLE = [
+    PICKER_429, VLLM_429, PICKER_503, NO_BACKENDS, REFUSED, VLLM_503, EXT_PROC, GW_TIMEOUT, OTHER_504_TEXT,
+    OTHER_504_JSON, NO_ROUTE, VLLM_400,
+]
 FOUR_503 = [PICKER_503, NO_BACKENDS, REFUSED, VLLM_503]
 
 
@@ -208,6 +213,30 @@ async def test_refused_is_still_handed_back_to_sdk_when_retry_overloaded(serve: 
     fake = await serve(REFUSED)
     exc = await _raised(_llm(fake.url, retry_overloaded=True, max_retries=1), "ainvoke")
     assert isinstance(exc, InferenceOverloaded)
+    assert fake.requests == 2
+
+
+# ── 閘道逾時：歸逾時、只送一次；其他 504 照舊 ────────────────────────
+
+
+@pytest.mark.parametrize("path", list(PATHS))
+@pytest.mark.parametrize("retry_overloaded", [False, True])
+async def test_gateway_timeout_is_sent_once(serve: Any, path: str, retry_overloaded: bool) -> None:
+    fake = await serve(GW_TIMEOUT)
+    llm = _llm(fake.url, retry_overloaded=retry_overloaded, streaming=path in ("astream", "stream"))
+    exc = await _raised(llm, path)
+    assert isinstance(exc, InferenceTimeout), f"{path}: {type(exc).__mro__}"
+    assert isinstance(exc, openai.InternalServerError)
+    assert exc.status_code == 504
+    assert fake.requests == 1  # 會紅：SDK 照 max_retries=2 重試 504 就是 3 次
+
+
+@pytest.mark.parametrize("row", [OTHER_504_TEXT, OTHER_504_JSON], ids=lambda r: r.name)
+async def test_other_504_is_still_retried(serve: Any, row: Row) -> None:
+    """對照組：不是閘道 `request timeout` 的 504 照舊交回 SDK 重試、歸一般模型錯誤。"""
+    fake = await serve(row)
+    exc = await _raised(_llm(fake.url, max_retries=1), "ainvoke")
+    assert type(exc).__name__ == "InferenceModelError"
     assert fake.requests == 2
 
 

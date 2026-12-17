@@ -58,3 +58,10 @@ authorized: 「要」（2026-12-18，使用者對協調 mini-16 (3)；回「agen
 
 ## 進度
 - 07:04 session-window：派出 backend-ak-gateway-timeout
+- 07:07 backend-ak-gateway-timeout：做完。504 純文字 `request timeout`（去頭尾空白比對）在回應鉤子讀 body 後標 `x-should-retry: false`（不看 `retry_overloaded`），`to_inference_error` 歸 `InferenceTimeout`、`status_code=504`，仍是 `openai.InternalServerError`。README 錯誤類表 `InferenceTimeout` 列與「怎麼分」表 504 列已改
+- 07:07 backend-ak-gateway-timeout：其他 504（別的純文字、JSON body）照舊歸 `InferenceModelError`、交回 SDK 重試。理由：只有閘道 README 寫明的這個字樣確定是 `gateway.request_timeout` 到了；其他 504 不知道是誰回的，維持原行為最保守。對照組測試 `test_other_504_is_still_retried` 驗兩種各送 2 次（`max_retries=1`）
+- 07:07 backend-ak-gateway-timeout：驗收 1 `test_gateway_timeout_is_sent_once`（四條路徑 × `retry_overloaded` 兩值、`max_retries=2`，數假伺服器收到的請求）。會紅：換回舊的 `llm_errors` 與 `llm_policy` 9 條紅；只換回 `llm_policy`（分類對、沒關重試）8 條紅在 `requests == 1`
+- 07:07 backend-ak-gateway-timeout：既有 `test_gateway_misconfig_end_to_end.py` 的 `GW_TIMEOUT` 列預期由 `InferenceModelError` 改為 `InferenceTimeout`：單子本身就是改這一列的分類，屬範圍「與其測試」
+- 07:07 backend-ak-gateway-timeout：3.11、3.14 全套各 1016 passed、58 skipped；pre-commit 綠
+- 07:07 backend-ak-gateway-timeout：暫定：`python-expert` skill 在這台與 repo 都找不到（Skill 工具回 Unknown skill），照現有程式的寫法寫。風險低，不開 diff 審查子代理
+- 07:07 backend-ak-gateway-timeout：觀察（沒改）：`dev.contracts.inference` 的 `InferenceModelError` docstring 寫「503 以外的 5xx」，現在 504 `request timeout` 歸逾時，字面略不準；契約檔不改，交協調決定要不要另開單

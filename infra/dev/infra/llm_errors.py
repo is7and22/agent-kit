@@ -38,8 +38,13 @@ OVERLOAD_STATUSES = frozenset({429, 503})
 #: 分辨規則照 infra-kit endpoint-picker README「回應碼」一節（agentgateway v1.7.0 實測的字樣）：
 #: 同是 503 純文字，`connection refused`（實例掛了、可重試）不在這裡，照舊歸超載
 GATEWAY_MISCONFIG = frozenset({(503, "no backends available"), (404, "route not found")})
-#: 會出設定錯的狀態碼；回應鉤子只對這幾個讀 body
+#: 閘道的請求時限（`gateway.request_timeout`）到了、上游還沒回標頭：歸逾時，不重試。
+#: 其他 504 不知道是誰回的，照舊歸一般模型錯誤
+GATEWAY_TIMEOUT = frozenset({(504, "request timeout")})
+#: 會出設定錯的狀態碼
 MISCONFIG_STATUSES = frozenset(status for status, _ in GATEWAY_MISCONFIG)
+#: 要看純文字 body 才分得出類別的狀態碼；回應鉤子只對這幾個讀 body
+GATEWAY_TEXT_STATUSES = MISCONFIG_STATUSES | frozenset(status for status, _ in GATEWAY_TIMEOUT)
 
 
 class LlmFailure(enum.Enum):
@@ -74,6 +79,11 @@ def gateway_misconfig_detail(status_code: int, body: object) -> str | None:
         return None
     text = body.strip()
     return text if (status_code, text) in GATEWAY_MISCONFIG else None
+
+
+def is_gateway_timeout(status_code: int, body: object) -> bool:
+    """閘道的請求時限到了（504 純文字 `request timeout`）。`body` 要是純文字（JSON 的 body 不算）。"""
+    return isinstance(body, str) and (status_code, body.strip()) in GATEWAY_TIMEOUT
 
 
 def parse_retry_after(headers: Mapping[str, str] | None) -> float | None:
@@ -124,7 +134,7 @@ def to_inference_error(exc: BaseException) -> InferenceError | None:
     - 閘道的設定錯（`GATEWAY_MISCONFIG`）→ `InferenceMisconfigured`，帶閘道原文。先於超載判斷：
       503 `no backends available` 只差在 body
     - 其他 429、503 → `InferenceOverloaded`，帶 `Retry-After` 的秒數
-    - `APITimeoutError` → `InferenceTimeout`
+    - 閘道的請求時限到了（`GATEWAY_TIMEOUT`）、`APITimeoutError` → `InferenceTimeout`
     - 其他 `openai.APIError`（4xx、其他 5xx、連不上）→ `InferenceModelError`
     """
     if isinstance(exc, InferenceError):
@@ -134,6 +144,8 @@ def to_inference_error(exc: BaseException) -> InferenceError | None:
         detail = gateway_misconfig_detail(exc.status_code, exc.body)
         if detail is not None:
             return _dual(InferenceMisconfigured, exc, status_code=exc.status_code, detail=detail)
+        if is_gateway_timeout(exc.status_code, exc.body):
+            return _dual(InferenceTimeout, exc, status_code=exc.status_code)
     if isinstance(exc, openai.APIStatusError) and exc.status_code in OVERLOAD_STATUSES:
         return _dual(
             InferenceOverloaded,

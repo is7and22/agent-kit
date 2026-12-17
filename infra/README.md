@@ -153,7 +153,7 @@ submitter 傳 `autoconfigure(submitter=...)` 就原樣交回。`SUBMIT_BACKEND=i
 |---|---|---|---|
 | `InferenceMisconfigured` | 閘道回的設定錯：503 純文字 `no backends available`、404 純文字 `route not found` | `detail`（閘道原文）、`status_code` | 立即失敗，通知維運。部署設定對不上（例：只改了 picker 的位址、沒重新產出閘道設定；base URL 或路徑錯），重試不會好；kit 一律不重試 |
 | `InferenceOverloaded` | 其他 429、503 | `retry_after`（`Retry-After` 或 `retry-after-ms` 的秒數，沒帶是 `None`）、`status_code` | 晚點再來或降級回覆；kit 不自動重試 |
-| `InferenceTimeout` | 超過節點、整張圖或 `LlmSpec.timeout` 的時限 | | 不要立刻重試，會再撞同一個上限 |
+| `InferenceTimeout` | 超過節點、整張圖或 `LlmSpec.timeout` 的時限；閘道的請求時限到了（504 純文字 `request timeout`） | `status_code`（閘道逾時是 504，kit 自己的時限是 `None`） | 不要立刻重試，會再撞同一個上限；kit 不自動重試 |
 | `InferenceModelError` | 其他 4xx、5xx、連不上 | `status_code` | 照原本的錯誤處理 |
 
 四類都是 `InferenceError` 的子類，彼此不互為子類。換出來的例外同時是原本的 openai 例外（429 的 `InferenceOverloaded` 仍是 `openai.RateLimitError`，`no backends available` 的 `InferenceMisconfigured` 仍是 `openai.InternalServerError`），原本 `except openai.*` 的程式與 `classify_failure()` 照舊可用。
@@ -169,7 +169,7 @@ submitter 傳 `autoconfigure(submitter=...)` 就原樣交回。`SUBMIT_BACKEND=i
 | 503 閘道（實例掛了） | 純文字 `connection refused` | `InferenceOverloaded` |
 | 503 vLLM | JSON，沒有 `Retry-After` | `InferenceOverloaded` |
 | 500 閘道（連不上 picker） | 純文字 `external processing failed` | `InferenceModelError` |
-| 504 閘道 | 純文字 `request timeout` | `InferenceModelError` |
+| 504 閘道（請求時限到了） | 純文字 `request timeout` | `InferenceTimeout` |
 | 404 閘道 | 純文字 `route not found` | `InferenceMisconfigured` |
 | 其他 4xx、5xx | | `InferenceModelError` |
 
