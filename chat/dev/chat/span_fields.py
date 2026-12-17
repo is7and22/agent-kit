@@ -19,7 +19,7 @@ span 還沒結束才寫得上。
 | 鍵 | 在哪種 run | 意義 |
 |---|---|---|
 | `kit.correlation_id` | 全部 | 項目宣告的關聯編號（一通電話、一張單）；沒給就不記 |
-| `kit.queue.duration_ms` | 根、入口節點 | 項目給的排入時間到開始執行；沒給排入時間就不記 |
+| `kit.queue.duration_ms` | 根、入口節點 | 項目給的排入時間到開始執行（入口節點只記第一次嘗試）；沒給排入時間就不記 |
 | `kit.node.outcome` | 根、節點 | `success`、`error`、`interrupted`、`cancelled` |
 | `error.type` | 根、節點 | 失敗時的例外類別名，不帶訊息 |
 | `kit.node.retries` | 節點 | 這次執行前，同一步同一節點已失敗幾次（LangGraph `RetryPolicy`） |
@@ -27,7 +27,7 @@ span 還沒結束才寫得上。
 | `gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens` | 模型呼叫 | 模型回的用量；沒回就不記 |
 | `gen_ai.response.finish_reasons` | 模型呼叫 | 結束原因（`stop`、`length`、`tool_calls`…） |
 | `kit.llm.streaming` | 模型呼叫 | 這次有沒有串流 |
-| `kit.llm.time_to_first_token_ms` | 模型呼叫 | 串流時開始到第一個有內容的片段；非串流不記 |
+| `kit.llm.time_to_first_token_ms` | 模型呼叫 | 串流時開始到第一個有內容的片段（推理模型的思考片段是空字串，量到第一個可見文字）；非串流不記 |
 | `kit.retrieval.requested` | 檢索 | 要求幾筆：呼叫端在 retriever 的 metadata 宣告同名鍵；沒宣告就不記 |
 | `kit.retrieval.returned` | 檢索 | 回傳幾筆 |
 
@@ -160,6 +160,7 @@ class NodeObserver(BaseCallbackHandler):
         #: 入口節點：最外層第一個 step 的節點（含它的重試）。排隊時間只記在這些節點
         self._entry_step: Any = None
         self._failures: dict[tuple[Any, ...], int] = {}
+        self._interrupted = False
         #: 被白名單擋掉的鍵（含重複）。測試看它是 0
         self.rejected: list[str] = []
 
@@ -190,6 +191,12 @@ class NodeObserver(BaseCallbackHandler):
         self._parents.pop(run_id, None)
         if run is None:
             return
+        if run_id == self._root:
+            # 一輪結束：被誤用到下一輪時，下一個根照樣認得出來
+            self._root = None
+            self._entry_step = None
+            self._failures.clear()
+            self._interrupted = False
         attributes = {**run.attributes, **(extra or {})}
         if not attributes:
             return
@@ -227,16 +234,19 @@ class NodeObserver(BaseCallbackHandler):
                 self._root = run_id
                 if (queue := self._queue_ms(run)) is not None:
                     run.attributes[QUEUE_MS] = queue
-            elif node and name == node:
+            elif node and name == node and not str(node).startswith("__"):
+                # `__start__` 這類 LangGraph 內部節點（START 接條件邊時會發）不算節點，也不決定入口步
                 top_level = not self._is_inside_node(parent_run_id)
                 run = self._start(run_id, parent_run_id, "node")
-                key = (parent_run_id, node, meta.get("langgraph_step"), meta.get("checkpoint_ns"))
+                key = (parent_run_id, node, meta.get("langgraph_step"), meta.get("langgraph_checkpoint_ns"))
                 run.retry_key = key
                 run.attributes[RETRIES] = self._failures.get(key, 0)
                 if top_level:
                     if self._entry_step is None:
                         self._entry_step = meta.get("langgraph_step")
-                    if meta.get("langgraph_step") == self._entry_step and (queue := self._queue_ms(run)) is not None:
+                    # 只記第一次嘗試：重試的等待是前幾次的執行與退避，不是佇列
+                    entry = meta.get("langgraph_step") == self._entry_step and not run.attributes[RETRIES]
+                    if entry and (queue := self._queue_ms(run)) is not None:
                         run.attributes[QUEUE_MS] = queue
             else:
                 self._start(run_id, parent_run_id, "chain")
@@ -248,12 +258,15 @@ class NodeObserver(BaseCallbackHandler):
         if run is None or run.kind not in ("root", "node"):
             return {}
         if error is None:
-            return {OUTCOME: "success"}
+            # 最外層圖自己吞掉 GraphInterrupt，根走的是正常結束：有節點停下等人，根也是 interrupted
+            return {OUTCOME: "interrupted" if run.kind == "root" and self._interrupted else "success"}
         if isinstance(error, GraphInterrupt):
+            self._interrupted = True
             return {OUTCOME: "interrupted"}
         if isinstance(error, GraphBubbleUp):  # 例：節點回 Command 給外層圖，是控制流程不是失敗
             return {OUTCOME: "success"}
-        if isinstance(error, asyncio.CancelledError):
+        # GeneratorExit：串流的消費端提早結束（拿到答案就停、前端斷線），不是失敗
+        if isinstance(error, (asyncio.CancelledError, GeneratorExit)):
             return {OUTCOME: "cancelled"}
         if run.retry_key is not None:
             self._failures[run.retry_key] = self._failures.get(run.retry_key, 0) + 1
@@ -332,13 +345,15 @@ class NodeObserver(BaseCallbackHandler):
             extra: dict[str, Any] = {STREAMING: run.first_token is not None}
             if run.first_token is not None:
                 extra[TTFT_MS] = _ms(run.first_token - run.started)
-            usage = _usage(response)
-            if usage is not None:
-                extra[INPUT_TOKENS], extra[OUTPUT_TOKENS] = usage
-            reasons = _finish_reasons(response)
-            if reasons:
-                extra[FINISH_REASONS] = reasons
-            self._finish(run_id, extra)
+            try:
+                usage = _usage(response)
+                if usage is not None:
+                    extra[INPUT_TOKENS], extra[OUTPUT_TOKENS] = usage
+                reasons = _finish_reasons(response)
+                if reasons:
+                    extra[FINISH_REASONS] = reasons
+            finally:  # 讀用量出錯也要交出已有的欄位、清掉這個 run
+                self._finish(run_id, extra)
         except Exception:  # noqa: BLE001
             self._guard("on_llm_end")
 

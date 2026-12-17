@@ -579,7 +579,7 @@ from dev.chat.span_fields import NodeObserver
 
 observer = NodeObserver(
     sink,                          # 項目注入：(run_id, attributes) → 寫上那個 run 的 span
-    correlation_id="ticket-0001",  # 選填：項目的關聯編號，識別字形狀（英數與 _.:/@+-，最長 128）
+    correlation_id="ticket-0001",  # 選填：項目的關聯編號，識別字形狀（英數與 _.:/@+-，最長 128）。不要用電話、email 這類個資
     enqueued_at=job.enqueued_at,   # 選填：任務排入佇列的時間，epoch 秒（time.time() 同一個時鐘）
 )
 async for event in router.astream_events(thread_id=..., message=..., callbacks=[observer]):
@@ -593,15 +593,15 @@ async for event in router.astream_events(thread_id=..., message=..., callbacks=[
 | 鍵 | 在哪種 span | 意義 |
 |---|---|---|
 | `kit.correlation_id` | 全部 | 項目宣告的關聯編號；沒給就不記 |
-| `kit.queue.duration_ms` | 根、入口節點 | 排入時間到開始執行。入口節點是最外層第一步的節點（含重試）；後面的節點是在等前一個節點，不記。沒給排入時間就不記，不拿開始時間代替 |
-| `kit.node.outcome` | 根、節點 | `success`、`error`、`interrupted`、`cancelled` |
+| `kit.queue.duration_ms` | 根、入口節點 | 排入時間到開始執行。入口節點是最外層第一步的節點，只記第一次嘗試（重試前的等待是前幾次的執行與退避）；後面的節點是在等前一個節點，不記。`__start__` 這類 LangGraph 內部節點不算。沒給排入時間就不記，不拿開始時間代替 |
+| `kit.node.outcome` | 根、節點 | `success`、`error`、`interrupted`、`cancelled`。有節點停下等人時根也是 `interrupted`；串流的消費端提早結束（`GeneratorExit`）算 `cancelled` |
 | `error.type` | 根、節點 | 失敗時的例外類別名，不帶訊息 |
-| `kit.node.retries` | 節點 | 這次執行前，同一步同一節點已失敗幾次（LangGraph `RetryPolicy` 每次重試是一個新的 run） |
+| `kit.node.retries` | 節點 | 這次執行前，同一個 task 已失敗幾次（LangGraph `RetryPolicy` 每次重試是一個新的 run；`Send` 分出的 task 各算各的） |
 | `gen_ai.request.model` | 模型呼叫 | 模型名（LangChain 的 `ls_model_name`） |
 | `gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens` | 模型呼叫 | 模型回的用量；沒回就不記 |
 | `gen_ai.response.finish_reasons` | 模型呼叫 | 結束原因（string[]） |
 | `kit.llm.streaming` | 模型呼叫 | 這次有沒有串流 |
-| `kit.llm.time_to_first_token_ms` | 模型呼叫 | 串流時開始到第一個有內容的片段（空片段不算）；非串流不記 |
+| `kit.llm.time_to_first_token_ms` | 模型呼叫 | 串流時開始到第一個有內容的片段（空片段不算，推理模型的思考片段是空字串，所以量到第一個可見文字）；非串流不記 |
 | `kit.retrieval.requested` | 檢索 | 要求幾筆。callback 拿不到 retriever 的 `k`，由呼叫端宣告：`retriever.with_config(metadata={"kit.retrieval.requested": 5})` |
 | `kit.retrieval.returned` | 檢索 | 回傳幾筆 |
 

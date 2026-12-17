@@ -75,3 +75,55 @@ authorized: 「Tp1999不改.但是 agent kit 要在架構上支持」（2026-12-
 
 ## 進度
 - 18:17 session-window：派出 backend-ak-node-observe-fields
+- 18:27 backend-ak-node-observe-fields：步 0 盤點、實作、測試完成，等 diff 審查
+
+### 步 0
+
+kit 本身不產生 span。現有 span 由消費端注入的 OpenTelemetry LangChain instrumentation 從 LangChain callback 產生；kit 只寫 metadata `prompt.name`、`prompt.sha`（`dev.prompts` 的 `traced`），instrumentation 把它放上 span。`turn_timing` 是行程內收集，不寫 span。
+
+| 欄位 | 改前 kit 有沒有 | 改後寫入端 |
+|---|---|---|
+| 排隊時間 | 沒有 | `NodeObserver.on_chain_start`：`kit.queue.duration_ms`（根、入口節點） |
+| 模型名、輸入輸出 token、結束原因 | kit 沒有；instrumentation 有寫 `gen_ai.request.model`、`gen_ai.usage.*`、`gen_ai.response.finish_reasons` | `NodeObserver._llm_start`、`on_llm_end`：同名鍵（值相同） |
+| 第一個字的時間 | 沒有 | `NodeObserver.on_llm_new_token`、`on_llm_end`：`kit.llm.time_to_first_token_ms`、`kit.llm.streaming` |
+| 檢索要求、回傳筆數 | 沒有（耗時是 span 自身長度） | `NodeObserver.on_retriever_start`、`on_retriever_end`：`kit.retrieval.requested`、`kit.retrieval.returned` |
+| 結果、例外類名、重試次數 | kit 沒有；instrumentation 寫 `error.type`，另把 `str(error)` 寫進 status 並 record_exception | `NodeObserver._outcome_of`：`kit.node.outcome`、`error.type`、`kit.node.retries` |
+| 業務鍵 | 沒有 | `NodeObserver._start`：`kit.correlation_id`，每個 run 都有 |
+
+### 暫定與協調裁定
+
+- 暫定：kit 不得 import OpenTelemetry，所以欄位經呼叫端注入的 `sink(run_id, attributes)` 寫上 span，消費端要寫幾行 adapter（README 附範例）。單子一句話的「消費端不必另寫程式」做不到。協調同意（18:27 前收到），並加三點：
+  1. 白名單守衛的對象改成「kit 經 sink 交出的屬性」。原驗收 3 寫的是「所有 span 屬性」，但 span 上其他屬性是消費端 instrumentation 寫的，kit 管不到，所以做不到；改成驗 sink 收到的屬性
+  2. README 寫明消費端關掉內容擷取：`TRACELOOP_TRACE_CONTENT=false`（查該套件 README 的 Privacy 段確認）；錯誤訊息原文由 instrumentation 寫進 status 與 exception 事件，沒有設定可關，標明是消費端責任
+  3. 收集器排在 tracer handler 後面時會靜默失效：`test_observer_after_tracer_loses_attributes` 守住
+- 暫定：檢索「要求幾筆」在 callback 拿不到 retriever 的 `k`，由呼叫端在 retriever metadata 宣告 `kit.retrieval.requested`
+- 暫定：排隊時間只記在根與入口節點（最外層第一步的節點，含重試）；後面的節點是在等前一個節點，記排隊會誤導
+- 暫定：模型的重試（SDK `max_retries`）callback 看不到，`kit.node.retries` 只算 LangGraph `RetryPolicy`
+- python-expert skill 在這台的 skill 清單與 `~/.claude` 都找不到，寫程式照 repo 既有寫法；審查子代理也先試載，載不到另寫原因
+- 用消費端 venv 裡真的 OpenTelemetry SDK 加 instrumentation（in-memory exporter）跑過一次：節點、模型、根 span 都寫上，沒有寫到已結束的 span；外層 `invoke_agent` 是 instrumentation 自己包的，沒有 run id，kit 寫不到（README 寫明）
+
+### 驗收
+
+1. `chat/tests/test_chat_span_fields.py::test_queue_time_is_start_minus_enqueued_and_only_on_entry_node`、`test_without_enqueued_time_no_span_has_queue_time`
+2. `test_time_to_first_token_only_when_streaming`
+3. `test_sink_only_gets_whitelisted_keys_and_no_user_text`、`test_guard_drops_unknown_keys_and_prose_values`
+4. `test_correlation_id_on_every_span_and_error_has_class_only`、`test_retries_count_prior_failed_attempts_of_the_same_step`
+5. 3.11 與 3.14 全套 914 passed、pre-commit 綠、mypy 與 lint-imports 綠
+- 會紅（把實作改壞各跑一次）：沒傳排入時間記 0、非串流記總時間、多帶 prompt 鍵、錯誤記原文、關聯編號只放根，五種各有測試紅
+- 寫入端到讀取端：`tests/test_span_fields_to_trace_end_to_end.py`，sink 寫的屬性照 OpenObserve 攤平後，`dev.trace.summarize` 讀回並印出排隊、執行、結果
+
+### diff 審查
+
+唯讀子代理審 `origin/main..HEAD`。python-expert 子代理也載不到（skill 清單沒有），照一般 Python 慣例與 repo CLAUDE.md 審。它在 .venv 實跑 graph 重現：
+
+- 高：重試鍵讀 `checkpoint_ns`，實際 metadata 是 `langgraph_checkpoint_ns`，`Send` 分出的 task 共用計數 → 已修，`test_send_tasks_count_retries_separately`
+- 高：START 接條件邊時 `__start__` 被當節點、拿走入口排隊時間 → 已修（`__` 開頭不算節點），`test_conditional_start_does_not_take_the_entry_queue_time`
+- 中：最外層圖吞掉 GraphInterrupt，根記成 success → 已修，有節點 interrupted 時根也是，`test_root_is_interrupted_when_a_node_waits_for_a_person`
+- 中：串流消費端提早結束，根記成 error GeneratorExit → 已修，算 cancelled，`test_consumer_stopping_a_stream_early_is_cancelled_not_error`
+- 低：入口節點重試的排隊時間含前幾次執行與退避 → 已修，只記第一次嘗試，`test_entry_node_retry_has_queue_time_only_on_first_attempt`
+- 低：`on_llm_end` 讀用量出錯時整個 run 欄位丟失 → 已修（finally 一定交出）
+- 低：observer 被重用 → 根結束時重設狀態
+- 低：推理模型思考片段、關聯編號不要用個資 → 寫進 README
+- 不修：平行同步節點時 `_failures` 非原子遞增，只影響計數，一輪一個 observer
+- 五條新測試拿修正前的實作跑都紅，修正後全套 920 passed（3.11、3.14），mypy、pre-commit 綠
+- 18:31 backend-ak-node-observe-fields：審查意見已修，併 main

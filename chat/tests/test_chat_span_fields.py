@@ -382,3 +382,98 @@ def test_sink_failure_does_not_fail_the_turn() -> None:
     graph = _graph(("only", lambda s: {"log": ["x"]}))
     result = graph.invoke({"log": []}, config={"callbacks": [NodeObserver(broken, correlation_id="fake-1")]})
     assert result == {"log": ["x"]}
+
+
+# ── 審查補的邊角：Send、START 條件邊、中斷、提早結束、入口重試 ──────
+
+
+def test_send_tasks_count_retries_separately() -> None:
+    from langgraph.types import Send
+
+    clock = _Clock(1000.0)
+    tracer = _FakeTracer(clock)
+    failed: set[int] = set()
+
+    def work(state: dict[str, Any]) -> dict[str, Any]:
+        if state["i"] not in failed:
+            failed.add(state["i"])
+            raise TimeoutError("fake")
+        return {"log": [str(state["i"])]}
+
+    g = StateGraph(_S)
+    g.add_node("work", work, retry_policy=RetryPolicy(max_attempts=2, initial_interval=0.0, jitter=False,
+                                                       retry_on=TimeoutError))
+    g.add_conditional_edges(START, lambda s: [Send("work", {"i": i}) for i in range(3)])
+    g.add_edge("work", END)
+    _run(g.compile(), NodeObserver(tracer.sink, clock=clock), tracer)
+
+    runs = sorted((s.attributes["kit.node.outcome"], s.attributes["kit.node.retries"]) for s in tracer.of("work"))
+    assert runs == [("error", 0)] * 3 + [("success", 1)] * 3
+
+
+def test_conditional_start_does_not_take_the_entry_queue_time() -> None:
+    clock = _Clock(1000.0)
+    tracer = _FakeTracer(clock)
+    g = StateGraph(_S)
+    g.add_node("a", lambda s: {"log": ["a"]})
+    g.add_conditional_edges(START, lambda s: "a")
+    g.add_edge("a", END)
+    _run(g.compile(), NodeObserver(tracer.sink, enqueued_at=998.0, clock=clock), tracer)
+
+    assert tracer.of("a")[0].attributes["kit.queue.duration_ms"] == 2000
+    assert all("kit.node.outcome" not in s.attributes for s in tracer.of("__start__"))
+
+
+def test_entry_node_retry_has_queue_time_only_on_first_attempt() -> None:
+    clock = _Clock(1000.0)
+    tracer = _FakeTracer(clock)
+    attempts = {"n": 0}
+
+    def flaky(state: _S) -> dict[str, Any]:
+        attempts["n"] += 1
+        clock.now += 1
+        if attempts["n"] < 2:
+            raise TimeoutError("fake")
+        return {"log": ["ok"]}
+
+    policy = RetryPolicy(max_attempts=2, initial_interval=0.0, jitter=False, retry_on=TimeoutError)
+    _run(_graph(("flaky", flaky), retry=policy), NodeObserver(tracer.sink, enqueued_at=999.0, clock=clock), tracer)
+    queues = [s.attributes.get("kit.queue.duration_ms") for s in tracer.of("flaky")]
+    assert queues == [1000, None]
+
+
+def test_root_is_interrupted_when_a_node_waits_for_a_person() -> None:
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import interrupt
+
+    clock = _Clock(1000.0)
+    tracer = _FakeTracer(clock)
+
+    def ask(state: _S) -> dict[str, Any]:
+        interrupt({"type": "confirm"})
+        return {"log": ["never"]}
+
+    g = StateGraph(_S)
+    g.add_node("ask", ask)
+    g.add_edge(START, "ask")
+    g.add_edge("ask", END)
+    graph = g.compile(checkpointer=InMemorySaver())
+    graph.invoke({"log": []}, config={"callbacks": [NodeObserver(tracer.sink, clock=clock), tracer],
+                                      "configurable": {"thread_id": "fake-thread"}})
+
+    assert tracer.of("ask")[0].attributes["kit.node.outcome"] == "interrupted"
+    assert _root(tracer).attributes["kit.node.outcome"] == "interrupted"
+
+
+async def test_consumer_stopping_a_stream_early_is_cancelled_not_error() -> None:
+    clock = _Clock(1000.0)
+    tracer = _FakeTracer(clock)
+    graph = _graph(("a", lambda s: {"log": ["a"]}), ("b", lambda s: {"log": ["b"]}))
+    stream = graph.astream({"log": []}, config={"callbacks": [NodeObserver(tracer.sink, clock=clock), tracer]})
+    async for _ in stream:
+        break
+    await stream.aclose()
+
+    root = _root(tracer).attributes
+    assert root["kit.node.outcome"] == "cancelled"
+    assert "error.type" not in root
