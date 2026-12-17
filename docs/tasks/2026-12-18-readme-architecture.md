@@ -73,3 +73,10 @@ authorized: 「架構圖收錄在agent kit read」（2026-12-18，使用者對�
 
 ## 進度
 - 07:10 session-window：派出 backend-ak-readme-arch
+- 07:13 backend-ak-readme-arch：README 在「收什麼」之後加「架構」一節：mermaid 圖（flowchart TB）、四列角色表、跨層三件（逾時、背壓、錯誤分類）只放指標，數字與錯誤類細節留在 `infra/README.md` 與 infra-kit 原處
+- 07:13 backend-ak-readme-arch：暫定：圖的 agent-kit 框只寫 `submit` port（理由：kit 現在只有 `dev.contracts.submit.TaskSubmitter`，沒有 `schedule`、`deliver` port，寫上去讀者會找不到；之後加了再補一行）。已回報協調
+- 07:13 backend-ak-readme-arch：暫定：觀測框寫「項目注入的追蹤」、邊寫「span 欄位，不含對話內容」，沒寫 OTel（理由：kit 不依賴 OpenTelemetry，`NodeObserver` 算欄位、交給項目注入的 sink 寫 span）
+- 07:13 backend-ak-readme-arch：驗收 1（本機）：`@mermaid-js/mermaid-cli` 用系統 Chrome 產出 PNG，圖、子框、虛線與標籤都畫出來。GitHub 網頁渲染待推上去後確認
+- 07:13 backend-ak-readme-arch：驗收 2：相對路徑 `infra/README.md`、`chat/dev/chat/span_fields.py` 存在；錨點用 `gh api -H "Accept: application/vnd.github.html"` 取回 GitHub 產的 id 對過：`#超載優先序與時限`、`#派背景工作`（agent-kit），`#回應碼`（infra-kit main 的 `endpoint-picker/README.md`）都在
+- 07:13 backend-ak-readme-arch：驗收 3：新增段落沒有客戶、主機、業務名詞與 domain（唯一外部網址是 infra-kit 的公開 repo）；`pre-commit run --all-files` 綠；pytest 3.11、3.14 各 1016 passed、58 skipped
+- 07:13 backend-ak-readme-arch：diff 審查：低風險、只改文件，未開審查子代理

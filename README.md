@@ -22,6 +22,60 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 
 共用層不自己取外部資源，也不依賴任何追蹤套件：LLM、checkpointer、callbacks 都由項目的組裝根注入。整個 repo 只有 `dev.infra.autoconfig` 讀環境變數，它照約定的變數名替組裝根把五樣組好；不用它的項目照舊自己組。
 
+## 架構
+
+kit 夾在執行層與推論層之間：上面是跑 LangGraph 圖的 agent 執行服務與背景工作佇列，下面是推論閘道。
+
+```mermaid
+flowchart TB
+    caller["呼叫端"]
+
+    subgraph runtime["agent 執行服務（目前 Aegra）"]
+        graphA["agent 編排：LangGraph 圖"]
+    end
+
+    subgraph worker["背景工作佇列（目前 Celery worker）"]
+        graphB["agent 編排：LangGraph 圖"]
+    end
+
+    kit["agent-kit<br/>LLM client：帶 x-inference-priority、時限到就斷線、錯誤分類<br/>submit port<br/>節點觀測<br/>Postgres 連線池"]
+
+    subgraph gateway["推論閘道<br/>飽和：sheddable 回 429；全部摘除：立即回 503"]
+        agw["agentgateway"]
+        picker["endpoint-picker"]
+        agw <-->|"ext_proc"| picker
+    end
+
+    vllm["vLLM 實例 ×N"]
+    pg[("Postgres")]
+    obs["觀測（項目注入的追蹤）"]
+
+    caller -->|"HTTP threads/runs，串流"| runtime
+    caller -->|"經 submit port 派工"| worker
+    runtime --> kit
+    worker --> kit
+    kit -->|"chat/completions + 優先序 header"| gateway
+    agw --> vllm
+    picker -.->|"輪詢 /metrics 排隊數"| vllm
+    kit -->|"連線池"| pg
+    kit -->|"span 欄位，不含對話內容"| obs
+```
+
+| 角色 | 負責 | 不負責 | 目前 | 可替換成 |
+|---|---|---|---|---|
+| agent 編排 | 節點、分支、狀態怎麼往下傳 | 收 HTTP、存執行紀錄、排隊 | LangGraph | 換掉等於重選框架 |
+| agent 執行服務 | 收請求、存狀態、串流、中斷後接續、取消 | 分佇列、優先序、背壓、批次 | Aegra | LangGraph 官方平台 |
+| 背景工作佇列 | 丟出去的工作、重試、分佇列、限制同時數 | 串流、等人、保存對話狀態 | Celery | Django tasks、Dramatiq、RQ |
+| 推論閘道 | 選實例、飽和時拒收低優先序、全部掛掉時快速失敗 | 重試、決定逾時 | agentgateway + endpoint-picker | Gateway API Inference Extension |
+
+換工具只換部署範本與轉接器，圖與節點的程式不動。kit 自己不開 span：節點觀測算出欄位，交給項目注入的追蹤寫上去（`chat/dev/chat/span_fields.py`）。派背景工作的 port 見 [`infra/README.md`「派背景工作」](infra/README.md#派背景工作)。
+
+跨層的三件事，細節只在指過去的地方：
+
+- **逾時**：呼叫端定，閘道不定。圖、節點、單次呼叫怎麼宣告，見 [`infra/README.md`「超載、優先序與時限」](infra/README.md#超載優先序與時限)
+- **背壓**：推論閘道負責，kit 只帶優先序、不自動重試。見 infra-kit [`endpoint-picker/README.md`](https://github.com/is7and22/infra-kit/blob/main/endpoint-picker/README.md)
+- **錯誤分類**：照 infra-kit 的[「回應碼」表](https://github.com/is7and22/infra-kit/blob/main/endpoint-picker/README.md#回應碼)；kit 的錯誤類與對照見 [`infra/README.md`「超載、優先序與時限」](infra/README.md#超載優先序與時限)
+
 ## 版本
 
 照 semver 打 tag（`v0.1.0`）。項目引用時指定 tag，不跟 main。打 tag 由協調決定。
