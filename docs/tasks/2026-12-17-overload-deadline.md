@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-overload-deadline
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-17T20:42:58
+closed_at: 2026-12-17T21:06:26
+closed_sha: be4d50b
 ---
 # 超載錯誤類、優先序 header、節點與整張圖的時限、派背景工作的 port
 
@@ -87,3 +89,4 @@ authorized: 「先寫代碼.明天透過跳板可以呼叫〔客戶〕正式環�
 - 暫定：submit 是 autoconfig 的選用第六樣，沒設 `SUBMIT_BACKEND` 就不組、不報缺值，不加進 `PARTS`。理由：加進去的話，沒設的消費端升級後會缺值起不來
 - 暫定：`IntentRouter` 加 `inference_priority`、`turn_timeout_s`，當整張圖這一層的宣告；其他執行入口用 `with call_policy(...)` 包住 `ainvoke`。aegra 這類由伺服器呼叫圖的情況，消費端包不到 `ainvoke`，只能在節點宣告，整張圖這一層要另開單
 - 21:03 backend-ak-overload-deadline：diff 審查（唯讀子代理；`python-expert` 載不到，用一般 Python 正確性標準審）找到兩項，都已修正並補測試：(1) 重要：自帶 http client 後，設了 `OPENAI_PROXY` 的環境裡 `ChatOpenAI` 建構會失敗 → 改成取出 langchain-openai 預設的代理交給 client，並傳 `openai_proxy=None`；(2) 小：同步串流的段與段之間沒查時限 → 每段之間檢查。其餘六項（SDK 重試迴圈與鉤子、取消語意、動態例外類、ContextVar 傳遞、autoconfig、向後相容）查過或實驗過，沒有問題
+- 21:06 session-window：結案 backend-ak-overload-deadline @ be4d50b
