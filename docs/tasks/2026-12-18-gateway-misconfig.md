@@ -64,3 +64,36 @@ authorized: 「要」（2026-12-18，使用者對協調 mini-16 (3)；回「要�
 
 ## 進度
 - 06:54 session-window：派出 backend-ak-gateway-misconfig
+- 07:03 backend-ak-gateway-misconfig：實作完成，新類 `InferenceMisconfigured`（`dev.contracts.inference`）；分類在 `dev.infra.llm_errors.to_inference_error()`，不重試在 `llm_policy` 的回應鉤子
+
+  **對照表**（來源：infra-kit v0.6.1 endpoint-picker README「回應碼」，分法同其 `judge.go` 的 `classify`：非 JSON、去頭尾空白後比對狀態碼與字樣）
+
+  | 回應碼 | 分辨條件 | kit 的類 | 驗收 1 結果 |
+  |---|---|---|---|
+  | 429 picker | JSON `error.type: overloaded`、帶 `Retry-After` | `InferenceOverloaded`（`retry_after` 有值） | 綠 |
+  | 429 vLLM | JSON、無 `Retry-After` | `InferenceOverloaded` | 綠 |
+  | 503 picker | JSON `error.type: unavailable`、帶 `Retry-After` | `InferenceOverloaded` | 綠 |
+  | 503 閘道 | 純文字 `no backends available` | `InferenceMisconfigured` | 綠 |
+  | 503 閘道 | 純文字 `connection refused` | `InferenceOverloaded`（照舊） | 綠 |
+  | 503 vLLM | JSON、無 `Retry-After` | `InferenceOverloaded` | 綠 |
+  | 500 閘道 | 純文字 `external processing failed` | `InferenceModelError`（照舊） | 綠 |
+  | 504 閘道 | 純文字 `request timeout` | `InferenceModelError`（照舊） | 綠 |
+  | 404 閘道 | 純文字 `route not found` | `InferenceMisconfigured` | 綠 |
+  | 400 vLLM | JSON | `InferenceModelError`（照舊） | 綠 |
+
+  **其他閘道純文字錯誤的判斷**
+  - `route not found`（404）→ 設定錯：表上寫「立即失敗，改 base URL 或路徑」、不可重試，是部署設定錯。暫定：歸 `InferenceMisconfigured`（理由：符合「設定錯、重試不會好」；原本歸 `InferenceModelError`，SDK 本就不重試 404，影響只在 `except InferenceModelError` 不再接到它；要退回只需從 `GATEWAY_MISCONFIG` 拿掉一列）
+  - `connection refused`（503）→ 暫時：實例掛了、picker 摘除後會好，表上「可，隔 1 秒」。留在 `InferenceOverloaded`，不改既有行為
+  - `external processing failed`（500）→ 暫時：picker 重啟中，表上「可重試」。留在 `InferenceModelError`
+  - `request timeout`（504）→ 不是設定錯：上游慢，表上「當失敗，縮短請求或請維運調時限」。留在 `InferenceModelError`。注意：SDK 預設會照 `max_retries` 重試 504，表上寫不直接重試；單子規定不改其他類行為，這次不動，要改另開單
+  - vLLM 的 404（模型名錯）、401 雖也是設定錯，但不是閘道純文字錯，照單子範圍不動
+
+  **驗收**
+  1. 假伺服器（真 TCP）逐列送，類別與上表一致：`tests/test_gateway_misconfig_end_to_end.py::test_each_row_of_the_table` 10 列綠
+  2. `no backends available` 只送 1 次：`test_no_backends_is_sent_once`，`retry_overloaded` False／True × 四條路徑共 8 條綠。會紅已驗：拿掉回應鉤子，True 的 4 條紅（送 3 次）；分類改回只看狀態碼，16 條紅。對照組 `connection refused` 在 `retry_overloaded=True` 照舊交回 SDK 重試（`max_retries=1` 送 2 次）
+  3. 四種 503 × ainvoke／invoke／astream／stream：`test_four_503s_on_every_path` 16 條綠（串流在開始前收到錯誤，走同一條分類）
+  4. 同時是 openai 原例外：`no backends available` 是 `openai.InternalServerError`、`route not found` 是 `openai.NotFoundError`，`__cause__` 是原例外
+  5. 觀測：`NodeObserver` 的 `error.type` 記 `InferenceMisconfigured`／`InferenceOverloaded`，`test_node_observer_records_the_class` 綠（讀取端驗證：寫入後由節點觀測讀回類名）
+  6. 3.11 與 3.14 全套 1004 passed、58 skipped；mypy、lint-imports、pre-commit 綠
+
+  **diff 審查**：唯讀子代理審 `origin/main..HEAD`。項目指定的 `python-expert` skill 在這台機器上沒有安裝（找遍 `~/.claude` 與 dave，前一張單也同樣找不到），照一般 Python 正確性審查。結論無必修。審查者看過 openai SDK 原始碼：非 JSON body 以去空白字串存在 `exc.body`；串流錯誤在丟例外前已讀 body；鉤子裡讀 body 後 SDK 用快取，連線照常歸還。審查者也用突變測試確認會紅。已修：infra README 模組表「三類」改「四類」；`InferenceOverloaded`、`InferenceModelError` docstring 註明閘道設定錯除外；`classify_failure` 對純的 `InferenceMisconfigured` 與 `_dual` 造的結果一致（5xx 回 `UNAVAILABLE`）。不修：測試用 `httpx` 造例外（既有測試同樣做法）；fixture 加 `wait_closed`（3.12 起會等 keep-alive 連線，可能卡住）；404 只測非串流（SDK 本就不重試 404）

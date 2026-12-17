@@ -13,7 +13,7 @@ agent 端接外部資源的轉接：JWT 驗證、Postgres checkpointer、LLM 建
 | `dev.infra.llm_spec` | `LlmSpec`（provider、模型、金鑰） | `build_llm()`：純函式，每次造新的 |
 | `dev.infra.llm_factory` | 各角色的 `LlmSpec`、閘道位址 | `LlmRoles`（依角色快取）、`via_gateway()` |
 | `dev.infra.llm_fake` | 無 | `FakeToolCallingModel`：不碰網路，回呼叫第一個綁定工具的 tool call |
-| `dev.infra.llm_errors` | openai 的例外 | `to_inference_error()`：換成超載、逾時、一般模型錯誤三類；`classify_failure()`：對到 `LlmFailure`（限流、連不上），認不得回 `None` |
+| `dev.infra.llm_errors` | openai 的例外 | `to_inference_error()`：換成設定錯、超載、逾時、一般模型錯誤四類；`classify_failure()`：對到 `LlmFailure`（限流、連不上），認不得回 `None` |
 | `dev.infra.llm_policy` | 無（`build_llm()` 自動套上） | `PolicyChatOpenAI`：讀優先序與時限宣告、429/503 與閘道設定錯不重試、錯誤換成 kit 的錯誤類 |
 | `dev.infra.submit` | 工作函式，或 `Celery` app | `InProcessSubmitter`、`CelerySubmitter`：`dev.contracts.submit.TaskSubmitter` 的兩個轉接 |
 | `dev.infra.mcp_protocol` | MCP 位址、逾時、選用的 header、`trace_meta` 與 `identity` | `McpProtocolClient`：走 MCP 協定的 `list_tools()` / `list_tool_defs()` / `call_tool()`，失敗一律 `McpCallFailed` |

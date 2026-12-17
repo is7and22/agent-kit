@@ -61,6 +61,8 @@ def classify_failure(exc: BaseException) -> LlmFailure | None:
     # 非同步路徑的時限由 kit 自己中止，丟的逾時不是 openai 的例外
     if isinstance(exc, InferenceOverloaded):
         return LlmFailure.RATE_LIMITED if exc.status_code == 429 else LlmFailure.UNAVAILABLE
+    if isinstance(exc, InferenceMisconfigured):
+        return LlmFailure.UNAVAILABLE if (exc.status_code or 0) >= 500 else None
     if isinstance(exc, InferenceTimeout):
         return LlmFailure.UNAVAILABLE
     return None

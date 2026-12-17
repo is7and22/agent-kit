@@ -158,7 +158,7 @@ class InferenceError(Exception):
 
 
 class InferenceOverloaded(InferenceError):
-    """閘道或上游超載（429、503）。`retry_after` 是回應 `Retry-After` 的秒數，沒帶就是 `None`。
+    """閘道或上游超載（429、503；閘道設定錯除外）。`retry_after` 是回應 `Retry-After` 的秒數，沒帶就是 `None`。
 
     kit 預設不自動重試這一類：超載時重試只會把排隊拉更長。
     """
@@ -175,7 +175,7 @@ class InferenceTimeout(InferenceError):
 
 
 class InferenceModelError(InferenceError):
-    """其他模型呼叫錯誤：4xx、503 以外的 5xx、連不上。"""
+    """其他模型呼叫錯誤：4xx、503 以外的 5xx、連不上（閘道設定錯除外）。"""
 
 
 class InferenceMisconfigured(InferenceError):
