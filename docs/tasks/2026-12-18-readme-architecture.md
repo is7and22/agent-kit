@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-readme-arch
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-18T07:10:30
+closed_at: 2026-12-18T07:14:58
+closed_sha: d27a88b
 ---
 # README 加架構圖：kit 在執行層與推論層之間的位置
 
@@ -81,3 +83,4 @@ authorized: 「架構圖收錄在agent kit read」（2026-12-18，使用者對�
 - 07:13 backend-ak-readme-arch：驗收 3：新增段落沒有客戶、主機、業務名詞與 domain（唯一外部網址是 infra-kit 的公開 repo）；`pre-commit run --all-files` 綠；pytest 3.11、3.14 各 1016 passed、58 skipped
 - 07:13 backend-ak-readme-arch：diff 審查：低風險、只改文件，未開審查子代理
 - 07:14 backend-ak-readme-arch：驗收 1（GitHub）：推上 main（dd90cd7）後，`gh api -H "Accept: application/vnd.github.html"` 取回的 README 有 `data-type="mermaid"` 區塊與 `user-content-架構` 錨點；本機無頭 Chrome（一般 UA）截 GitHub 頁面，圖畫出來：呼叫端、兩個帶 LangGraph 子框的框、agent-kit、推論閘道子框含 agentgateway ⇄ endpoint-picker、Postgres、觀測。無頭預設 UA 會顯示「Unable to render rich display」，是 viewscreen 擋無頭 UA，換 UA 即正常
+- 07:14 session-window：結案 backend-ak-readme-arch @ d27a88b
