@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-gateway-misconfig
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-18T06:54:22
 ---
 # 推論錯誤分類照閘道回應碼表：設定錯另成一類，不當成超載
 
@@ -62,3 +63,4 @@ authorized: 「要」（2026-12-18，使用者對協調 mini-16 (3)；回「要�
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 06:54 session-window：派出 backend-ak-gateway-misconfig
