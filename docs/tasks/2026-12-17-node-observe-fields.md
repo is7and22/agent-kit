@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-node-observe-fields
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-17T18:17:17
 ---
 # 節點 span 分出等待與執行，帶判斷所需的欄位
 
@@ -73,3 +74,4 @@ authorized: 「Tp1999不改.但是 agent kit 要在架構上支持」（2026-12-
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 18:17 session-window：派出 backend-ak-node-observe-fields
