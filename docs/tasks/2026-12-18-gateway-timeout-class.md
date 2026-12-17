@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-gateway-timeout
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-18T07:04:45
 ---
 # 閘道 504 request timeout 歸逾時類，不讓 SDK 自動重試
 
@@ -56,3 +57,4 @@ authorized: 「要」（2026-12-18，使用者對協調 mini-16 (3)；回「agen
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 07:04 session-window：派出 backend-ak-gateway-timeout
