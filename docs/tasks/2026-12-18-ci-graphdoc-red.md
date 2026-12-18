@@ -66,3 +66,4 @@ authorized: 「要，派單修 CI 紅的測試」（2026-12-18，使用者對協
 - 09:50 backend-ak-ci-red：做法選「比對前去掉 ANSI 色碼」（理由：保留原斷言「stderr 除了 INFO log 只剩這一行錯誤」的嚴格度；NO_COLOR 只修子行程環境、換別種上色方式又會紅；只斷言存在會放過多出來的錯誤行）。全 repo 掃 `| INFO` 只有這一處，其他測試用 `in result.stderr` 不受影響
 - 09:50 backend-ak-ci-red：上色重現 `FORCE_COLOR=1 uv run --python 3.11 pytest graphdoc/tests/test_graphdoc_groups.py -k missing_group`：改前 1 failed（errors[0] 是 `\x1b[32m2026-… | \x1b[1mINFO …[IntentRouter] compiled`，同 CI），改後 1 passed（3.11、3.14 皆是）
 - 09:50 backend-ak-ci-red：全測 3.11、3.14 各 1018 passed, 64 skipped（一般與 FORCE_COLOR=1 皆綠）；`pre-commit run --all-files` 綠。風險低，不開 diff 審查
+- 09:53 backend-ak-ci-red：push 後 main CI run 50204578907（b0492f4）綠：test 3.11、3.14、pre-commit 皆 success；這次沒有 docflow 同時併入
