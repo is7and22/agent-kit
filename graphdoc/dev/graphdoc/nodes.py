@@ -110,6 +110,12 @@ def node_facts(node: GraphNode, policies: GuardrailPolicies | None) -> dict[str,
     }
 
 
+def reply_markers(nodes: list[GraphNode]) -> dict[str, tuple[bool, bool]]:
+    """`{節點 id: (有 @llm_reply_node, 有 @text_reply_node)}`：前者宣告呼叫模型，後者宣告不呼叫。"""
+    return {n.id: (bool(_attr(n.fn, "__llm_reply_node__", False)), bool(_attr(n.fn, "__text_reply_node__", False)))
+            for n in nodes}
+
+
 def matrix_columns(nodes: list[dict[str, Any]]) -> list[str]:
     """有任何節點不是 `—` 的檢查點，依 `CHECKPOINT_IDS` 順序。"""
     return [cp for cp in CHECKPOINT_IDS if any(n["cells"][cp]["state"] != NONE for n in nodes)]

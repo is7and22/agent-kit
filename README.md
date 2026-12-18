@@ -133,6 +133,10 @@ pre-commit run --all-files
 
 ## 相容性變更
 
+### 下一版：graphdoc 文件開頭多四段
+
+文件最前面多「一句話」「脈絡」「階段」「各階段的節點」，facts JSON 多 `context`、`pattern`、`stages`、`kind_conflicts`，節點多 `kind`、`kind_source`、`prompts`。既有段落與欄位不變。產出文件要重產一次，`--check` 才會綠。`graphdoc.toml` 多五個選填的宣告，不寫也產得出來，見 `graphdoc/README.md`「由粗到細的四段」。
+
 ### 下一版：紀錄的自訂明細（`detail`）、使用者訊息的附檔
 
 `submit_record_part` 多一個選填參數 `detail`（JSON object，格式由 agent 自訂），`answers` 多一欄 `detail`（jsonb），`Answer`、管理端單筆多 `detail`（舊列與沒交的是 `None`／`null`，列表不帶）。`setup()` 會補欄位；`setup=False` 的環境要由 migration 帳號跑一次 `setup()`，或照 `record/README.md`「舊表升級」跑 `ALTER TABLE`。沒補之前回答照寫、只是不帶這一欄（記 warning）。見 `chat/README.md`「自訂明細」。

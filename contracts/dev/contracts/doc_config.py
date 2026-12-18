@@ -21,11 +21,17 @@ prompt 有兩種登記法，可以混用：`[[prompts]]` 指到模組裡的字�
 | `partial_checkpoints` | `pending` | 只做了一半，缺的是這一半 |
 
 沒有理由的「不適用」跟「忘了宣告」在文件上長得一樣，而兩者該採取的行動相反。
+
+## 由粗到細的流程說明
+
+`context`（一句話、輸入、輸出、外部服務）、`pattern`（代理模式）、`stage_notes`（每階段一句話）、
+`node_kinds`（推不出來的節點種類）、`failure_nodes`（失敗節點）全部選填，沒寫時產生器退回能從圖上
+推出來的部分。
 """
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from dev.contracts.checkpoint import CHECKPOINT_IDS
 from dev.contracts.standard_ref import StandardRef
@@ -82,11 +88,56 @@ class PartialCheckpoint:
     pending: str
 
 
+#: 代理模式的值域：Anthropic〈Building effective agents〉的分類
+AGENT_PATTERNS = (
+    "prompt-chaining", "routing", "parallelization",
+    "orchestrator-workers", "evaluator-optimizer", "autonomous-agent",
+)
+
+#: 可以宣告的節點種類：模型、規則、工具、混合
+NODE_KINDS = ("model", "rule", "tool", "mixed")
+
+
+@dataclass(frozen=True)
+class ContextItem:
+    """脈絡圖上的一項輸入或輸出。"""
+
+    name: str
+    note: str
+
+
+@dataclass(frozen=True)
+class ExternalService:
+    """脈絡圖上的一個外部服務。`covers` 是它對應到程式裡的哪些名稱（工具名、能力 id、
+    `ExternalDataFlow.provider`），用來跟推出來的比對；沒寫就拿 `name` 比。"""
+
+    name: str
+    note: str
+    covers: tuple[str, ...] = ()
+
+    @property
+    def covered(self) -> tuple[str, ...]:
+        return self.covers or (self.name,)
+
+
+@dataclass(frozen=True)
+class AgentContext:
+    """把 agent 當黑箱：一句話、輸入、輸出、外部服務。"""
+
+    summary: str | None = None
+    inputs: tuple[ContextItem, ...] = ()
+    outputs: tuple[ContextItem, ...] = ()
+    externals: tuple[ExternalService, ...] = ()
+
+
+_CONTEXT_KEYS = frozenset({"summary", "inputs", "outputs", "externals"})
+
 _TOP_KEYS = frozenset({
     "title", "prompts", "prompt_files", "prompt_lock", "slots",
     "requirement_doc", "requirement_pattern", "invariants",
     "non_node_checkpoints", "not_applicable_checkpoints", "partial_checkpoints",
     "node_labels",
+    "context", "pattern", "stage_notes", "node_kinds", "failure_nodes",
 })
 
 
@@ -108,10 +159,24 @@ class GeneratorConfig:
     prompt_lock: str | None = None
     #: 節點標籤檔（相對於設定檔），流程圖的節點名稱。格式見 `dev.graphdoc.labels`
     node_labels: str | None = None
+    context: AgentContext = field(default_factory=AgentContext)
+    #: 代理模式，`AGENT_PATTERNS` 之一；沒宣告就不顯示
+    pattern: str | None = None
+    #: 階段 id（標籤檔的 group，或預設階段的 id）→ 一句說明
+    stage_notes: Mapping[str, str] = field(default_factory=dict)
+    #: 節點 id → `NODE_KINDS` 之一。只補推不出來的；跟推出來的衝突時列出來
+    node_kinds: Mapping[str, str] = field(default_factory=dict)
+    #: 失敗節點的 id；沒宣告時產生器依節點名推
+    failure_nodes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.title.strip():
             raise ValueError("設定的 title 不可為空白")
+        if self.pattern is not None and self.pattern not in AGENT_PATTERNS:
+            raise ValueError(f"pattern 的 {self.pattern!r} 不是合法值：{list(AGENT_PATTERNS)}")
+        for node_id, kind in self.node_kinds.items():
+            if kind not in NODE_KINDS:
+                raise ValueError(f"node_kinds 的 {node_id!r} 寫了 {kind!r}；合法值：{list(NODE_KINDS)}")
         seen: dict[str, str] = {}
         groups: tuple[tuple[str, Sequence[object]], ...] = (
             ("non_node_checkpoints", self.non_node_checkpoints),
@@ -170,7 +235,49 @@ class GeneratorConfig:
                 PartialCheckpoint(_text(d, "checkpoint", "partial_checkpoints"),
                                   _text(d, "pending", "partial_checkpoints"))
                 for d in _rows(data, "partial_checkpoints")),
+            context=_context(data),
+            pattern=_optional(data, "pattern"),
+            stage_notes=_text_table(data, "stage_notes"),
+            node_kinds=_text_table(data, "node_kinds"),
+            failure_nodes=_texts(data, "failure_nodes", "設定檔"),
         )
+
+
+def _context(data: Mapping[str, object]) -> AgentContext:
+    raw = data.get("context", {})
+    if not isinstance(raw, Mapping):
+        raise ValueError("設定檔的 context 必須是表格 [context]")
+    unknown = sorted(set(raw) - _CONTEXT_KEYS)
+    if unknown:
+        raise ValueError(f"context 有不認得的鍵 {unknown}；合法鍵：{sorted(_CONTEXT_KEYS)}")
+
+    def items(key: str) -> tuple[ContextItem, ...]:
+        where = f"context.{key}"
+        return tuple(ContextItem(_text(d, "name", where), _text(d, "note", where)) for d in _rows(raw, key))
+
+    return AgentContext(
+        summary=_optional(raw, "summary"),
+        inputs=items("inputs"),
+        outputs=items("outputs"),
+        externals=tuple(
+            ExternalService(_text(d, "name", "context.externals"), _text(d, "note", "context.externals"),
+                            _texts(d, "covers", "context.externals"))
+            for d in _rows(raw, "externals")),
+    )
+
+
+def _text_table(data: Mapping[str, object], key: str) -> dict[str, str]:
+    raw = data.get(key, {})
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"設定檔的 {key} 必須是表格 [{key}]")
+    return {name: _text(raw, name, key) for name in raw}
+
+
+def _texts(data: Mapping[str, object], key: str, where: str) -> tuple[str, ...]:
+    raw = data.get(key, [])
+    if not isinstance(raw, list) or not all(isinstance(v, str) and v.strip() for v in raw):
+        raise ValueError(f"{where} 的 {key} 必須是非空字串的清單")
+    return tuple(v.strip() for v in raw)
 
 
 def _rows(data: Mapping[str, object], key: str) -> list[Mapping[str, object]]:

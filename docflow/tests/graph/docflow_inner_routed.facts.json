@@ -20,6 +20,14 @@
     ]
   },
   "components": [],
+  "context": {
+    "externals": [],
+    "inputs": [],
+    "outputs": [],
+    "summary": null,
+    "undeclared": [],
+    "unmatched": []
+  },
   "extensions": {},
   "flowchart": {
     "graph": {
@@ -308,6 +316,7 @@
   "guardrails": null,
   "intents": null,
   "invariants": [],
+  "kind_conflicts": [],
   "llm_roles": null,
   "nodes": [
     {
@@ -371,9 +380,12 @@
       "flow": null,
       "guardrails": [],
       "id": "load",
+      "kind": "none",
+      "kind_source": null,
       "label": "載入",
       "owner": "項目",
       "phase": "準備",
+      "prompts": [],
       "reads": [
         "source"
       ],
@@ -450,9 +462,12 @@
       "flow": null,
       "guardrails": [],
       "id": "redact",
+      "kind": "none",
+      "kind_source": null,
       "label": "遮蔽",
       "owner": "項目",
       "phase": "準備",
+      "prompts": [],
       "reads": [
         "collection_id"
       ],
@@ -526,9 +541,12 @@
       "flow": null,
       "guardrails": [],
       "id": "group",
+      "kind": "none",
+      "kind_source": null,
       "label": "分組",
       "owner": "項目",
       "phase": "準備",
+      "prompts": [],
       "reads": [
         "collection_id"
       ],
@@ -600,9 +618,12 @@
       "flow": null,
       "guardrails": [],
       "id": "select_examples",
+      "kind": "none",
+      "kind_source": null,
       "label": "選範例",
       "owner": "項目",
       "phase": "準備",
+      "prompts": [],
       "reads": [
         "collection_id"
       ],
@@ -676,9 +697,12 @@
       "flow": null,
       "guardrails": [],
       "id": "empty",
+      "kind": "none",
+      "kind_source": null,
       "label": "空集合產出",
       "owner": "項目",
       "phase": "收尾",
+      "prompts": [],
       "reads": [
         "collection_id",
         "skipped"
@@ -752,9 +776,14 @@
       "flow": null,
       "guardrails": [],
       "id": "summarize",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "摘要",
       "owner": "項目",
       "phase": "產出",
+      "prompts": [
+        "docflow.summarize"
+      ],
       "reads": [
         "collection_id",
         "collection_hash",
@@ -829,9 +858,14 @@
       "flow": null,
       "guardrails": [],
       "id": "combine",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "合併",
       "owner": "項目",
       "phase": "產出",
+      "prompts": [
+        "docflow.combine"
+      ],
       "reads": [
         "collection_id",
         "collection_hash",
@@ -906,9 +940,12 @@
       "flow": null,
       "guardrails": [],
       "id": "gate",
+      "kind": "none",
+      "kind_source": null,
       "label": "關卡",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [],
       "reads": [
         "collection_id",
         "combined_id",
@@ -984,9 +1021,14 @@
       "flow": null,
       "guardrails": [],
       "id": "extract",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "抽取",
       "owner": "項目",
       "phase": "產出",
+      "prompts": [
+        "docflow.extract"
+      ],
       "reads": [
         "collection_id",
         "collection_hash",
@@ -1061,9 +1103,12 @@
       "flow": null,
       "guardrails": [],
       "id": "rule_check",
+      "kind": "none",
+      "kind_source": null,
       "label": "規則檢查",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [],
       "reads": [
         "collection_id",
         "output_id",
@@ -1135,9 +1180,14 @@
       "flow": null,
       "guardrails": [],
       "id": "judge",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "模型評審",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [
+        "docflow.judge"
+      ],
       "reads": [
         "collection_id",
         "output_id",
@@ -1209,9 +1259,12 @@
       "flow": null,
       "guardrails": [],
       "id": "aggregate",
+      "kind": "none",
+      "kind_source": null,
       "label": "彙總",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [],
       "reads": [
         "collection_id",
         "output_id",
@@ -1285,9 +1338,14 @@
       "flow": null,
       "guardrails": [],
       "id": "revise",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "改寫",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [
+        "docflow.revise"
+      ],
       "reads": [
         "collection_id",
         "output_id",
@@ -1362,9 +1420,12 @@
       "flow": null,
       "guardrails": [],
       "id": "finalize",
+      "kind": "none",
+      "kind_source": null,
       "label": "定稿處理",
       "owner": "項目",
       "phase": "收尾",
+      "prompts": [],
       "reads": [
         "collection_id"
       ],
@@ -1438,9 +1499,12 @@
       "flow": null,
       "guardrails": [],
       "id": "output",
+      "kind": "none",
+      "kind_source": null,
       "label": "產出",
       "owner": "項目",
       "phase": "收尾",
+      "prompts": [],
       "reads": [
         "collection_id",
         "output_id"
@@ -1514,9 +1578,12 @@
       "flow": null,
       "guardrails": [],
       "id": "fail",
+      "kind": "none",
+      "kind_source": null,
       "label": "標失敗",
       "owner": "項目",
       "phase": "收尾",
+      "prompts": [],
       "reads": [
         "collection_id",
         "error"
@@ -1530,6 +1597,7 @@
       }
     }
   ],
+  "pattern": null,
   "prompts": [],
   "raw_graph": "---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tload(load)\n\tredact(redact)\n\tgroup(group)\n\tselect_examples(select_examples)\n\tempty(empty)\n\tsummarize(summarize)\n\tcombine(combine)\n\tgate(gate)\n\textract(extract)\n\trule_check(rule_check)\n\tjudge(judge)\n\taggregate(aggregate)\n\trevise(revise)\n\tfinalize(finalize)\n\toutput(output)\n\tfail(fail)\n\t__end__([<p>__end__</p>]):::last\n\t__start__ --> load;\n\taggregate -.-> fail;\n\taggregate -.-> finalize;\n\taggregate -.-> revise;\n\tcombine --> gate;\n\textract --> rule_check;\n\tfinalize -.-> fail;\n\tfinalize -.-> output;\n\tgate -.-> extract;\n\tgate -.-> fail;\n\tgate -.-> rule_check;\n\tgroup --> select_examples;\n\tjudge --> aggregate;\n\tload --> redact;\n\tredact -.-> fail;\n\tredact -.-> group;\n\trevise --> gate;\n\trule_check --> judge;\n\tselect_examples -.-> empty;\n\tselect_examples -.-> fail;\n\tselect_examples -.-> summarize;\n\tsummarize --> combine;\n\tempty --> __end__;\n\tfail --> __end__;\n\toutput --> __end__;\n\tclassDef default fill:#f2f0ff,line-height:1.2\n\tclassDef first fill-opacity:0\n\tclassDef last fill:#bfb6fc\n",
   "requirement_coverage": {
@@ -1548,6 +1616,113 @@
       "path": "routed.node_labels.toml"
     }
   ],
+  "stages": {
+    "edges": [
+      {
+        "kind": "flow",
+        "label": "每組平行摘要",
+        "source": "準備",
+        "target": "產出"
+      },
+      {
+        "kind": "flow",
+        "label": "沒有任何組（含全部被略過）",
+        "source": "準備",
+        "target": "收尾"
+      },
+      {
+        "kind": "flow",
+        "label": null,
+        "source": "產出",
+        "target": "審稿"
+      },
+      {
+        "kind": "loop",
+        "label": "合併後關卡全過",
+        "source": "審稿",
+        "target": "產出"
+      },
+      {
+        "kind": "loop",
+        "label": null,
+        "source": "審稿",
+        "target": "審稿"
+      },
+      {
+        "kind": "flow",
+        "label": "通過或高風險",
+        "source": "審稿",
+        "target": "收尾"
+      }
+    ],
+    "failure": {
+      "from": [
+        "準備",
+        "審稿",
+        "收尾"
+      ],
+      "nodes": [
+        "fail"
+      ],
+      "source": "inferred",
+      "to": []
+    },
+    "items": [
+      {
+        "failure": false,
+        "id": "準備",
+        "name": "準備",
+        "nodes": [
+          "load",
+          "redact",
+          "group",
+          "select_examples"
+        ],
+        "note": null,
+        "routing": true
+      },
+      {
+        "failure": false,
+        "id": "產出",
+        "name": "產出",
+        "nodes": [
+          "summarize",
+          "combine",
+          "extract"
+        ],
+        "note": null,
+        "routing": false
+      },
+      {
+        "failure": false,
+        "id": "審稿",
+        "name": "審稿",
+        "nodes": [
+          "gate",
+          "rule_check",
+          "judge",
+          "aggregate",
+          "revise"
+        ],
+        "note": null,
+        "routing": false
+      },
+      {
+        "failure": false,
+        "id": "收尾",
+        "name": "收尾",
+        "nodes": [
+          "empty",
+          "finalize",
+          "output",
+          "fail"
+        ],
+        "note": null,
+        "routing": false
+      }
+    ],
+    "source": "phase"
+  },
   "title": "docflow 內層圖：設了全部路由設定點",
   "tools": [],
   "undeclared": {

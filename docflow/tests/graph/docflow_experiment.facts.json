@@ -20,6 +20,14 @@
     ]
   },
   "components": [],
+  "context": {
+    "externals": [],
+    "inputs": [],
+    "outputs": [],
+    "summary": null,
+    "undeclared": [],
+    "unmatched": []
+  },
   "extensions": {},
   "flowchart": {
     "graph": {
@@ -317,6 +325,7 @@
   "guardrails": null,
   "intents": null,
   "invariants": [],
+  "kind_conflicts": [],
   "llm_roles": null,
   "nodes": [
     {
@@ -380,9 +389,12 @@
       "flow": null,
       "guardrails": [],
       "id": "dataset",
+      "kind": "none",
+      "kind_source": null,
       "label": "讀資料集",
       "owner": "項目",
       "phase": "實驗",
+      "prompts": [],
       "reads": [
         "dataset_path"
       ],
@@ -456,9 +468,12 @@
       "flow": null,
       "guardrails": [],
       "id": "experiment",
+      "kind": "none",
+      "kind_source": null,
       "label": "對照參考答案",
       "owner": "項目",
       "phase": "實驗",
+      "prompts": [],
       "reads": [
         "case_ids"
       ],
@@ -530,9 +545,12 @@
       "flow": null,
       "guardrails": [],
       "id": "report",
+      "kind": "none",
+      "kind_source": null,
       "label": "彙整報告",
       "owner": "項目",
       "phase": "實驗",
+      "prompts": [],
       "reads": [
         "case_ids",
         "dataset_version",
@@ -609,9 +627,12 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:load",
+      "kind": "none",
+      "kind_source": null,
       "label": "載入",
       "owner": "項目",
       "phase": "準備",
+      "prompts": [],
       "reads": [
         "source"
       ],
@@ -688,9 +709,12 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:redact",
+      "kind": "none",
+      "kind_source": null,
       "label": "遮蔽",
       "owner": "項目",
       "phase": "準備",
+      "prompts": [],
       "reads": [
         "collection_id"
       ],
@@ -763,9 +787,12 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:group",
+      "kind": "none",
+      "kind_source": null,
       "label": "分組",
       "owner": "項目",
       "phase": "準備",
+      "prompts": [],
       "reads": [
         "collection_id"
       ],
@@ -837,9 +864,12 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:select_examples",
+      "kind": "none",
+      "kind_source": null,
       "label": "選範例",
       "owner": "項目",
       "phase": "準備",
+      "prompts": [],
       "reads": [
         "collection_id"
       ],
@@ -913,9 +943,14 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:summarize",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "摘要",
       "owner": "項目",
       "phase": "產出",
+      "prompts": [
+        "docflow.summarize"
+      ],
       "reads": [
         "collection_id",
         "collection_hash",
@@ -990,9 +1025,14 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:combine",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "合併",
       "owner": "項目",
       "phase": "產出",
+      "prompts": [
+        "docflow.combine"
+      ],
       "reads": [
         "collection_id",
         "collection_hash",
@@ -1067,9 +1107,14 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:extract",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "抽取",
       "owner": "項目",
       "phase": "產出",
+      "prompts": [
+        "docflow.extract"
+      ],
       "reads": [
         "collection_id",
         "collection_hash",
@@ -1144,9 +1189,12 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:rule_check",
+      "kind": "none",
+      "kind_source": null,
       "label": "規則檢查",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [],
       "reads": [
         "collection_id",
         "output_id",
@@ -1218,9 +1266,14 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:judge",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "模型評審",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [
+        "docflow.judge"
+      ],
       "reads": [
         "collection_id",
         "output_id",
@@ -1292,9 +1345,12 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:aggregate",
+      "kind": "none",
+      "kind_source": null,
       "label": "彙總",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [],
       "reads": [
         "collection_id",
         "output_id",
@@ -1368,9 +1424,14 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:revise",
+      "kind": "model",
+      "kind_source": "inferred",
       "label": "改寫",
       "owner": "項目",
       "phase": "審稿",
+      "prompts": [
+        "docflow.revise"
+      ],
       "reads": [
         "collection_id",
         "output_id",
@@ -1445,9 +1506,12 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:output",
+      "kind": "none",
+      "kind_source": null,
       "label": "產出",
       "owner": "項目",
       "phase": "收尾",
+      "prompts": [],
       "reads": [
         "collection_id"
       ],
@@ -1520,9 +1584,12 @@
       "flow": "run",
       "guardrails": [],
       "id": "run:fail",
+      "kind": "none",
+      "kind_source": null,
       "label": "標失敗",
       "owner": "項目",
       "phase": "收尾",
+      "prompts": [],
       "reads": [
         "collection_id",
         "error"
@@ -1536,6 +1603,7 @@
       }
     }
   ],
+  "pattern": null,
   "prompts": [],
   "raw_graph": "---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tdataset(dataset)\n\texperiment(experiment)\n\treport(report)\n\t__end__([<p>__end__</p>]):::last\n\t__start__ --> dataset;\n\tdataset -.-> experiment;\n\tdataset -.-> run\\3aload;\n\texperiment --> report;\n\trun\\3a__end__ --> experiment;\n\treport --> __end__;\n\tsubgraph run\n\trun\\3aload(load)\n\trun\\3aredact(redact)\n\trun\\3agroup(group)\n\trun\\3aselect_examples(select_examples)\n\trun\\3asummarize(summarize)\n\trun\\3acombine(combine)\n\trun\\3aextract(extract)\n\trun\\3arule_check(rule_check)\n\trun\\3ajudge(judge)\n\trun\\3aaggregate(aggregate)\n\trun\\3arevise(revise)\n\trun\\3aoutput(output)\n\trun\\3afail(fail)\n\trun\\3a__end__(<p>__end__</p>)\n\trun\\3aaggregate -.-> run\\3afail;\n\trun\\3aaggregate -.-> run\\3aoutput;\n\trun\\3aaggregate -.-> run\\3arevise;\n\trun\\3acombine --> run\\3aextract;\n\trun\\3aextract --> run\\3arule_check;\n\trun\\3agroup --> run\\3aselect_examples;\n\trun\\3ajudge --> run\\3aaggregate;\n\trun\\3aload --> run\\3aredact;\n\trun\\3aredact -.-> run\\3afail;\n\trun\\3aredact -.-> run\\3agroup;\n\trun\\3arevise --> run\\3arule_check;\n\trun\\3arule_check --> run\\3ajudge;\n\trun\\3aselect_examples -.-> run\\3afail;\n\trun\\3aselect_examples -.-> run\\3asummarize;\n\trun\\3asummarize --> run\\3acombine;\n\trun\\3afail --> run\\3a__end__;\n\trun\\3aoutput --> run\\3a__end__;\n\tend\n\tclassDef default fill:#f2f0ff,line-height:1.2\n\tclassDef first fill-opacity:0\n\tclassDef last fill:#bfb6fc\n",
   "requirement_coverage": {
@@ -1554,6 +1622,117 @@
       "path": "experiment.node_labels.toml"
     }
   ],
+  "stages": {
+    "edges": [
+      {
+        "kind": "flow",
+        "label": "每筆案例平行跑內層圖",
+        "source": "實驗",
+        "target": "準備"
+      },
+      {
+        "kind": "flow",
+        "label": "每組平行摘要",
+        "source": "準備",
+        "target": "產出"
+      },
+      {
+        "kind": "flow",
+        "label": "遮蔽失敗、沒有任何項目，或範例遮蔽失敗",
+        "source": "準備",
+        "target": "收尾"
+      },
+      {
+        "kind": "flow",
+        "label": null,
+        "source": "產出",
+        "target": "審稿"
+      },
+      {
+        "kind": "loop",
+        "label": null,
+        "source": "審稿",
+        "target": "審稿"
+      },
+      {
+        "kind": "flow",
+        "label": "通過或高風險、產出本身失敗",
+        "source": "審稿",
+        "target": "收尾"
+      },
+      {
+        "kind": "loop",
+        "label": null,
+        "source": "收尾",
+        "target": "實驗"
+      }
+    ],
+    "failure": null,
+    "items": [
+      {
+        "failure": false,
+        "id": "實驗",
+        "name": "實驗",
+        "nodes": [
+          "dataset",
+          "experiment",
+          "report"
+        ],
+        "note": null,
+        "routing": false
+      },
+      {
+        "failure": false,
+        "id": "準備",
+        "name": "準備",
+        "nodes": [
+          "run:load",
+          "run:redact",
+          "run:group",
+          "run:select_examples"
+        ],
+        "note": null,
+        "routing": true
+      },
+      {
+        "failure": false,
+        "id": "產出",
+        "name": "產出",
+        "nodes": [
+          "run:summarize",
+          "run:combine",
+          "run:extract"
+        ],
+        "note": null,
+        "routing": false
+      },
+      {
+        "failure": false,
+        "id": "審稿",
+        "name": "審稿",
+        "nodes": [
+          "run:rule_check",
+          "run:judge",
+          "run:aggregate",
+          "run:revise"
+        ],
+        "note": null,
+        "routing": false
+      },
+      {
+        "failure": false,
+        "id": "收尾",
+        "name": "收尾",
+        "nodes": [
+          "run:output",
+          "run:fail"
+        ],
+        "note": null,
+        "routing": false
+      }
+    ],
+    "source": "phase"
+  },
   "title": "docflow 外層圖：實驗",
   "tools": [],
   "undeclared": {

@@ -111,6 +111,11 @@ def read_graph(compiled: Any) -> tuple[list[GraphNode], list[GraphEdge]]:
     return nodes, edges
 
 
+def node_runnables(compiled: Any) -> dict[str, Any]:
+    """`{節點 id: 圖上掛的 Runnable}`。`GraphNode.fn` 只有函式，巢狀子圖與工具節點要看原物件。"""
+    return {i: n.data for i, n in compiled.get_graph(xray=1).nodes.items()}
+
+
 def bound_tool_objects(compiled: Any) -> dict[str, Any]:
     """圖上 `ToolNode` 綁的 tool 物件，`{名稱: tool}`。"""
     found: dict[str, Any] = {}

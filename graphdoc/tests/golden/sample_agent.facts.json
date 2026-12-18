@@ -119,6 +119,43 @@
       ]
     }
   ],
+  "context": {
+    "externals": [
+      {
+        "covers": [
+          "lookup_item"
+        ],
+        "name": "lookup_item",
+        "note": "依名稱查一筆假品項。",
+        "source": "inferred"
+      },
+      {
+        "covers": [
+          "submit_item"
+        ],
+        "name": "submit_item",
+        "note": "送出一筆假申請。",
+        "source": "inferred"
+      }
+    ],
+    "inputs": [
+      {
+        "name": "使用者訊息",
+        "note": "對話的一則訊息",
+        "source": "inferred"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "回答",
+        "note": "回給使用者的訊息",
+        "source": "inferred"
+      }
+    ],
+    "summary": null,
+    "undeclared": [],
+    "unmatched": []
+  },
   "extensions": {
     "flow_count": {
       "flows": 2
@@ -405,6 +442,7 @@
       "verifies": "讀 tool 的 @domain_tool 宣告；宣告的 idempotent 是否真的成立看不到"
     }
   ],
+  "kind_conflicts": [],
   "llm_roles": [
     {
       "model": "fake-model",
@@ -478,9 +516,12 @@
       "flow": null,
       "guardrails": [],
       "id": "intercept_turn",
+      "kind": "none",
+      "kind_source": null,
       "label": "攔截檢查",
       "owner": "kit",
       "phase": "入口",
+      "prompts": [],
       "reads": [],
       "retry_attempts": null,
       "summary": null,
@@ -548,9 +589,12 @@
       "flow": null,
       "guardrails": [],
       "id": "intercept_reply",
+      "kind": "rule",
+      "kind_source": "inferred",
       "label": "攔截回覆",
       "owner": "kit",
       "phase": "入口",
+      "prompts": [],
       "reads": [],
       "retry_attempts": null,
       "summary": null,
@@ -621,9 +665,12 @@
       "flow": null,
       "guardrails": [],
       "id": "classify_intent",
+      "kind": "none",
+      "kind_source": null,
       "label": "判斷意圖",
       "owner": "kit",
       "phase": "入口",
+      "prompts": [],
       "reads": [],
       "retry_attempts": null,
       "summary": null,
@@ -691,9 +738,12 @@
       "flow": null,
       "guardrails": [],
       "id": "confirm_client_tool_calls",
+      "kind": "rule",
+      "kind_source": "inferred",
       "label": "確認寫入動作",
       "owner": "kit",
       "phase": "入口",
+      "prompts": [],
       "reads": [],
       "retry_attempts": null,
       "summary": null,
@@ -764,9 +814,12 @@
       "flow": "request",
       "guardrails": [],
       "id": "request:collect",
+      "kind": "tool",
+      "kind_source": "inferred",
       "label": "收集",
       "owner": "項目",
       "phase": null,
+      "prompts": [],
       "reads": [
         "messages"
       ],
@@ -840,9 +893,12 @@
       "flow": "request",
       "guardrails": [],
       "id": "request:ask_missing",
+      "kind": "none",
+      "kind_source": null,
       "label": "追問",
       "owner": "項目",
       "phase": null,
+      "prompts": [],
       "reads": [],
       "retry_attempts": null,
       "summary": "問還缺的欄位",
@@ -917,9 +973,12 @@
         "confirm-before-write"
       ],
       "id": "request:confirm",
+      "kind": "none",
+      "kind_source": null,
       "label": "確認",
       "owner": "項目",
       "phase": null,
+      "prompts": [],
       "reads": [
         "form_slots"
       ],
@@ -991,9 +1050,12 @@
       "flow": "request",
       "guardrails": [],
       "id": "request:submit",
+      "kind": "tool",
+      "kind_source": "inferred",
       "label": "送出",
       "owner": "項目",
       "phase": null,
+      "prompts": [],
       "reads": [
         "form_slots"
       ],
@@ -1067,9 +1129,12 @@
       "flow": "chat",
       "guardrails": [],
       "id": "chat:reply",
+      "kind": "rule",
+      "kind_source": "inferred",
       "label": "閒聊",
       "owner": "kit",
       "phase": null,
+      "prompts": [],
       "reads": [],
       "retry_attempts": null,
       "summary": null,
@@ -1077,6 +1142,7 @@
       "writes": {}
     }
   ],
+  "pattern": null,
   "prompts": [
     {
       "lines": 2,
@@ -1154,6 +1220,83 @@
       "path": "prompts.lock.json"
     }
   ],
+  "stages": {
+    "edges": [
+      {
+        "kind": "flow",
+        "label": null,
+        "source": "_before",
+        "target": "request"
+      },
+      {
+        "kind": "flow",
+        "label": null,
+        "source": "_before",
+        "target": "chat"
+      },
+      {
+        "kind": "flow",
+        "label": null,
+        "source": "request",
+        "target": "_after"
+      },
+      {
+        "kind": "flow",
+        "label": null,
+        "source": "chat",
+        "target": "_after"
+      }
+    ],
+    "failure": null,
+    "items": [
+      {
+        "failure": false,
+        "id": "_before",
+        "name": "分流",
+        "nodes": [
+          "intercept_turn",
+          "intercept_reply",
+          "classify_intent"
+        ],
+        "note": null,
+        "routing": true
+      },
+      {
+        "failure": false,
+        "id": "request",
+        "name": "request",
+        "nodes": [
+          "request:collect",
+          "request:ask_missing",
+          "request:confirm",
+          "request:submit"
+        ],
+        "note": null,
+        "routing": false
+      },
+      {
+        "failure": false,
+        "id": "chat",
+        "name": "chat",
+        "nodes": [
+          "chat:reply"
+        ],
+        "note": null,
+        "routing": false
+      },
+      {
+        "failure": false,
+        "id": "_after",
+        "name": "收尾",
+        "nodes": [
+          "confirm_client_tool_calls"
+        ],
+        "note": null,
+        "routing": false
+      }
+    ],
+    "source": "flow"
+  },
   "title": "範例助手",
   "tools": [
     {

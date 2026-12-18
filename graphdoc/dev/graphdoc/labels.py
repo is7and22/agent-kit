@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from dev.manifest.framework import ROUTE_LABELS, is_middleware_node
-from dev.manifest.labels import LabelFile, check_against_graph, parse_label_file, read_label_file
+from dev.manifest.labels import LabelFile, check_against_graph, parse_label_file, read_label_file, reported_tools
 
 Labels = dict[str, dict[str, dict[str, str | None]]]
 
@@ -61,6 +61,14 @@ def load_labels(
     labels = read_label_file(path)
     check_against_graph(labels, path.name, graph_ids, routes, tools)
     return _legacy(labels)
+
+
+def stage_labels(path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """標籤檔裡階段與脈絡要用、`flowchart` 沒帶的兩樣：`{分組 id: 顯示名稱}`（有寫 `[groups]` 時）、
+    `{自寫節點回報的工具名: 領域名稱}`（有寫 `reported_by` 的）。"""
+    labels = read_label_file(path)
+    groups = {i: e["label"] for i, e in labels.groups.items()}
+    return groups, {t: labels.tools[t]["label"] for t in reported_tools(labels)}
 
 
 def _groups(nodes: Mapping[str, Mapping[str, str | None]]) -> list[dict[str, Any]]:

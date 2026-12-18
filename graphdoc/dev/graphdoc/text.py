@@ -50,3 +50,14 @@ def table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> list[str]
     lines = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
     lines += ["| " + " | ".join(cell(v) for v in row) + " |" for row in rows]
     return lines
+
+
+_ESCAPES = (("#", "#35;"), ("&", "#amp;"), ('"', "#quot;"), ("<", "#lt;"), (">", "#gt;"),
+            ("|", "#124;"), ("`", "#96;"))
+
+
+def mermaid_text(value: str) -> str:
+    """放進 Mermaid 雙引號裡的文字。`#` 最先換：後面換出來的實體碼都以 `#` 開頭。"""
+    for raw, code in _ESCAPES:
+        value = value.replace(raw, code)
+    return "<br/>".join(value.replace("\r\n", "\n").replace("\r", "\n").split("\n"))

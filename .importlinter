@@ -308,8 +308,8 @@ layers =
     cli
     check
     render
-    diagrams | flowchart
+    diagrams | flowchart | overview
     facts
-    nodes | tools | invariants
-    graphread | project | flowread | labels
+    nodes | tools | invariants | kinds | stages | context
+    graphread | project | flowread | labels | usage
     text

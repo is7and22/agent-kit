@@ -2,7 +2,7 @@
 
 agent 說明文件產生器。只讀宣告與圖，產出一份給人讀的 markdown 與一份給機器讀的 facts JSON；`--check` 重產後與版控中的兩份逐位元比對，文件與程式分岔就紅。
 
-沒宣告的地方寫「未宣告」，不從程式碼推導。kit 不認得任何項目：項目特有的段落與不變量檢查由項目註冊進來。
+沒宣告的地方寫「未宣告」。文件開頭由粗到細的四段另外會從圖與執行期物件推，推的與宣告對不上時列出來。kit 不認得任何項目：項目特有的段落與不變量檢查由項目註冊進來。
 
 ## 注入什麼
 
@@ -53,7 +53,81 @@ graphdoc --project my_agent.docs:PROJECT --out docs/graph --check --require-decl
 
 ## 產出的段落
 
+最前面四段由粗到細，見下一節：一句話、脈絡、階段、各階段的節點。後面依序是：
+
 人工宣告來源、System Prompt 指紋（不印原文；登記了 `prompt_lock` 時，提示詞檔多印評估狀態，`未評估` 與鎖檔對不上照實寫出）、節點 × 檢查點矩陣（含無法判定的原因、非節點層級的檢查點、沒有宣告的檢查點）、不變量（已知違反、報告、需求覆蓋率）、Slot、Tool 語意與契約、錯誤處理（tool 的錯誤宣告與 graph 外層）、LLM 角色、護欄政策、元件圖、Intent 設定與 Flow 清單、擴充段落、流程圖、原始 LangGraph 圖。
+
+## 由粗到細的四段
+
+| 段落 | 內容 |
+|---|---|
+| 一句話 | `[context]` 的 `summary`；宣告了 `pattern` 時多一行代理模式 |
+| 脈絡 | 一張圖：agent 是一個方塊，輸入、輸出、外部服務在四周，不畫內部節點。下面附說明表 |
+| 階段 | 一張圖：只畫階段，不畫節點與外部服務。虛線是迴圈，六角形是分流 |
+| 各階段的節點 | 每階段一張表：做什麼、種類、用哪份提示詞 |
+
+下面的宣告都寫在 `graphdoc.toml`，全部選填，一個都不寫也產得出來：
+
+```toml
+pattern = "evaluator-optimizer"
+failure_nodes = ["fail"]
+
+[context]
+summary = "把一批假資料寫成一份假報告。"
+inputs = [{ name = "假資料", note = "一批文字" }]
+outputs = [{ name = "假報告", note = "一份文字" }]
+externals = [{ name = "假資料庫", note = "讀資料", covers = ["read_page"] }]
+
+[stage_notes]          # 階段 id → 一句說明
+"評審" = "不過就退回改寫。"
+
+[node_kinds]           # 只補推不出來的：model、rule、tool、mixed
+load = "rule"
+```
+
+節點、階段的 id 寫錯，或值不在值域內，產生器直接報錯。
+
+### 脈絡
+
+從程式推得出的外部服務有三種：工具（`effect = ui` 的不算）、能力（`@requires_capability`）、節點碰得到的 `EXTERNAL_DATA_FLOWS`。
+
+- 沒宣告 `externals`：直接列推出來的
+- 有宣告：`covers` 寫它對應到哪些工具名、能力 id 或 `provider`，省略就拿 `name` 比。推得出而沒宣告的、宣告了而推不出的，分開列在圖下，不擋 `--check`
+- 沒宣告輸入輸出而圖的 state 有 `messages`：寫「使用者訊息」與「回答」
+
+### 代理模式
+
+`pattern` 的值域取自 Anthropic〈[Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)〉：`prompt-chaining`、`routing`、`parallelization`、`orchestrator-workers`、`evaluator-optimizer`、`autonomous-agent`。不從圖推，沒宣告就不顯示。
+
+### 階段
+
+依序取第一個有的：
+
+| `stages.source` | 條件 | 階段 |
+|---|---|---|
+| `group` | 標籤檔寫了 `group` | 一區一個，依標籤檔順序。flow 裡的節點沒寫時跟著 flow；`[groups.<id>]` 有 `label` 就顯示它 |
+| `phase` | 每個節點都宣告了 `phase` | 一個 phase 一個，依流程走向 |
+| `flow` | agent 由具名 flow 組成（`IntentRouter`） | 進 flow 之前（`_before`）、每個 flow、離開 flow 之後（`_after`） |
+| `whole` | 都沒有 | 整張圖一個（`_whole`） |
+
+- 同一對階段同方向只畫一條。走回前面階段的畫成虛線，整個在一個階段裡的迴圈畫成指到自己
+- 到失敗節點的邊全部合成一條「失敗」，來源階段列在圖下
+- 沒宣告 `failure_nodes` 時依節點名推：名稱含 `fail`、`failed`、`failure`、`error`，而且後面不再接其他節點。圖下會註明是推的
+- 不是 `StateGraph` 編出來的圖讀不到邊，只列階段
+
+### 節點種類
+
+| `kind` | 顯示 | 怎麼推 |
+|---|---|---|
+| `model` | 模型 | 節點碰得到登記的提示詞、`Prompt` 或 LangChain 模型物件，或貼了 `@llm_reply_node` |
+| `tool` | 工具 | `ToolNode`，或經 `grant_tools` 拿到工具 |
+| `mixed` | 混合 | 上面兩種都有 |
+| `rule` | 規則 | 貼了 `@text_reply_node` |
+| `none` | 無 | 推不出，也沒在 `node_kinds` 宣告 |
+
+推論只看節點函式的閉包、引用到的全域與屬性，不執行節點。找不到模型不等於沒有用，所以用規則處理的節點大多要自己宣告。宣告與推出來的不一致時以推出來的為準，列在節點表後面。宣告 `mixed` 而只推得出其中一種時採用宣告。
+
+facts JSON 對應的欄位：`context`、`pattern`、`stages`、`kind_conflicts`，以及每個節點的 `kind`、`kind_source`（`inferred`、`declared` 或 `null`）、`prompts`。
 
 ## 流程圖
 

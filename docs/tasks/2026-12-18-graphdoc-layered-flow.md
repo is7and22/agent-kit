@@ -58,3 +58,10 @@ graphdoc 的產出改成由粗到細：先一句話與脈絡圖，再階段圖�
 3. markdown 段落順序如資訊與規則第 5 條；既有段落內容與改前逐字相同（快照測試）
 4. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；併 main 並 push，傳 [完成] 後停
 - 22:20 session-window：派出 backend-ak-graphdoc-layers
+
+## 進度
+
+- 22:35 backend-ak-graphdoc-layers：範圍變更（協調轉述使用者原話「不要完全依據公文做.要通用展示方式」）：分層表達要對任何 agent 成立，三種形狀各一張虛構圖驗（批次加評審迴圈、先分意圖再進 flow、模型自選工具），沒宣告 groups 或 pattern 時退回預設、不報錯
+- 22:35 backend-ak-graphdoc-layers：暫定：沒宣告 group 時依序用節點的 phase、flow、整張圖當階段（先用已有的宣告）；沒宣告 failure_nodes 時依節點名推，文件註明是推的；宣告「混合」而只推得出模型或工具時採用宣告、不算衝突（推論看不到另一半）
+- 22:35 backend-ak-graphdoc-layers：協調同意改動：v0.6.0 逐字比對測試明列排除新增的四段與欄位；sample_agent 四檔、docflow/tests/graph 六檔由產生器重產，git diff 只有新增行；golden/v0.6.0 與 docflow 測試沒動
+- 22:35 backend-ak-graphdoc-layers：驗收 1、2、3 見 graphdoc/tests/test_graphdoc_overview.py 與 test_graphdoc_flowchart.py；3.11、3.14 全套測試、mypy、lint-imports 綠（需要真 PostgreSQL 等環境的 75 條照舊 skip）。風險低，不開 diff 審查

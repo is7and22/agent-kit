@@ -99,14 +99,39 @@ def test_require_declared_counts_labels_only_when_configured() -> None:
     assert not any("節點標籤" in e or "路由判斷" in e for e in undeclared_errors(plain))
 
 
+#: v0.6.0 之後加的段落與欄位。逐一列名，不用萬用比對：以後再加東西，這條要紅，由人決定
+_ADDED_SECTIONS = ("## 一句話", "## 脈絡", "## 階段", "## 各階段的節點")
+_ADDED_FACTS = ("context", "pattern", "stages", "kind_conflicts")
+_ADDED_NODE_FACTS = ("kind", "kind_source", "prompts")
+
+
+def _without_added_sections(md: str) -> str:
+    """拿掉 `_ADDED_SECTIONS` 各段（到下一個二級標題為止）。"""
+    kept: list[str] = []
+    skipping = False
+    for line in md.splitlines(keepends=True):
+        if line.startswith("## "):
+            skipping = line.rstrip("\n") in _ADDED_SECTIONS
+        if not skipping:
+            kept.append(line)
+    return "".join(kept)
+
+
 def test_config_without_node_labels_matches_v060_outside_new_section() -> None:
-    """既有設定（沒有 node_labels）升級後，流程圖段以外與 v0.6.0 逐位元相同。"""
+    """既有設定（沒有 node_labels）升級後，新增的段落與欄位以外與 v0.6.0 逐位元相同。"""
     md, json_text, _ = generate(PROJECT)
     legacy = GOLDEN / "v0.6.0"
     section = _section(md)
-    assert md.replace(section, "") == (legacy / "sample_agent.md").read_text(encoding="utf-8")
+    headings = [line for line in md.splitlines() if line.startswith("## ")]
+    assert tuple(headings[:5]) == (*_ADDED_SECTIONS, "## 一、人工宣告來源")   # 由粗到細，既有段落在後
+    assert _without_added_sections(md).replace(section, "") == (legacy / "sample_agent.md").read_text(encoding="utf-8")
     facts = json.loads(json_text)
     assert facts.pop("flowchart")["labels_file"] is None
+    for key in _ADDED_FACTS:
+        facts.pop(key)
+    for node in facts["nodes"]:
+        for key in _ADDED_NODE_FACTS:
+            node.pop(key)
     assert facts == json.loads((legacy / "sample_agent.facts.json").read_text(encoding="utf-8"))
 
 

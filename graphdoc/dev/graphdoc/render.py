@@ -6,6 +6,7 @@ from typing import Any
 from dev.contracts.checkpoint import CHECKPOINT_LABELS
 from dev.graphdoc.diagrams import component_mermaid
 from dev.graphdoc.flowchart import flowchart_section
+from dev.graphdoc.overview import overview_sections
 from dev.graphdoc.project import GraphDocProject
 from dev.graphdoc.nodes import audit_counts, matrix_columns
 from dev.graphdoc.text import NONE, UNDECIDABLE, UNDECLARED, cell, code_list, table
@@ -203,6 +204,7 @@ def _intents(f: dict[str, Any]) -> list[str]:
 def render(facts: dict[str, Any], project: GraphDocProject) -> str:
     parts: list[list[str]] = [
         [HEADER, "", f"# {facts['title']}：agent 說明文件"],
+        *overview_sections(facts),
         _sources(facts), _prompts(facts), _matrix(facts) + _off_node(facts),
         _invariants(facts) + _coverage(facts), _slots(facts), _tools(facts), _errors(facts),
         _llm(facts), _guardrails(facts), _components(facts), _intents(facts),

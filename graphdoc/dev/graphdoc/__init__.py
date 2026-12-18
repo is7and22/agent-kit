@@ -11,10 +11,10 @@
 | 命令列 | `cli` |
 | 判定 | `check` |
 | 產出 | `render` |
-| 圖 | `diagrams` |
+| 圖與概觀 | `diagrams`、`flowchart`、`overview` |
 | 收集 | `facts` |
-| 各段事實 | `nodes`、`tools`、`invariants` |
-| 讀取 | `graphread`、`project` |
+| 各段事實 | `nodes`、`tools`、`invariants`、`kinds`、`stages`、`context` |
+| 讀取 | `graphread`、`project`、`flowread`、`labels`、`usage` |
 | 底層 | `text` |
 """
 from __future__ import annotations

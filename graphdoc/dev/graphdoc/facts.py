@@ -19,20 +19,30 @@ from dev.contracts.doc_config import GeneratorConfig
 from dev.contracts.graph import flow_names_of
 from dev.contracts.slot import validate_slots
 from dev.contracts.standard_ref import describe_standard
+from dev.graphdoc.context import context_facts, inferred_externals
 from dev.graphdoc.flowread import flow_structure, node_ids, route_names, tool_names
-from dev.graphdoc.graphread import bound_tool_objects, compiled_graph, raw_mermaid, read_graph
+from dev.graphdoc.graphread import (
+    bound_tool_objects,
+    compiled_graph,
+    node_runnables,
+    raw_mermaid,
+    read_graph,
+)
 from dev.graphdoc.invariants import (
     InvariantContext,
     builtin_checks,
     evaluate,
     requirement_coverage,
 )
-from dev.graphdoc.labels import flowchart_facts, load_labels
-from dev.graphdoc.nodes import declared_checkpoints, node_facts, undeclared_nodes
+from dev.graphdoc.kinds import add_kinds
+from dev.graphdoc.labels import flowchart_facts, load_labels, stage_labels
+from dev.graphdoc.nodes import declared_checkpoints, node_facts, reply_markers, undeclared_nodes
 from dev.graphdoc.project import GraphDocProject, import_ref, load_config, load_invariants
+from dev.graphdoc.stages import stage_facts
 from dev.graphdoc.text import NONE, fingerprint
 from dev.prompts import LockEntry, parse_lock, parse_prompt
 from dev.graphdoc.tools import tool_facts, undeclared_tools
+from dev.graphdoc.usage import Usage, package_of, read_usage
 
 SCHEMA_VERSION = 1
 
@@ -184,6 +194,21 @@ def _flowchart(config: GeneratorConfig, base_dir: Path, compiled: Any) -> dict[s
     return flowchart_facts(structure, ids, routes, config.node_labels, labels, tools)
 
 
+def _prompt_texts(config: GeneratorConfig, base_dir: Path) -> dict[str, str]:
+    """`{登記的提示詞原文: 名稱}`，只用來認出節點手上的字串是哪一份，不進 facts。"""
+    texts = {import_ref(r.module, r.name): r.name for r in config.prompts}
+    for ref in config.prompt_files:
+        prompt = parse_prompt(ref.name, (base_dir / ref.path).read_text(encoding="utf-8"))
+        texts[prompt.template] = prompt.name
+    return texts
+
+
+def _usages(project: GraphDocProject, config: GeneratorConfig, compiled: Any) -> dict[str, Usage]:
+    texts = _prompt_texts(config, project.config_path.parent)
+    packages = frozenset({"dev", package_of(project.build_agent)})
+    return {i: read_usage(r, texts, packages) for i, r in node_runnables(compiled).items()}
+
+
 def collect(project: GraphDocProject) -> dict[str, Any]:
     config = load_config(project.config_path)
     base_dir = project.config_path.parent
@@ -201,6 +226,10 @@ def collect(project: GraphDocProject) -> dict[str, Any]:
     registry = builtin_checks().merged(project.invariant_checks)
     ctx = InvariantContext(agent, tuple(graph_nodes), tuple(edges), tuple(tools))
     checkpoints = _checkpoints(config, nodes)
+    usages = _usages(project, config, compiled)
+    kind_conflicts = add_kinds(nodes, usages, config.node_kinds, reply_markers(graph_nodes))
+    flowchart = _flowchart(config, base_dir, compiled)
+    group_names, reported = stage_labels(base_dir / config.node_labels) if config.node_labels else ({}, {})
     has_flows = isinstance(agent, (GraphIntrospectable, FlowGraphs))
     facts: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
@@ -225,7 +254,12 @@ def collect(project: GraphDocProject) -> dict[str, Any]:
         "guardrails": _guardrails(project),
         "components": _components(agent, nodes, edges),
         "raw_graph": raw_mermaid(compiled),
-        "flowchart": _flowchart(config, base_dir, compiled),
+        "flowchart": flowchart,
+        "context": context_facts(
+            config.context, inferred_externals(tools, reported, nodes, usages), compiled),
+        "pattern": config.pattern,
+        "stages": stage_facts(flowchart, nodes, config, group_names, isinstance(agent, FlowGraphs)),
+        "kind_conflicts": kind_conflicts,
         "intents": _intents(agent),
         "flows": flow_names_of(agent) if has_flows else [],
         "extensions": {s.key: s.collect(agent) for s in project.sections},
