@@ -51,3 +51,17 @@ async def test_experiment_runs_each_collection_and_reports(tmp_path: Path) -> No
     assert json.loads(Path(state["report_path"]).read_text(encoding="utf-8"))["summary"] == report["summary"]
     # 實驗一律是評估模式：每個集合都選不到自己
     assert sorted(seen_examples) == ["m1:m2", "m2:m1"]
+
+
+async def test_empty_dataset_still_reports(tmp_path: Path) -> None:
+    _write(tmp_path, 1, [])
+    model = FakeModel()
+    store = InMemoryDocStore()
+    graph = build_experiment_graph(make_config({}, model), store,
+                                   now=lambda: datetime(2030, 1, 1, tzinfo=UTC))
+
+    state = await graph.ainvoke({"dataset_path": str(tmp_path)})
+
+    assert (state["total"], state["passed"]) == (0, 0)
+    assert store.report(state["run_tag"])["summary"]["total"] == 0
+    assert model.total == 0
