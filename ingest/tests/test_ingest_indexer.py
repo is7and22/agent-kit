@@ -94,6 +94,12 @@ async def test_sync_deletions_reports_and_removes_missing_entries() -> None:
     assert await store.list_entry_ids("other") == {"x"}
 
 
+async def test_default_qc_limit_follows_chunker() -> None:
+    text = "".join(f"第{i}句寫得比較長一點。" for i in range(80))
+    result = await Indexer(InMemoryChunkStore(), FakeEmbedder(), chunker=HeadingChunker(max_chars=2000)).index(ENTRY, text)
+    assert result.status == "indexed"
+
+
 async def test_chunker_version_change_reindexes() -> None:
     store, embedder = InMemoryChunkStore(), FakeEmbedder()
     await Indexer(store, embedder).index(ENTRY, await _doc())

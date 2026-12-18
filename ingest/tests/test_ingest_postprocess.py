@@ -117,3 +117,23 @@ def test_heading_levels_rebuilt_from_numbering() -> None:
 def test_heading_levels_skip_unused_styles() -> None:
     doc = HeadingLevels().run(_doc(Block(kind="heading", text="（一）甲", level=1), Block(kind="heading", text="1. 乙", level=1)))
     assert [b.level for b in doc.blocks] == [2, 3]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("（三）其他經核准者；", "二、借閱規定"),  # 下頁開頭是還沒升成標題的編號短行
+        ("1. 一般規定", "本規定適用於全體讀者。"),  # 上頁最後是編號短行
+    ],
+)
+def test_cross_page_does_not_swallow_numbered_heading_lines(first: str, second: str) -> None:
+    from dev.ingest import DEFAULT_POST, run_all
+
+    doc = run_all(
+        _doc(
+            Block(kind="paragraph", text=first, page_start=1, page_end=1),
+            Block(kind="paragraph", text=second, page_start=2, page_end=2),
+        ),
+        DEFAULT_POST,
+    )
+    assert [b.text for b in doc.blocks] == [first, second]

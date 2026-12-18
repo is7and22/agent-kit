@@ -47,7 +47,10 @@ class Indexer:
         self._store = store
         self._embedder = embedder
         self._chunker = chunker or HeadingChunker()
-        self._qc = qc or RuleChunkQC()
+        # 沒給品質檢查時，上限跟著預設切段器走，免得切段器放寬了、檢查還用舊上限整份拒絕
+        if qc is None:
+            qc = RuleChunkQC(max_chars=self._chunker.max_chars) if isinstance(self._chunker, HeadingChunker) else RuleChunkQC()
+        self._qc = qc
         self._batch = batch_size
 
     async def index(self, entry: Entry, doc_or_text: ParsedDocument | str, conn: object | None = None) -> IndexResult:

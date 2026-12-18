@@ -30,6 +30,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from psycopg import AsyncConnection, sql
+from psycopg.pq import TransactionStatus
 from psycopg_pool import AsyncConnectionPool
 
 from dev.ingest.model import Chunk, Retrieved
@@ -119,13 +120,19 @@ class PostgresChunkStore:
 
     @asynccontextmanager
     async def _conn(self, conn: object | None) -> AsyncIterator[AsyncConnection[Any]]:
-        """給了項目的連線就在它的交易裡開 savepoint；沒給就從連線池拿一條、自己 commit。"""
+        """給了項目的連線就在它的交易裡開 savepoint；沒給就從連線池拿一條、自己 commit。
+
+        項目的連線一定要已經在交易裡：沒開交易的連線，這裡的 `transaction()` 會變成最外層、離開就 commit，
+        切塊就不再和條目同一個交易，項目回滾也收不回來。寧可直接丟錯。
+        """
         if conn is None:
             async with self._pool.connection() as own, own.transaction():
                 yield own
             return
         if not isinstance(conn, AsyncConnection):
             raise TypeError(f"conn 要是 psycopg.AsyncConnection，拿到 {type(conn).__name__}")
+        if conn.info.transaction_status != TransactionStatus.INTRANS:
+            raise ValueError("conn 要在項目的交易裡（先 `async with conn.transaction():` 再傳進來）")
         async with conn.transaction():
             yield conn
 

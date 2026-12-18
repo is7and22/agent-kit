@@ -144,7 +144,17 @@ class HeadingChunker:
         header, rows = block.table[0], block.table[1:]
         pieces: list[_Piece] = []
         current: list[tuple[str, ...]] = []
+        head = table_text([header])
         for row in rows:
+            line = table_text([row])
+            if len(head) + 1 + len(line) > budget:
+                # 一列本身就超過上限：這一列依字數硬切，每塊照樣帶表頭
+                if current:
+                    pieces.append(_Piece(table_text([header, *current]), block.page_start, block.page_end))
+                    current = []
+                room = max(budget - len(head) - 1, 1)
+                pieces.extend(_Piece(f"{head}\n{part}", block.page_start, block.page_end) for part in _hard_cut(line, room))
+                continue
             if current and len(table_text([header, *current, row])) > budget:
                 pieces.append(_Piece(table_text([header, *current]), block.page_start, block.page_end))
                 current = []
@@ -171,7 +181,7 @@ def _max_page(pieces: Sequence[_Piece]) -> int | None:
 
 @dataclass(frozen=True)
 class RuleChunkQC:
-    """統計規則：沒有任何段、空段、只有標題、超過上限、同條目內重複段、過短。門檻是設定。
+    """統計規則：沒有任何段、空段、只有標題、超過上限、同條目內重複段（標題路徑加內文都一樣）、過短。門檻是設定。
 
     `min_body_chars` 預設 0（不檢查過短）。`max_chars` 要和切段器的上限一致。
     """
@@ -183,7 +193,8 @@ class RuleChunkQC:
         reasons: list[str] = []
         if not chunks:
             reasons.append("沒有任何段")
-        bodies = Counter(c.body.strip() for c in chunks if c.body.strip())
+        # 比整段（含標題路徑）：不同節的內文一樣（例：兩條都是「本條刪除。」）是正常的
+        texts = Counter(c.text.strip() for c in chunks if c.body.strip())
         for c in chunks:
             body = c.body.strip()
             if not c.text.strip():
@@ -194,5 +205,5 @@ class RuleChunkQC:
                 reasons.append(f"第 {c.seq} 段過短（{len(body)} 字）")
             if len(c.text) > self.max_chars:
                 reasons.append(f"第 {c.seq} 段過長（{len(c.text)} 字，上限 {self.max_chars}）")
-        reasons.extend(f"重複段 {n} 次：{body[:30]}" for body, n in bodies.items() if n > 1)
+        reasons.extend(f"重複段 {n} 次：{text[:40]}" for text, n in texts.items() if n > 1)
         return ChunkCheck(passed=not reasons, reasons=tuple(reasons))

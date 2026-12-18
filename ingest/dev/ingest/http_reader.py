@@ -35,7 +35,10 @@ class HttpReader:
         if resp.status_code != 200:
             raise ReadServiceError(f"讀檔服務回 {resp.status_code}：{_error(resp)}")
         try:
-            return ParsedDocument.from_dict(resp.json())
+            body = resp.json()
+            if not isinstance(body, dict):
+                raise TypeError(f"回應要是 JSON 物件，拿到 {type(body).__name__}")
+            return ParsedDocument.from_dict(body)
         except (ValueError, KeyError, TypeError) as e:
             raise ReadServiceError(f"讀檔服務回應格式不對：{e}") from e
 

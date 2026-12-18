@@ -49,15 +49,15 @@
 |---|---|---|
 | 讀檔 | `DocumentReader.read(data, mime, source_id) -> ParsedDocument`（async）；檔案的問題丟 `ReadError` | `DoclingReader`：每頁跑版面辨識，沒有文字層的區域接 RapidOCR；頁首頁尾不輸出；`artifacts_path` 指模型目錄。`TextReader`：txt 與 md，給測試與純文字 |
 | 低信心頁 | `PageFallback.read(page_image: bytes) -> list[Block]` | 無。注入後 OCR 信心低於 `fallback_below` 的頁改用它讀；沒注入只記在 `PageStats` |
-| 後處理 | `PostProcessor.run(doc) -> doc`，`run_all(doc, steps)` 串多個 | `DEFAULT_POST` = `CjkSpaces`（只刪兩個中文字之間的空白）、`CrossPageMerge`（跨頁的同欄數表格合一張並去掉重複表頭；上頁末段沒有句末標點、下頁開頭是段落就接起來）、`HeadingLevels`（依「第一章」「一、」「（一）」「1.」「(1)」重建標題階層；短的編號段落升成標題） |
+| 後處理 | `PostProcessor.run(doc) -> doc`，`run_all(doc, steps)` 串多個 | `DEFAULT_POST` = `CjkSpaces`（只刪兩個中文字之間的空白）、`CrossPageMerge`（跨頁的同欄數表格合一張並去掉重複表頭；上頁末段沒有句末標點、下頁開頭是段落就接起來，任一邊是編號短行就不接）、`HeadingLevels`（依「第一章」「一、」「（一）」「1.」「(1)」重建標題階層；短的編號段落升成標題） |
 | 讀檔服務 | `create_app(reader, post) -> ASGI app`；`HttpReader(base_url)` 實作 `DocumentReader` | 見下面「讀檔服務」 |
-| 切段 | `Chunker.split(entry_id, title, doc_or_text) -> list[Chunk]` | `HeadingChunker(max_chars, overlap_sentences, version)`：依標題切，段內超過上限依句子切，同一節切多段時重疊幾句；上限含標題路徑那一行；表格整張一段，超過上限依列切並每段重複表頭；純文字條目（`str`）空行分段 |
-| 品質檢查 | `ChunkQC.check(chunks) -> ChunkCheck` | `RuleChunkQC(max_chars, min_body_chars)`：沒有任何段、空段、只有標題、超過上限、同條目內重複段、過短 |
+| 切段 | `Chunker.split(entry_id, title, doc_or_text) -> list[Chunk]` | `HeadingChunker(max_chars, overlap_sentences, version)`：依標題切，段內超過上限依句子切，同一節切多段時重疊幾句；上限含標題路徑那一行；表格整張一段，超過上限依列切並每段重複表頭（一列本身就超過上限時依字數硬切）；純文字條目（`str`）空行分段 |
+| 品質檢查 | `ChunkQC.check(chunks) -> ChunkCheck` | `RuleChunkQC(max_chars, min_body_chars)`：沒有任何段、空段、只有標題、超過上限、同條目內重複段（標題路徑加內文都一樣）、過短。`Indexer` 沒給 `qc` 時，上限跟著 `HeadingChunker.max_chars` |
 | 向量 | `Embedder`：`model`、`embed(texts)`、`embed_query(text)` | `LangChainEmbedder(embeddings, model=...)` 包 LangChain `Embeddings`（不 import LangChain，只要有 `aembed_documents`、`aembed_query`） |
 | 儲存 | `ChunkStore`：`replace`、`entry_state`、`cached_vectors`、`save_vectors`、`delete_entries`、`list_entry_ids`、`entry_chunks`、`search` | `InMemoryChunkStore`；`PostgresChunkStore`（`open_postgres_chunk_store(url, schema=, table=, dimensions=)`） |
 | 入庫 | `Indexer(store, embedder, chunker=, qc=, batch_size=).index(entry, doc_or_text, conn=None) -> IndexResult` | 見「入庫流程」 |
-| 刪除同步 | `Indexer.sync_deletions(source, current_ids, conn=None) -> list[str]` | 全量比對，回傳消失的 id 並刪它們的切塊；項目拿回傳值去下架條目。只跑增量時不要呼叫 |
-| 檢索 | `Retriever(store, embedder).search(query, k, *, visible, per_entry=False, neighbors=0)` | 向量近鄰（cosine）；只比同一個 `embed_model` 的切塊；`per_entry` 每條目留最像的一段；`neighbors` 補前後段 |
+| 刪除同步 | `Indexer.sync_deletions(source, current_ids, conn=None) -> list[str]` | 全量比對，回傳消失的 id 並刪它們的切塊；項目拿回傳值去下架條目。只跑增量時不要呼叫。回傳只含曾經入庫成功的條目：第一次就被品質檢查拒絕、從沒有切塊的條目不在裡面，項目自己比對條目表 |
+| 檢索 | `Retriever(store, embedder).search(query, k, *, visible, per_entry=False, neighbors=0)` | 向量近鄰（cosine）；只比同一個 `embed_model` 的切塊；`per_entry` 每條目留最像的一段；`neighbors` 補前後段（切段有重疊句時，重疊的那幾句會出現兩次） |
 | 未命中題追查 | `trace_misses(questions, reader_outputs, store, retriever, k, *, visible, overlap=0.9)`（async iterator）；命令列 `dev-ingest-trace` | 見「未命中題追查」 |
 
 單子原本寫的介面有幾處不同：`ChunkStore.replace` 多收 `state`（入庫狀態，判斷下次要不要跳過）與 `conn`；多了 `entry_state`、`save_vectors`、`entry_chunks` 三個方法（跳過判斷、每批存快取、追查與補前後段要用）；`trace_misses` 是 async 並多收 `visible`（檢索一定要有可見條件）。
@@ -83,7 +83,7 @@ SqlVisibility(
 1. 條目的入庫狀態（來源、`source_hash`、`chunker_version`、`embed_model`）和上次一樣就跳過（`skipped`）。換切法或換向量模型都會整組重做
 2. 切段 → 品質檢查。不過就什麼都不寫、舊切塊原樣留著，回 `rejected` 與原因（也記一行 warning）
 3. 用 `(text_hash, embed_model)` 查向量快取，只算缺的；每批算完先存快取（不跟著項目的交易），中途失敗重跑接著算
-4. 在 `conn` 的交易裡刪掉該條目的舊切塊、寫新切塊、更新入庫狀態。中途失敗整組不變；項目的交易回滾，切塊也回滾
+4. 在 `conn` 的交易裡刪掉該條目的舊切塊、寫新切塊、更新入庫狀態。中途失敗整組不變；項目的交易回滾，切塊也回滾。`conn` 一定要已經在交易裡（先 `async with conn.transaction():`），沒開交易的連線直接丟 `ValueError`：不然切塊會自己 commit，和條目不同交易
 
 `IndexResult` 帶 `computed`（這次送去算的段數）與 `reused`（沿用快取的段數）。
 
@@ -156,7 +156,7 @@ uvicorn reader_app:app --host 0.0.0.0 --port 8080
 
 | 狀況 | 回應 | `HttpReader` 丟 |
 |---|---|---|
-| 壞檔、格式不支援、缺 `file` | 422 `{"error": 原因}` | `ReadError` |
+| 壞檔、格式不支援、缺 `file`、multipart 壞掉 | 422 `{"error": 原因}` | `ReadError` |
 | 超過大小上限 | 413 `{"error": 原因}` | `ReadError` |
 | 超過逾時 | 504 `{"error": 原因}` | `ReadServiceError` |
 | 連不上、其他狀態碼、回應格式不對 | — | `ReadServiceError` |
@@ -180,6 +180,7 @@ uvicorn reader_app:app --host 0.0.0.0 --port 8080
 - `evidence` 是從原文逐字複製的一到數句；沒有 evidence 的 gold 只判條目層級（前 k 名有這個條目的段就算命中）
 - `expect_none`：這題本來就不該有答案；沒有 gold 又沒標它是格式錯誤
 - 格式定義在本子套件（`dev.ingest.trace.Question`），`dev.eval` 沒有這種題集
+- gold 的 `entry_id` 不在 `reader_outputs` 裡直接丟 `ValueError`（打錯或 setup 漏給），不判成 `read`
 
 判定順序（比對前去掉所有空白）：
 

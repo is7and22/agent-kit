@@ -52,6 +52,42 @@ class CjkSpaces:
 # 句末標點：段落結尾是這些就不和下一頁開頭合併
 SENTENCE_END = "。！？!?…」』）)"
 
+# 預設的標題樣式，由淺到深。每一種是一層
+DEFAULT_HEADING_PATTERNS: tuple[str, ...] = (
+    r"第[一二三四五六七八九十百零〇\d]+[章編]",
+    r"第[一二三四五六七八九十百零〇\d]+[節條]",
+    r"[一二三四五六七八九十百]+、",
+    r"[（(][一二三四五六七八九十百]+[）)]",
+    r"\d+[.、．](?!\d)",
+    r"[（(]\d+[）)]",
+)
+DEFAULT_MAX_HEADING_CHARS = 30
+
+
+def heading_style(text: str, patterns: Sequence[re.Pattern[str]]) -> int | None:
+    """文字開頭符合第幾種編號樣式；都不符合回 None。"""
+    for i, pattern in enumerate(patterns):
+        if pattern.match(text):
+            return i
+    return None
+
+
+def short_line(text: str, max_chars: int) -> bool:
+    """像標題的短行：不超過 max_chars、單行、結尾不是句末或分句標點。"""
+    text = text.strip()
+    return bool(text) and len(text) <= max_chars and "\n" not in text and text[-1] not in "。！？!?；;，,"
+
+
+def compile_patterns(patterns: Sequence[str]) -> list[re.Pattern[str]]:
+    return [re.compile(rf"^\s*{p}") for p in patterns]
+
+
+def looks_like_heading(block: Block, patterns: Sequence[re.Pattern[str]], max_chars: int) -> bool:
+    """已標成標題，或是開頭有編號的短行（Docling 常把這種短行認成清單項或段落）。"""
+    if block.kind == "heading":
+        return True
+    return block.kind == "paragraph" and heading_style(block.text, patterns) is not None and short_line(block.text, max_chars)
+
 
 def _join(left: str, right: str) -> str:
     if not left or not right:
@@ -66,30 +102,37 @@ class CrossPageMerge:
     """跨頁延續合併。只看相鄰兩頁的交界：上頁最後一塊與下頁第一塊。
 
     - 表格：兩塊都是表、欄數相同就合成一張；下頁第一列和表頭一樣（重複表頭）就拿掉
-    - 段落：上頁最後一塊是段落、結尾不是句末標點，下頁第一塊也是段落（不是標題）就接起來
+    - 段落：上頁最後一塊是段落、結尾不是句末標點，下頁第一塊也是段落就接起來。
+      任一邊看起來是標題（開頭有編號的短行，例「二、借閱規定」「1. 一般規定」）就不接：
+      這時它們多半還沒被 `HeadingLevels` 升成標題
     """
 
     sentence_end: str = SENTENCE_END
+    heading_patterns: tuple[str, ...] = DEFAULT_HEADING_PATTERNS
+    max_heading_chars: int = DEFAULT_MAX_HEADING_CHARS
 
     def run(self, doc: ParsedDocument) -> ParsedDocument:
+        patterns = compile_patterns(self.heading_patterns)
         out: list[Block] = []
         for block in doc.blocks:
             prev = out[-1] if out else None
             if prev is not None and _page_break_between(prev, block):
-                merged = self._merge(prev, block)
+                merged = self._merge(prev, block, patterns)
                 if merged is not None:
                     out[-1] = merged
                     continue
             out.append(block)
         return doc.with_blocks(out)
 
-    def _merge(self, prev: Block, nxt: Block) -> Block | None:
+    def _merge(self, prev: Block, nxt: Block, patterns: Sequence[re.Pattern[str]]) -> Block | None:
         if prev.kind == "table" and nxt.kind == "table" and prev.table and nxt.table and len(prev.table[0]) == len(nxt.table[0]):
             rows = list(nxt.table)
             if rows and rows[0] == prev.table[0]:
                 rows = rows[1:]
             return Block.of_table([*prev.table, *rows], page_start=prev.page_start, page_end=nxt.page_end)
         if prev.kind == "paragraph" and nxt.kind == "paragraph":
+            if looks_like_heading(prev, patterns, self.max_heading_chars) or looks_like_heading(nxt, patterns, self.max_heading_chars):
+                return None
             tail = prev.text.rstrip()
             if tail and tail[-1] not in self.sentence_end:
                 return replace(prev, text=_join(tail, nxt.text.lstrip()), page_end=nxt.page_end)
@@ -100,17 +143,6 @@ def _page_break_between(prev: Block, nxt: Block) -> bool:
     if prev.page_end is None or nxt.page_start is None:
         return False
     return nxt.page_start == prev.page_end + 1
-
-
-# 預設的標題樣式，由淺到深。每一種是一層
-DEFAULT_HEADING_PATTERNS: tuple[str, ...] = (
-    r"第[一二三四五六七八九十百零〇\d]+[章編]",
-    r"第[一二三四五六七八九十百零〇\d]+[節條]",
-    r"[一二三四五六七八九十百]+、",
-    r"[（(][一二三四五六七八九十百]+[）)]",
-    r"\d+[.、．](?!\d)",
-    r"[（(]\d+[）)]",
-)
 
 
 @dataclass(frozen=True)
@@ -125,20 +157,18 @@ class HeadingLevels:
     """
 
     patterns: tuple[str, ...] = DEFAULT_HEADING_PATTERNS
-    max_heading_chars: int = 30
+    max_heading_chars: int = DEFAULT_MAX_HEADING_CHARS
     base: int = 2
 
     def run(self, doc: ParsedDocument) -> ParsedDocument:
-        compiled = [re.compile(rf"^\s*{p}") for p in self.patterns]
+        compiled = compile_patterns(self.patterns)
 
         def style(block: Block) -> int | None:
             if block.kind == "table":
                 return None
-            for i, pattern in enumerate(compiled):
-                if pattern.match(block.text):
-                    if block.kind == "heading" or self._short_line(block.text):
-                        return i
-                    return None
+            i = heading_style(block.text, compiled)
+            if i is not None and (block.kind == "heading" or short_line(block.text, self.max_heading_chars)):
+                return i
             return None
 
         styles = [style(b) for b in doc.blocks]
@@ -153,10 +183,6 @@ class HeadingLevels:
             else:
                 out.append(block)
         return doc.with_blocks(out)
-
-    def _short_line(self, text: str) -> bool:
-        text = text.strip()
-        return len(text) <= self.max_heading_chars and "\n" not in text and text[-1:] not in "。！？!?；;，,"
 
 
 DEFAULT_POST: tuple[PostProcessor, ...] = (CjkSpaces(), CrossPageMerge(), HeadingLevels())

@@ -10,7 +10,7 @@
 | 狀況 | 回應 |
 |---|---|
 | 讀成功 | 200，`ParsedDocument` JSON |
-| 壞檔、格式不支援、缺 `file` | 422，`{"error": 原因}` |
+| 壞檔、格式不支援、缺 `file`、multipart 壞掉 | 422，`{"error": 原因}` |
 | 超過大小上限 | 413，`{"error": 原因}` |
 | 超過逾時 | 504，`{"error": 原因}` |
 
@@ -26,6 +26,7 @@ from collections.abc import Sequence
 
 from starlette.applications import Starlette
 from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -49,9 +50,15 @@ def create_app(
         return JSONResponse({"status": "ok", "reader": reader_name})
 
     async def read(request: Request) -> JSONResponse:
-        if int(request.headers.get("content-length") or 0) > max_bytes + 64 * 1024:
+        length = request.headers.get("content-length") or "0"
+        if not length.isdigit():
+            return JSONResponse({"error": "content-length 不是數字"}, status_code=422)
+        if int(length) > max_bytes + 64 * 1024:
             return JSONResponse({"error": f"檔案超過上限 {max_bytes} bytes"}, status_code=413)
-        form = await request.form(max_part_size=max_bytes + 1)
+        try:
+            form = await request.form(max_part_size=max_bytes + 1)
+        except MultiPartException as e:
+            return JSONResponse({"error": f"multipart 格式不對：{e.message}"}, status_code=422)
         upload = form.get("file")
         if not isinstance(upload, UploadFile):
             return JSONResponse({"error": "缺 multipart 欄位 file"}, status_code=422)

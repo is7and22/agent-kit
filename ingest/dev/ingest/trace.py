@@ -124,9 +124,7 @@ def containing_chunks(evidence: str, chunks: Iterable[Chunk], overlap: float) ->
     return hits
 
 
-def _read_text(output: ParsedDocument | str | None) -> str | None:
-    if output is None:
-        return None
+def _read_text(output: ParsedDocument | str) -> str:
     return output.text() if isinstance(output, ParsedDocument) else output
 
 
@@ -170,8 +168,11 @@ async def _trace_one(
             question_id=q.id, question=q.question, gold_entry_id=gold.entry_id, evidence=None,
             stage="hit" if hit else "retrieve", parsed_hit=None, chunk_ids_containing=(), retrieved=retrieved,
         )
-    text = _read_text(reader_outputs.get(gold.entry_id))
-    parsed_hit = text is not None and normalize(gold.evidence) in normalize(text)
+    if gold.entry_id not in reader_outputs:
+        # 不能當成「讀檔漏字」：那會讓人去查 OCR，實際是題目的 entry_id 打錯或 setup 漏給
+        raise ValueError(f"題目 {q.id} 的 gold {gold.entry_id!r} 不在 reader_outputs 裡（entry_id 打錯，或 --setup 沒給這個條目）")
+    text = _read_text(reader_outputs[gold.entry_id])
+    parsed_hit = normalize(gold.evidence) in normalize(text)
     containing = tuple(containing_chunks(gold.evidence, await store.entry_chunks(gold.entry_id), overlap))
     stage: Stage
     if not parsed_hit:
@@ -192,7 +193,7 @@ async def _load_setup(target: str) -> TraceSetup:
     module_name, _, attr = target.partition(":")
     if not module_name or not attr:
         raise SystemExit(f"--setup 要寫成 模組:函式，拿到 {target!r}")
-    factory = getattr(importlib.import_module(module_name), attr)
+    factory = getattr(importlib.import_module(module_name), attr)  # 命令列給的「模組:函式」，只能動態取
     result = factory()
     if inspect.isawaitable(result):
         result = await result

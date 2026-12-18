@@ -96,6 +96,15 @@ async def test_replace_inside_project_transaction_rolls_back_with_it(scratch_db:
         assert (again.computed, again.reused) == (0, 3)
 
 
+async def test_project_conn_outside_transaction_is_refused(scratch_db: str) -> None:
+    """沒開交易的連線會讓切塊自己 commit，和條目不同交易；寧可直接丟錯。"""
+    async with _store(scratch_db) as store:
+        async with await AsyncConnection.connect(scratch_db) as conn:
+            with pytest.raises(ValueError, match="交易"):
+                await Indexer(store, FakeEmbedder()).index(Entry(id="rules", title="", source="s", source_hash="h"), await _doc(), conn=conn)
+        assert await _count(scratch_db, "rules") == 0
+
+
 async def test_vector_cache_is_keyed_by_embed_model(scratch_db: str) -> None:
     async with _store(scratch_db) as store:
         entry = Entry(id="rules", title="", source="s", source_hash="h")

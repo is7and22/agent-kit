@@ -82,6 +82,14 @@ def test_longest_common_run_and_overlap_threshold() -> None:
     assert containing_chunks("乙丙丁戊己", [chunk], overlap=0.9) == []
 
 
+async def test_gold_entry_missing_from_reader_outputs_is_an_error_not_read() -> None:
+    setup = await trace_fixture.setup()
+    q = Question.from_dict({"id": "typo", "question": "?", "gold": [{"entry_id": "rulez", "evidence": "x"}]})
+    with pytest.raises(ValueError, match="rulez"):
+        async for _ in trace_misses([q], setup.reader_outputs, setup.store, setup.retriever, 3, visible=setup.visible):
+            pass
+
+
 def test_question_without_gold_must_say_expect_none() -> None:
     with pytest.raises(ValueError, match="expect_none"):
         Question.from_dict({"id": "x", "question": "?", "gold": []})

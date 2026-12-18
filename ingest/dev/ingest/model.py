@@ -172,7 +172,7 @@ class Chunk:
 
     def __post_init__(self) -> None:
         if not self.text_hash:
-            object.__setattr__(self, "text_hash", text_hash(self.text))
+            object.__setattr__(self, "text_hash", text_hash(self.text))  # frozen dataclass 在建構時補衍生欄位的標準做法
 
     @property
     def id(self) -> str:

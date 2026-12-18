@@ -48,6 +48,23 @@ async def test_missing_file_field_is_422() -> None:
     assert resp.status_code == 422
 
 
+async def test_broken_multipart_is_422() -> None:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(FakeReader())), base_url=BASE) as client:
+        resp = await client.post(
+            "/read", content=b"--x\r\nbroken", headers={"content-type": "multipart/form-data; boundary=x"}
+        )
+    assert resp.status_code == 422
+
+
+async def test_non_object_json_is_service_error() -> None:
+    def array(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[1, 2])
+
+    reader = HttpReader(BASE, client=httpx.AsyncClient(transport=httpx.MockTransport(array)))
+    with pytest.raises(ReadServiceError, match="JSON 物件"):
+        await reader.read(b"a", "text/plain", "a.txt")
+
+
 async def test_oversized_file_is_413() -> None:
     app = create_app(FakeReader(), max_bytes=10)
     with pytest.raises(ReadError, match="上限"):

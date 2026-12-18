@@ -19,7 +19,7 @@ import threading
 from collections.abc import Sequence
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from docling.datamodel.base_models import DocumentStream, InputFormat
 from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, RapidOcrOptions
@@ -81,12 +81,15 @@ class DoclingReader:
     async def read(self, data: bytes, mime: str, source_id: str) -> ParsedDocument:
         if mime not in SUPPORTED_MIMES:
             raise ReadError(f"不支援的格式：{mime}")
-        result = await asyncio.to_thread(self._convert, data, mime, source_id)
-        blocks = list(_blocks(result))
-        pages = _page_stats(result, blocks)
+        result, blocks, pages = await asyncio.to_thread(self._convert_all, data, mime, source_id)
         if self._fallback is not None:
             blocks = await self._apply_fallback(result, blocks, pages)
         return ParsedDocument(source_id=source_id, mime=mime, blocks=tuple(blocks), pages=pages, reader=self.name)
+
+    def _convert_all(self, data: bytes, mime: str, source_id: str) -> tuple[ConversionResult, list[Block], tuple[PageStats, ...]]:
+        result = self._convert(data, mime, source_id)
+        blocks = _blocks(result)
+        return result, blocks, _page_stats(result, blocks)
 
     def _convert(self, data: bytes, mime: str, source_id: str) -> ConversionResult:
         stream = DocumentStream(name=f"input{_SUFFIX[mime]}", stream=io.BytesIO(data))
@@ -109,14 +112,19 @@ class DoclingReader:
             if image is None:
                 logger.warning("[ingest] 第 %s 頁信心低但拿不到頁面影像，不走替代讀法", page_no)
                 continue
-            buf = io.BytesIO()
-            image.save(buf, format="PNG")
-            replacement = await self._fallback.read(buf.getvalue())
+            png = await asyncio.to_thread(_png, image)
+            replacement = await self._fallback.read(png)
             first = next((i for i, b in enumerate(blocks) if b.page_start == page_no), len(blocks))
             blocks = [b for b in blocks if b.page_start != page_no]
             fixed = [Block(kind=b.kind, text=b.text, level=b.level, table=b.table, page_start=page_no, page_end=page_no) for b in replacement]
             blocks[first:first] = fixed
         return blocks
+
+
+def _png(image: Any) -> bytes:  # PIL.Image；不為了型別多 import Pillow
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def _blocks(result: ConversionResult) -> list[Block]:
