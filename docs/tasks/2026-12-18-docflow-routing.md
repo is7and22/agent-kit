@@ -86,3 +86,41 @@ diff 審查：中風險，宣稱完成前派審查子代理看 diff，載 `pytho
 
 ## 進度
 - 11:58 session-window：派出 backend-ak-docflow-routing
+- 12:14 backend-ak-docflow-routing：四個設定點與追加 A–E 做完。說明如下
+  - 圖：沒設定的設定點不加節點，預設圖與 v0.26.0 相同，既有 graphdoc 文件與 README 的兩張圖重產後一字不差。全設定的圖另開 graphdoc 專案 `docflow_inner_routed`（`tests/graph/`），`--check` 綠，新節點 `docflow.gate`、`docflow.empty`、`docflow.finalize` 與各條件邊標籤都看得到，圖也貼進 README
+  - 暫定：遮蔽重試只針對丟例外；回空字串不重試，直接照 `on_empty_item` 處理（理由：空字串多半是規則本身的結果，重試結果相同）
+  - 暫定：`Finalizer.run` 是 async（理由：與 Reviser、Combiner 同形，處理時可以呼叫模型）
+  - 暫定：只給 `gates_after_finalize`、沒給 `finalize`，建設定時 raise（理由：沒有處理步驟，這組關卡沒地方跑）
+  - 暫定：A 與 E 用簽名偵測選用參數。實作的 `run` 有具名參數 `combined` 或 `context` 才傳，`**kwargs` 不算；傳了就把它放進冪等鍵（理由：不破壞既有實作，包含轉發型包裝器）
+  - 暫定：交給 `empty_output` 與選範例的集合，只帶遮蔽後的項目，不帶附件（理由：附件沒經過遮蔽）
+  - 冪等：關卡、`select_review`、`finalize` 都在有冪等鍵的步驟之後，每次重跑，所以不進鍵；理由寫在 README
+  - 拿掉修正會紅，逐條試過（把對應的那行改回去，跑對應測試）：
+    - 略過的件仍送後續：紅
+    - 略過原因帶原文：紅
+    - 關卡不過仍往下：紅（評審 0 次的斷言）
+    - finalize 後不過關卡：紅
+    - 拿掉重試：紅
+    - 空集合不走 empty：紅
+    - select_review 沒被採用：紅
+    - 失敗時沒寫 skipped（C）：紅
+    - 抽取沒傳 combined（A）：紅
+    - 合併沒傳 context（E）：紅
+    - 選範例拿到原文（B）：紅
+    - 預設改成重試：紅
+    - 預設圖加了 gate：紅
+    - 抽取鍵不含合併欄位：紅
+    - 合併鍵不含 context：紅
+    - 改寫後關卡回抽取：紅
+    - `**kwargs` 也算有宣告：紅
+    - 同一個 thread 留舊的 skipped：紅
+    - 只有「關卡結果被沿用」做不出變異：`put_collection` 重跑時會清掉 checks；改用測試確認「換了關卡，下一次跑的結果跟著變」
+  - 驗收：Python 3.11、3.14 全套各 1131 passed，`pre-commit run --all-files` 綠，mypy 與 lint-imports 綠，ruff 筆數與 main 相同，沒有新增
+  - diff 審查：開唯讀子代理，載 `python-expert`（Skill 工具載入成功），對照單子與追加 A–E、最容易漏的地方、第 8 節六項
+    - 必修 1，已修：`_accepts` 原本把 `**kwargs` 也當成有宣告，轉發型包裝器會炸。改成只認具名參數，補了轉發包裝器與 `_accepts` 的測試
+    - 可修，全部已修：
+      - 同一個 thread 換回預設設定時，會沿用舊的 skipped，改成只有略過模式才寫
+      - 補三條拿掉會紅的測試：抽取鍵、合併鍵、改寫後關卡回規則檢查
+      - `Finalizer` docstring 的欄位名寫錯，已改
+      - finalize 產出的 id 加上實作類別名
+      - 測試替身的型別
+    - 不修：gate 用 `round == 0` 判斷來源。審查者在同一個 thread 跑兩次確認成立；改成加來源旗標，要動既有節點的 writes

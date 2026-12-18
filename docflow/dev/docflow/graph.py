@@ -445,7 +445,7 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
         chosen = state["output_id"] if finalizer is not None else pick(reviews).output_id
         await store.put_result(Result(collection_id=cid, verdict=final, output_id=chosen,
                                 reviews=tuple(reviews), missing=(await store.collection(cid)).missing,
-                                skipped=_skipped(state)))
+                                skipped=_skipped(state) if skip_empty else ()))
         return {"status": final.value, "output_id": chosen}
 
     @_node(FRAMEWORK_TAGS["fail"], limit, summary="集合標 fail，寫下原因", label="標失敗", phase="收尾",
@@ -455,7 +455,7 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
         reason = state.get("error") or ("沒有任何項目" if not state.get("group_ids") else "產出本身失敗")
         await store.put_result(Result(collection_id=cid, verdict=Verdict.FAIL, output_id=None,
                                 reviews=tuple(await store.reviews(cid)), missing=(await store.collection(cid)).missing,
-                                error=reason, skipped=_skipped(state)))
+                                error=reason, skipped=_skipped(state) if skip_empty else ()))
         return {"status": Verdict.FAIL.value, "error": reason}
 
     combine_gates, revise_gates = config.gates_after_combine, config.gates_after_revise
@@ -495,7 +495,7 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
         await store.put_output(replace(empty_output(collection), id=oid, collection_id=cid, level=Level.FINAL,
                                        group_id=None, round=0))
         await store.put_result(Result(collection_id=cid, verdict=Verdict.PASS, output_id=oid,
-                                      missing=collection.missing, skipped=_skipped(state)))
+                                      missing=collection.missing, skipped=_skipped(state) if skip_empty else ()))
         return {"status": Verdict.PASS.value, "output_id": oid}
 
     finalize_gates = config.gates_after_finalize
@@ -510,7 +510,8 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
         best = pick(await store.reviews(cid))
         current = await store.output(best.output_id)
         new = await finalizer.run(current, best)
-        oid = f"{cid}:final:fin:{settings_hash([current.id])[:10]}"
+        # 每次重跑都處理一次，不沿用；id 帶實作類別名，換了 finalizer 不會蓋到別的實作的產出
+        oid = f"{cid}:final:fin:{settings_hash([current.id, type(finalizer).__name__])[:10]}"
         stored = replace(new, id=oid, collection_id=cid, level=Level.FINAL, group_id=None, round=current.round)
         await store.put_output(stored)
         blocked = await _run_gates(store, cid, FINALIZE_ROUND, finalize_gates, stored, limit)
@@ -554,12 +555,17 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
 
 
 def _accepts(method: Callable[..., Any], name: str) -> bool:
-    """實作的方法有沒有宣告這個參數（或 `**kwargs`）。選用參數只傳給宣告了的實作，既有實作不必改。"""
+    """實作的方法有沒有具名宣告這個參數。選用參數只傳給宣告了的實作，既有實作不必改。
+
+    `**kwargs` 不算：轉發給內層實作的包裝器、`AsyncMock` 都收 `**kwargs`，傳了會讓內層炸掉或改變冪等鍵。
+    """
     try:
         params = inspect.signature(method).parameters
     except (TypeError, ValueError):   # 取不到簽名（C 實作等）：當作沒有，照舊呼叫
         return False
-    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    param = params.get(name)
+    return param is not None and param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                                inspect.Parameter.KEYWORD_ONLY)
 
 
 def _redact_with_retries(redactor: Redactor, item: Item, retries: int) -> Item:

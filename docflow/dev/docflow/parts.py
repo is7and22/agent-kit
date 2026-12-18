@@ -192,7 +192,7 @@ class Reviser(Protocol):
 class Finalizer(Protocol):
     """產出節點選定版本後再處理一次（例：強制替換某些詞）。`review` 是選定的那一輪審稿紀錄。
 
-    回傳的產出經 `DocflowConfig.gates` 再檢查一次，有阻擋項不過就標 fail。不是 12 個部分之一，
+    回傳的產出經 `DocflowConfig.gates_after_finalize` 再檢查一次，有阻擋項不過就標 fail。不是 12 個部分之一，
     沒設就不在圖上。
     """
 

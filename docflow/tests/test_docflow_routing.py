@@ -4,11 +4,35 @@
 """
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
 import pytest
+from dev.docflow import (
+    CheckResult,
+    Collection,
+    CombineContext,
+    Example,
+    FieldSpec,
+    Group,
+    InMemoryDocStore,
+    Item,
+    Level,
+    LlmExtractor,
+    Output,
+    Result,
+    Review,
+    Skipped,
+    TreeCombiner,
+    Verdict,
+    build_inner_graph,
+    describe,
+)
+from dev.docflow.graph import FINALIZE_ROUND, _accepts
+from dev.docflow.parts import Extraction
+from dev.graphdoc import cli
 from docflow_docs import HERE, README, ROUTED, flowchart
 from docflow_fixtures import (
     FIXED,
@@ -21,26 +45,7 @@ from docflow_fixtures import (
     make_config,
     meeting_collection,
 )
-
-from dev.docflow import (
-    Collection,
-    CombineContext,
-    Example,
-    FieldSpec,
-    InMemoryDocStore,
-    Item,
-    Level,
-    Output,
-    Result,
-    Review,
-    Skipped,
-    Verdict,
-    build_inner_graph,
-    describe,
-)
-from dev.docflow.graph import FINALIZE_ROUND
-from dev.docflow.parts import Extraction
-from dev.graphdoc import cli
+from langgraph.checkpoint.memory import InMemorySaver
 
 # ── 共用替身 ────────────────────────────────────────────
 
@@ -204,6 +209,18 @@ async def test_fail_after_skip_keeps_skip_record() -> None:
     assert redactor.calls["m1-0002"] == 2
 
 
+async def test_same_thread_default_run_does_not_keep_old_skip_record() -> None:
+    store, collections = InMemoryDocStore(), {"m1": meeting_collection("m1", 3)}
+    saver, run = InMemorySaver(), {"configurable": {"thread_id": "t"}}
+    skip = make_config(collections, FakeModel(), redactor=Flaky(empty_ids=frozenset({"m1-0001"})),
+                       on_empty_item="skip")
+    await build_inner_graph(skip, store, checkpointer=saver).ainvoke({"source": "m1"}, run)
+    assert (await store.result("m1")).skipped  # type: ignore[union-attr]
+    await build_inner_graph(make_config(collections, FakeModel()), store, checkpointer=saver).ainvoke(
+        {"source": "m1"}, run)
+    assert (await store.result("m1")).skipped == ()  # type: ignore[union-attr]
+
+
 def test_config_rejects_bad_values() -> None:
     with pytest.raises(ValueError, match="redact_retries"):
         make_config({}, FakeModel(), redact_retries=-1)
@@ -247,7 +264,7 @@ async def test_empty_output_not_used_when_groups_exist() -> None:
 
 async def test_gate_after_combine_blocks_before_extract_and_judge() -> None:
     model = FakeModel()
-    store, state, result = await _run(make_config({"m1": meeting_collection("m1")}, model,
+    store, _, result = await _run(make_config({"m1": meeting_collection("m1")}, model,
                                                   gates_after_combine=(MaxLength(3),)))
     assert result.verdict is Verdict.FAIL
     assert result.error == "關卡不過：gate.max_length：超過 3 字"
@@ -259,15 +276,14 @@ async def test_gate_after_combine_blocks_before_extract_and_judge() -> None:
 
 async def test_gate_after_combine_passes_through() -> None:
     model = FakeModel()
-    store, _, result = await _run(make_config({"m1": meeting_collection("m1")}, model,
+    _, _, result = await _run(make_config({"m1": meeting_collection("m1")}, model,
                                               gates_after_combine=(MaxLength(10_000),)))
     assert result.verdict is Verdict.PASS and model.calls["docflow.judge"] == 1
     assert "gate.max_length" in {c.check_id for c in result.reviews[0].results}
 
 
 class NoFixedMark:
-    def check(self, output: Output) -> Any:
-        from dev.docflow import CheckResult
+    def check(self, output: Output) -> CheckResult:
         ok = FIXED not in output.text
         return CheckResult(check_id="gate.no_mark", passed=ok, reason="" if ok else "有標記")
 
@@ -279,6 +295,16 @@ async def test_gate_after_revise_blocks() -> None:
     assert result.verdict is Verdict.FAIL and result.error == "關卡不過：gate.no_mark：有標記"
     assert model.calls["docflow.revise"] == 1
     assert model.calls["docflow.judge"] == 1        # 只有第 0 輪評審，改寫版沒進評審
+
+
+async def test_gate_after_revise_passes_back_to_rule_check() -> None:
+    model = FakeModel(fix_needed=1)
+    _, _, result = await _run(make_config({"m1": meeting_collection("m1")}, model,
+                                          gates_after_revise=(MaxLength(10_000),)))
+    assert result.verdict is Verdict.PASS
+    assert [r.round for r in result.reviews] == [0, 1]
+    assert "gate.max_length" in {c.check_id for c in result.reviews[1].results}
+    assert model.calls["docflow.extract"] == 1          # 改寫後回規則檢查，不回抽取
 
 
 async def test_revise_gate_does_not_run_after_combine() -> None:
@@ -351,13 +377,17 @@ async def test_finalize_then_gate_blocks() -> None:
 
 
 class ContextCombiner:
-    def __init__(self) -> None:
+    def __init__(self, kind: str = "甲類") -> None:
+        self.kind = kind
         self.contexts: list[CombineContext] = []
+
+    def settings(self) -> str:
+        return self.kind          # 合併給的欄位跟著它變：照 README，影響產出的參數放進 settings()
 
     async def run(self, outputs: Sequence[Output], budget: int, context: CombineContext) -> Output:
         self.contexts.append(context)
         return Output(id="", collection_id="", level=Level.COMBINE, text="合併：" + "／".join(o.text for o in outputs),
-                      fields={"kind": "甲類"})
+                      fields={"kind": self.kind})
 
 
 class CombinedAwareExtractor:
@@ -368,6 +398,68 @@ class CombinedAwareExtractor:
                   combined: Output) -> Extraction:
         self.seen.append(dict(combined.fields))
         return Extraction(fields={**combined.fields, "topic": "主題"})
+
+
+async def test_changed_combined_fields_rerun_extract() -> None:
+    store, collections = InMemoryDocStore(), {"m1": meeting_collection("m1")}
+    extractor = CombinedAwareExtractor()
+    for kind in ("甲類", "乙類"):
+        config = make_config(collections, FakeModel(), combiner=ContextCombiner(kind), extractor=extractor)
+        await build_inner_graph(config, store).ainvoke({"source": "m1"})
+    assert extractor.seen == [{"kind": "甲類"}, {"kind": "乙類"}]
+
+
+class LabelGrouper:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def group(self, items: Sequence[Item]) -> list[Group]:
+        return [Group(id=f"{items[0].collection_id}:g0", item_ids=tuple(i.id for i in items), label=self.label)]
+
+
+async def test_changed_combine_context_reruns_combine() -> None:
+    store, collections = InMemoryDocStore(), {"m1": meeting_collection("m1", 5)}
+    combiner = ContextCombiner()
+    for label in ("一", "二"):
+        config = make_config(collections, FakeModel(), combiner=combiner, grouper=LabelGrouper(label))
+        await build_inner_graph(config, store).ainvoke({"source": "m1"})
+    assert [c.group_labels for c in combiner.contexts] == [("一",), ("二",)]
+
+
+class Forwarding:
+    """把呼叫原樣轉給內層實作的包裝器：收 `**kwargs`，但內層沒有選用參數。"""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    async def run(self, *args: Any, **kwargs: Any) -> Any:
+        return await self.inner.run(*args, **kwargs)
+
+
+async def test_forwarding_wrappers_get_no_optional_arguments() -> None:
+    model = FakeModel()
+    config = make_config({"m1": meeting_collection("m1")}, model, combiner=Forwarding(TreeCombiner(model, fan_in=4)),
+                         extractor=Forwarding(LlmExtractor(model)))
+    _, _, result = await _run(config)
+    assert result.verdict is Verdict.PASS
+
+
+class _Named:
+    async def run(self, a: int, *, context: int = 0) -> None: ...
+
+
+async def _positional(a: int, context: int) -> None: ...
+
+
+async def _kwargs_only(*args: Any, **kwargs: Any) -> None: ...
+
+
+@pytest.mark.parametrize(("method", "expected"), [
+    (_Named().run, True), (_positional, True), (functools.partial(_positional, 1), True),
+    (_kwargs_only, False), (print, False),
+], ids=["bound-keyword-only", "positional", "partial", "kwargs", "builtin"])
+def test_accepts_only_named_parameters(method: Any, expected: bool) -> None:
+    assert _accepts(method, "context") is expected
 
 
 async def test_combiner_gets_context_and_extractor_gets_combined_fields() -> None:

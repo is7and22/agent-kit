@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from dev.docflow.defaults import DefaultAggregator, DefaultGrouper, NoExamples
+from dev.docflow.model import Collection, Output, Review
 from dev.docflow.parts import (
     Aggregator,
     Combiner,
@@ -37,7 +38,6 @@ from dev.docflow.parts import (
     RuleCheck,
     Summarizer,
 )
-from dev.docflow.model import Collection, Output, Review
 from dev.prompts import Prompt
 
 MAX_REVISIONS_LIMIT = 2
