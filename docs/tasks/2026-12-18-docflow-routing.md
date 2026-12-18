@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: draft
+status: dispatched
 session: backend-ak-docflow-routing
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-18T11:58:29
 ---
 # dev.docflow：建構器寫死的四處路由改成設定點
 
@@ -72,3 +73,4 @@ diff 審查：中風險，宣稱完成前派審查子代理看 diff，載 `pytho
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 11:58 session-window：派出 backend-ak-docflow-routing
