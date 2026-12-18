@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-cp-size
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-18T09:38:48
 ---
 # checkpointer：單次寫入超過門檻時記警告
 
@@ -60,3 +61,4 @@ LangGraph 每一步都把整個 state 寫進 checkpoint。會隨輸入量成長�
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 09:38 session-window：派出 backend-ak-cp-size
