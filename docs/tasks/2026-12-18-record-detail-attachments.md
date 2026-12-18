@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-record-detail
+dispatched_at: 2026-12-18T17:30:55
 ---
 # 紀錄加代理自訂明細欄位；AG-UI 使用者訊息的附檔交給 agent、不進提問
 
@@ -56,3 +58,4 @@ authorized: 「剛好可以擴充 ai 對話的 ui 元件.讓可以支持檔案�
 3. 使用者訊息是「文字＋一個 document」的陣列：紀錄的 `question` 只有文字、沒有 base64；agent 拿得到那個附檔（mimeType、filename、內容）。三個入口各一支測試。會紅：仍 `json.dumps` 整段
 4. content 是純字串的舊請求行為不變。會紅：字串被當成陣列處理
 5. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；diff 審查（中級）；併 main 並 push，傳 [完成] 後停
+- 17:30 session-window：派出 backend-ak-record-detail
