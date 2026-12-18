@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-record-detail
 dispatched_at: 2026-12-18T17:30:55
+closed_at: 2026-12-18T17:40:47
+closed_sha: b76af18
 ---
 # 紀錄加代理自訂明細欄位；AG-UI 使用者訊息的附檔交給 agent、不進提問
 
@@ -74,3 +76,4 @@ authorized: 「剛好可以擴充 ai 對話的 ui 元件.讓可以支持檔案�
   - 暫定：檔名讀 `metadata.filename`，沒有再讀那一項上的 `filename`（理由：協定的 document 沒有檔名欄位）
   - 暫定：管理端單筆多帶 `detail`，列表不帶（同依據與追問）
   - diff 審查：唯讀子代理載 `python-expert`，必修 0、可修 5，都已修：只傳檔時不拿空字串呼叫分類器；空陣列回 422；續答與工具結果的輪次在核心就不交附檔；補並行、同步節點、續答的測試；README 寫明 loguru 要設 `diagnose=False`，否則節點解碼失敗時 log 會帶附檔開頭。不修：舊表缺的是較早的欄位時，warning 會先報缺 `detail` 再重試（原本分批重試就如此，資料不會寫錯）
+- 17:40 session-window：結案 backend-ak-record-detail @ b76af18
