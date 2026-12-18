@@ -168,7 +168,7 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
     async def load(state: DocflowState) -> dict[str, Any]:
         check_state_strings(state["source"], limit, where="source")   # 輸入也是 state：全文不准從這裡進來
         collection = await asyncio.to_thread(config.loader.load, state["source"])
-        store.put_collection(collection)
+        await store.put_collection(collection)
         return {"collection_id": collection.id,
                 "collection_hash": collection_hash(collection, collection.items),
                 "status": "running", "error": "", "round": 0, "missing_count": len(collection.missing)}
@@ -177,7 +177,7 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
            label="遮蔽", phase="準備", reads=("collection_id",), writes={"status": "str", "error": "str"})
     async def redact(state: DocflowState) -> dict[str, Any]:
         cid = state["collection_id"]
-        items = store.items(cid)
+        items = await store.items(cid)
         try:
             done = [redactor.redact(item) for item in items]
         except Exception as exc:  # noqa: BLE001 — 遮蔽是項目給的程式，丟什麼都不能讓原文往下送；失敗不吞：轉成集合 fail
@@ -188,7 +188,7 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
         empty = [d.id for d in done if not (d.text or "").strip()]
         if empty:
             return _failed(f"遮蔽失敗：{len(empty)} 件回空字串")
-        store.put_redacted(cid, done)
+        await store.put_redacted(cid, done)
         return {}
 
     @route_labels({"group": "遮蔽完成", "fail": "遮蔽失敗"})
@@ -199,8 +199,8 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
            reads=("collection_id",), writes={"group_ids": "list[str]"})
     async def group(state: DocflowState) -> dict[str, Any]:
         cid = state["collection_id"]
-        groups = config.grouper.group(store.redacted(cid))
-        store.put_groups(cid, groups)
+        groups = config.grouper.group(await store.redacted(cid))
+        await store.put_groups(cid, groups)
         return {"group_ids": [g.id for g in groups]}
 
     @_node(Part.SELECT_EXAMPLES.tag, limit, summary="挑摘要用的範例並遮蔽；評估模式一律排除本集合",
@@ -211,7 +211,7 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
         exclude = frozenset({cid}) if config.eval_mode else frozenset()
         picked = []
         if config.examples_k > 0:
-            chosen = config.example_selector.select(store.collection(cid), config.examples_k, exclude)
+            chosen = config.example_selector.select(await store.collection(cid), config.examples_k, exclude)
             # 實作忘了排除也擋得住：這裡再濾一次
             picked = [e for e in chosen if e.collection_id not in exclude][:config.examples_k]
         # 範例多半是別的集合的原文，跟項目一樣要遮蔽才能送模型
@@ -222,7 +222,7 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
             return {**_failed(f"範例遮蔽失敗：{type(exc).__name__}"), "example_ids": []}
         if any(not (e.source.strip() and e.summary.strip()) for e in masked):
             return {**_failed("範例遮蔽失敗：回空字串"), "example_ids": []}
-        store.put_examples(cid, masked)
+        await store.put_examples(cid, masked)
         return {"example_ids": [e.id for e in masked]}
 
     @route_labels({"summarize": "每組平行摘要", "fail": "沒有任何項目，或範例遮蔽失敗"})
@@ -239,19 +239,19 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
            writes={"group_outputs": "dict[str, str]"})
     async def summarize(state: DocflowState) -> dict[str, Any]:
         cid, gid = state["collection_id"], state["group_id"]
-        grp = store.group(cid, gid)
-        items = store.redacted(cid, grp.item_ids)
+        grp = await store.group(cid, gid)
+        items = await store.redacted(cid, grp.item_ids)
         wanted = set(state.get("example_ids", []))
-        examples = [e for e in store.examples(cid) if e.id in wanted]
+        examples = [e for e in await store.examples(cid) if e.id in wanted]
         # 鍵用遮蔽後的文字與範例內容：換遮蔽規則或範例都要重算
         key = (state["collection_hash"], f"summarize:{gid}", config.step_version(
             "summarize", prompt.sha, settings_hash([[i.text for i in items],
                                                     [(e.id, e.source, e.summary) for e in examples]])))
         oid = f"{cid}:group:{gid}:{_fp(key)}"
-        if not _cached(store, key, oid):
+        if not await _cached(store, key, oid):
             out = await config.summarizer.run(grp, items, prompt, examples)
-            store.put_output(replace(out, id=oid, collection_id=cid, level=Level.GROUP, group_id=gid, round=0))
-            store.put_step(key, oid)
+            await store.put_output(replace(out, id=oid, collection_id=cid, level=Level.GROUP, group_id=gid, round=0))
+            await store.put_step(key, oid)
         return {"group_outputs": {gid: oid}}
 
     @_node(Part.COMBINE.tag, limit, summary="把各組摘要合成一份", label="合併", phase="產出",
@@ -259,14 +259,14 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
            writes={"combined_id": "str"})
     async def combine(state: DocflowState) -> dict[str, Any]:
         cid = state["collection_id"]
-        outputs = [store.output(state["group_outputs"][g]) for g in state["group_ids"]]
+        outputs = [await store.output(state["group_outputs"][g]) for g in state["group_ids"]]
         key = (state["collection_hash"], "combine",
                config.step_version("combine", config.combine_budget, settings_hash([o.text for o in outputs])))
         oid = f"{cid}:combine:{_fp(key)}"
-        if not _cached(store, key, oid):
+        if not await _cached(store, key, oid):
             out = await config.combiner.run(outputs, config.combine_budget)
-            store.put_output(replace(out, id=oid, collection_id=cid, level=Level.COMBINE, group_id=None, round=0))
-            store.put_step(key, oid)
+            await store.put_output(replace(out, id=oid, collection_id=cid, level=Level.COMBINE, group_id=None, round=0))
+            await store.put_step(key, oid)
         return {"combined_id": oid}
 
     @_node(Part.EXTRACT.tag, limit, summary="依欄位定義抽值，引文對不回原文的值清空", label="抽取",
@@ -274,29 +274,29 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
            writes={"output_id": "str", "round": "int"})
     async def extract(state: DocflowState) -> dict[str, Any]:
         cid = state["collection_id"]
-        combined = store.output(state["combined_id"])
-        sources = {i.id: i.text for i in store.redacted(cid)}
+        combined = await store.output(state["combined_id"])
+        sources = {i.id: i.text for i in await store.redacted(cid)}
         key = (state["collection_hash"], "extract", config.step_version(
             "extract", settings_hash([combined.text, [(f.name, f.description) for f in config.schema],
                                       sorted(sources.items())])))
         oid = f"{cid}:final:r0:{_fp(key)}"
         problems: list[CheckResult] = []
-        if not _cached(store, key, oid):
+        if not await _cached(store, key, oid):
             got = await config.extractor.run(combined.text, config.schema, sources)
-            store.put_output(replace(combined, id=oid, level=Level.FINAL, fields=dict(got.fields),
+            await store.put_output(replace(combined, id=oid, level=Level.FINAL, fields=dict(got.fields),
                                      evidence=dict(got.evidence), round=0))
             if got.error:   # 解析不了的不記冪等鍵：下次重跑會再試
                 problems.append(CheckResult(check_id=EXTRACT_CHECK, passed=False, reason=got.error))
             else:
-                store.put_step(key, oid)
-        store.put_checks(cid, COLLECTION_ROUND, "extract", problems)
+                await store.put_step(key, oid)
+        await store.put_checks(cid, COLLECTION_ROUND, "extract", problems)
         return {"output_id": oid, "round": 0}
 
     @_node(Part.RULE_CHECK.tag, limit, summary="逐條跑規則檢查，結果存 DocStore", label="規則檢查",
            phase="審稿", reads=("collection_id", "output_id", "round"))
     async def rule_check(state: DocflowState) -> dict[str, Any]:
-        out = store.output(state["output_id"])
-        store.put_checks(state["collection_id"], state["round"], "rule", [c.check(out) for c in config.rule_checks])
+        out = await store.output(state["output_id"])
+        await store.put_checks(state["collection_id"], state["round"], "rule", [c.check(out) for c in config.rule_checks])
         return {}
 
     @_node(Part.JUDGE.tag, limit, summary="模型照固定步驟逐項評審，結果存 DocStore", label="模型評審",
@@ -305,9 +305,9 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
         cid = state["collection_id"]
         results: list[CheckResult] = []
         if config.judge is not None and config.rubric:
-            source = items_text(store.redacted(cid))[:config.judge_source_budget]
-            results = await config.judge.judge(store.output(state["output_id"]), source, config.rubric)
-        store.put_checks(cid, state["round"], "judge", results)
+            source = items_text(await store.redacted(cid))[:config.judge_source_budget]
+            results = await config.judge.judge(await store.output(state["output_id"]), source, config.rubric)
+        await store.put_checks(cid, state["round"], "judge", results)
         return {}
 
     @_node(Part.AGGREGATE.tag, limit, summary="彙總這一輪的檢查結果下判定，每輪寫一筆審稿紀錄",
@@ -315,13 +315,13 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
            writes={"verdict": "str"})
     async def aggregate(state: DocflowState) -> dict[str, Any]:
         cid, rnd = state["collection_id"], state["round"]
-        out = store.output(state["output_id"])
-        results = [*store.checks(cid, COLLECTION_ROUND), *store.checks(cid, rnd),
+        out = await store.output(state["output_id"])
+        results = [*await store.checks(cid, COLLECTION_ROUND), *await store.checks(cid, rnd),
                    CheckResult(check_id=OUTPUT_CHECK, passed=bool(out.text.strip()), reason="產出是空的")]
         verdict = aggregator.decide(results, rnd)
         if verdict is Verdict.REVISE and rnd >= config.max_revisions:
             verdict = Verdict.HIGH_RISK   # 輪數上限由建構器守，不靠實作記得
-        store.put_review(cid, Review(round=rnd, output_id=out.id, results=tuple(results),
+        await store.put_review(cid, Review(round=rnd, output_id=out.id, results=tuple(results),
                                      verdict=verdict, score=review_score(results)))
         return {"verdict": verdict.value}
 
@@ -339,24 +339,24 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
         if config.reviser is None:
             raise ValueError("彙總判定改寫，但沒有 reviser")
         cid, rnd = state["collection_id"], state["round"]
-        current = store.output(state["output_id"])
-        failed = [r for r in store.checks(cid, rnd) if not r.passed]
+        current = await store.output(state["output_id"])
+        failed = [r for r in await store.checks(cid, rnd) if not r.passed]
         new = await config.reviser.run(current, failed)
         nxt = rnd + 1
         oid = f"{cid}:final:r{nxt}:{settings_hash([current.id])[:10]}"
-        store.put_output(replace(new, id=oid, collection_id=cid, level=Level.FINAL, group_id=None, round=nxt))
+        await store.put_output(replace(new, id=oid, collection_id=cid, level=Level.FINAL, group_id=None, round=nxt))
         return {"output_id": oid, "round": nxt}
 
     @_node(FRAMEWORK_TAGS["output"], limit, summary="選分數最好的一版，寫產出與審稿紀錄",
            label="產出", phase="收尾", reads=("collection_id",), writes={"status": "str", "output_id": "str"})
     async def output(state: DocflowState) -> dict[str, Any]:
         cid = state["collection_id"]
-        reviews = store.reviews(cid)
+        reviews = await store.reviews(cid)
         final = reviews[-1].verdict
         pool = [r for r in reviews if r.verdict is Verdict.PASS] or reviews
         best = max(pool, key=lambda r: (r.score, r.round))
-        store.put_result(Result(collection_id=cid, verdict=final, output_id=best.output_id,
-                                reviews=tuple(reviews), missing=store.collection(cid).missing))
+        await store.put_result(Result(collection_id=cid, verdict=final, output_id=best.output_id,
+                                reviews=tuple(reviews), missing=(await store.collection(cid)).missing))
         return {"status": final.value, "output_id": best.output_id}
 
     @_node(FRAMEWORK_TAGS["fail"], limit, summary="集合標 fail，寫下原因", label="標失敗", phase="收尾",
@@ -364,8 +364,8 @@ def build_inner_graph(config: DocflowConfig, store: DocStore, *,
     async def fail(state: DocflowState) -> dict[str, Any]:
         cid = state["collection_id"]
         reason = state.get("error") or ("沒有任何項目" if not state.get("group_ids") else "產出本身失敗")
-        store.put_result(Result(collection_id=cid, verdict=Verdict.FAIL, output_id=None,
-                                reviews=tuple(store.reviews(cid)), missing=store.collection(cid).missing,
+        await store.put_result(Result(collection_id=cid, verdict=Verdict.FAIL, output_id=None,
+                                reviews=tuple(await store.reviews(cid)), missing=(await store.collection(cid)).missing,
                                 error=reason))
         return {"status": Verdict.FAIL.value, "error": reason}
 
@@ -396,12 +396,12 @@ def _redact_text(redactor: Redactor, example: Example, part: str, text: str) -> 
     return redactor.redact(probe).text
 
 
-def _cached(store: DocStore, key: tuple[str, str, str], oid: str) -> bool:
+async def _cached(store: DocStore, key: tuple[str, str, str], oid: str) -> bool:
     """這把鍵上次寫的就是這個 id，而且產出還在。id 帶鍵的指紋，別的鍵寫不到它。"""
-    if store.step(key) != oid:
+    if await store.step(key) != oid:
         return False
     try:
-        store.output(oid)
+        await store.output(oid)
     except KeyError:
         return False
     return True
@@ -452,17 +452,17 @@ def build_experiment_graph(config: DocflowConfig, store: DocStore, *, report_dir
     async def dataset(state: ExperimentState) -> dict[str, Any]:
         data = await asyncio.to_thread(_read_dataset, Path(state["dataset_path"]))
         for case in data["items"]:
-            store.put_case(case)
+            await store.put_case(case)
         return {"dataset_version": str(data.get("version", "")), "dataset_hash": canonical_hash(data)[:16],
                 "case_ids": [str(c["id"]) for c in data["items"]]}
 
     @route_labels({"run": "每筆案例平行跑內層圖", "experiment": "資料集是空的"})
-    def fan_out_cases(state: ExperimentState) -> str | list[Send]:
+    async def fan_out_cases(state: ExperimentState) -> str | list[Send]:
         if not state["case_ids"]:
             return "experiment"
         sends = []
         for cid in state["case_ids"]:
-            source = str(store.case(cid)["input"]["source"])
+            source = str((await store.case(cid))["input"]["source"])
             check_state_strings(source, limit, where=f"case {cid}.input.source")
             sends.append(Send("run", {"source": source}))
         return sends
@@ -471,12 +471,12 @@ def build_experiment_graph(config: DocflowConfig, store: DocStore, *, report_dir
            phase="實驗", reads=("case_ids",), state_type=ExperimentState, writes={"compared_ids": "list[str]"})
     async def experiment(state: ExperimentState) -> dict[str, Any]:
         for case_id in state["case_ids"]:
-            case = store.case(case_id)
+            case = await store.case(case_id)
             cid = str(case["input"]["collection_id"])
-            result = store.result(cid) or Result(collection_id=cid, verdict=Verdict.FAIL, output_id=None,
+            result = await store.result(cid) or Result(collection_id=cid, verdict=Verdict.FAIL, output_id=None,
                                                  error="內層圖沒有寫出結果")
-            out = store.output(result.output_id) if result.output_id else None
-            store.put_checks(f"case:{case_id}", 0, "reference",
+            out = await store.output(result.output_id) if result.output_id else None
+            await store.put_checks(f"case:{case_id}", 0, "reference",
                              reference.compare(result, out, case.get("expected_output") or {}))
         return {"compared_ids": list(state["case_ids"])}
 
@@ -486,10 +486,10 @@ def build_experiment_graph(config: DocflowConfig, store: DocStore, *, report_dir
     async def report(state: ExperimentState) -> dict[str, Any]:
         rows = []
         for case_id in state["case_ids"]:
-            case = store.case(case_id)
+            case = await store.case(case_id)
             cid = str(case["input"]["collection_id"])
-            checks = store.checks(f"case:{case_id}", 0)
-            result = store.result(cid)
+            checks = await store.checks(f"case:{case_id}", 0)
+            result = await store.result(cid)
             rows.append({
                 "id": case_id, "title": (case.get("metadata") or {}).get("title"),
                 "collection_id": cid, "verdict": result.verdict.value if result else Verdict.FAIL.value,
@@ -505,7 +505,7 @@ def build_experiment_graph(config: DocflowConfig, store: DocStore, *, report_dir
                 "dataset_hash": state.get("dataset_hash"),
                 "summary": {"total": len(rows), "passed": passed, "failed": len(rows) - passed},
                 "results": rows}
-        store.put_report(tag, body)
+        await store.put_report(tag, body)
         path = ""
         if report_dir is not None:
             target = report_dir / f"{tag}.json"

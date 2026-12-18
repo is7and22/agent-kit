@@ -1,6 +1,8 @@
 """一個集合是一個背景工作：經 TaskSubmitter 派出，執行端跑內層圖。"""
 from __future__ import annotations
 
+import asyncio
+
 from docflow_fixtures import FakeModel, make_config, meeting_collection
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -19,5 +21,5 @@ def test_submit_runs_one_collection() -> None:
     assert task_id
     [(_, name, params, queue)] = submitter.submitted
     assert (name, params, queue) == (TASK_NAME, {"source": "m1", "thread_id": "docflow:m1"}, "batch")
-    result = store.result("m1")
+    result = asyncio.run(store.result("m1"))
     assert result is not None and result.verdict is Verdict.PASS

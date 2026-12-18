@@ -8,7 +8,7 @@
 
 只往 `dev-contracts`、`dev-prompts`、`dev-eval` 依賴，`.importlinter` 的 `docflow-deps` 守著。實測腳本另外要 `dev-infra` 的 checkpointer 與 sqlite checkpointer，放在選用安裝 `[bench]`。
 
-模型、checkpointer、儲存層都由組裝根注入。`DocStore` 是同步介面，節點在事件迴圈裡直接呼叫：實作若走網路，每次呼叫要短，慢的實作會擋住同一個 worker 上平行的摘要。
+模型、checkpointer、儲存層都由組裝根注入。`DocStore` 的方法全是 `async def`，節點一律 `await`，正式實作可以直接用 async 的資料庫驅動。
 
 ## 12 個部分
 
@@ -67,7 +67,7 @@ config = DocflowConfig(
 store = InMemoryDocStore()           # 正式環境換成項目照 DocStore 寫的實作
 graph = build_inner_graph(config, store, checkpointer=checkpointer)
 await graph.ainvoke({"source": "batch-17"}, {"configurable": {"thread_id": "docflow:batch-17"}})
-result = store.result("batch-17")    # verdict、選用版本、每輪審稿
+result = await store.result("batch-17")    # verdict、選用版本、每輪審稿
 ```
 
 背景執行：一個集合是一件工作，經 `dev.contracts.submit.TaskSubmitter` 派出。
@@ -226,13 +226,13 @@ PYTHONPATH=docflow/tests uv run python -m docflow_docs
 | 組 | 圖上節點 | 總時間（秒） | checkpoint 寫入（KB） | checkpoint 次數 | 模型呼叫 |
 |---|---|---|---|---|---|
 | 3 節點（部分併在函式裡） | 3 | 0.45 | 103 | 5 | 70 |
-| 12 節點（build_inner_graph） | 13 | 0.49 | 64 | 13 | 70 |
-| 12 節點、全文進 state | 11 | 0.64 | 33,662 | 13 | 70 |
+| 12 節點（build_inner_graph） | 13 | 0.47 | 64 | 13 | 70 |
+| 12 節點、全文進 state | 11 | 0.61 | 33,662 | 13 | 70 |
 <!-- /bench -->
 
-- 拆成 12 個節點，總時間比 3 個節點多約 9%（0.04 秒）：checkpoint 次數多了，每次寫的都只是 id。模型延遲一拉長，這個差距就被蓋過
+- 拆成 12 個節點，總時間比 3 個節點多約 4%（0.02 秒）：checkpoint 次數多了，每次寫的都只是 id。模型延遲一拉長，這個差距就被蓋過
 - 3 節點那組寫得比較多，因為它把每組的項目 id 清單整包放在 state；12 節點只放組 id 與產出 id
-- 全文放進 state，checkpoint 寫入是 500 倍以上，時間多約 40%。測試 `test_docflow_bench.py` 用小集合重跑一次，對照組不比正式的圖大十倍以上就紅
+- 全文放進 state，checkpoint 寫入是 500 倍以上，時間多約 35%。測試 `test_docflow_bench.py` 用小集合重跑一次，對照組不比正式的圖大十倍以上就紅
 - 3 節點與全文對照組沒有 `Send`，每組摘要在一個節點裡用 `asyncio.gather` 平行跑；「圖上節點」數的是 LangGraph 圖上的節點，12 節點那組含產出與標失敗兩個收尾節點
 
 沒有 Postgres 時用 `--sqlite <檔>`（或不給，用記憶體裡的 sqlite），報告第一行會寫是哪一種。

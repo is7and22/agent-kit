@@ -37,9 +37,9 @@ async def test_full_flow_writes_summary_fields_and_review() -> None:
     model = FakeModel(fix_needed=0)
     store, state = await _run(model, 1, missing=("附件包 3",))
 
-    result = store.result("m1")
+    result = await store.result("m1")
     assert result is not None and result.verdict is Verdict.PASS
-    final = store.output(result.output_id or "")
+    final = await store.output(result.output_id or "")
     assert final.level is Level.FINAL
     assert final.text.startswith("合併摘要：")
     assert final.fields == {"topic": TOPIC, "owner": None}       # owner 的引文是編的，被清掉
@@ -61,7 +61,7 @@ async def test_revision_rounds_stop_at_limit(max_revisions: int, verdicts: list[
     model = FakeModel(fix_needed=9)          # 永遠不過
     store, state = await _run(model, max_revisions)
 
-    result = store.result("m1")
+    result = await store.result("m1")
     assert result is not None
     print("輪數", max_revisions, [(r.round, r.verdict.value, r.score) for r in result.reviews])
     assert [r.verdict for r in result.reviews] == verdicts
@@ -75,11 +75,11 @@ async def test_revision_passes_and_best_version_is_kept() -> None:
     model = FakeModel(fix_needed=1)          # 改一次就過
     store, _ = await _run(model, 2)
 
-    result = store.result("m1")
+    result = await store.result("m1")
     assert result is not None
     assert [r.verdict for r in result.reviews] == [Verdict.REVISE, Verdict.PASS]
     assert model.calls["docflow.revise"] == 1
-    chosen = store.output(result.output_id or "")
+    chosen = await store.output(result.output_id or "")
     assert chosen.round == 1 and chosen.text.endswith(FIXED)
     assert chosen.fields["topic"] == TOPIC    # 改寫沿用欄位
     assert result.reviews[1].score > result.reviews[0].score
@@ -107,7 +107,7 @@ async def test_empty_collection_fails() -> None:
     state = await build_inner_graph(config, store).ainvoke({"source": "m0"})
 
     assert state["status"] == "fail"
-    result = store.result("m0")
+    result = await store.result("m0")
     assert result is not None and result.error == "沒有任何項目"
     assert model.total == 0
 
@@ -127,7 +127,7 @@ async def test_builder_enforces_round_limit_even_if_aggregator_does_not(max_revi
                          aggregator=AlwaysRevise())
     state = await build_inner_graph(config, store).ainvoke({"source": "m1"})
 
-    result = store.result("m1")
+    result = await store.result("m1")
     assert result is not None
     assert [r.verdict for r in result.reviews] == [Verdict.REVISE] * max_revisions + [Verdict.HIGH_RISK]
     assert model.calls["docflow.revise"] == max_revisions
@@ -191,7 +191,7 @@ async def test_switching_eval_and_prod_never_reuses_the_other_modes_summaries() 
 
     assert set(evaluated.values()).isdisjoint(produced.values())   # 範例不同，產出不同
     assert again == evaluated                                      # 回到評估模式，用回評估模式那份
-    assert all(store.output(oid).text for oid in again.values())
+    assert all([(await store.output(oid)).text for oid in again.values()])
 
 
 class BrokenExtract(FakeModel):
@@ -207,7 +207,7 @@ async def test_unparseable_extraction_blocks_and_is_retried_next_run() -> None:
     graph = build_inner_graph(make_config({"m1": meeting_collection("m1")}, model), store)
     await graph.ainvoke({"source": "m1"})
 
-    result = store.result("m1")
+    result = await store.result("m1")
     assert result is not None and result.verdict is Verdict.HIGH_RISK
     assert all(any(c.check_id == EXTRACT_CHECK and not c.passed for c in r.results) for r in result.reviews)
     await graph.ainvoke({"source": "m1"})

@@ -44,7 +44,7 @@ async def test_experiment_runs_each_collection_and_reports(tmp_path: Path) -> No
 
     assert state["dataset_version"] == "v2"                 # 目錄挑版本號最大的
     assert (state["total"], state["passed"]) == (2, 1)
-    report = store.report(state["run_tag"])
+    report = await store.report(state["run_tag"])
     rows = {r["id"]: r for r in report["results"]}
     assert rows["case-m1"]["passed"] and not rows["case-m2"]["passed"]
     assert [c["id"] for c in rows["case-m2"]["checks"]] == ["verdict", "field.topic"]
@@ -63,5 +63,5 @@ async def test_empty_dataset_still_reports(tmp_path: Path) -> None:
     state = await graph.ainvoke({"dataset_path": str(tmp_path)})
 
     assert (state["total"], state["passed"]) == (0, 0)
-    assert store.report(state["run_tag"])["summary"]["total"] == 0
+    assert (await store.report(state["run_tag"]))["summary"]["total"] == 0
     assert model.total == 0

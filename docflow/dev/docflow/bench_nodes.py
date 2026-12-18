@@ -148,10 +148,10 @@ class Steps:
         self.store = InMemoryDocStore()
         self.prompt = default_prompt("summarize")
 
-    def _texts(self, ctx: dict[str, Any], key: str) -> list[Item]:
+    async def _texts(self, ctx: dict[str, Any], key: str) -> list[Item]:
         if self.in_state:
             return [Item(**row) for row in ctx[key]]
-        return self.store.redacted(ctx["cid"]) if key == "redacted" else self.store.items(ctx["cid"])
+        return await self.store.redacted(ctx["cid"]) if key == "redacted" else await self.store.items(ctx["cid"])
 
     async def load(self, ctx: dict[str, Any]) -> None:
         col = self.c.loader.load(ctx["source"])
@@ -159,79 +159,79 @@ class Steps:
         if self.in_state:
             ctx["items"] = [_row(i) for i in col.items]
         else:
-            self.store.put_collection(col)
+            await self.store.put_collection(col)
 
     async def redact(self, ctx: dict[str, Any]) -> None:
         assert self.c.redactor is not None
-        done = [self.c.redactor.redact(i) for i in self._texts(ctx, "items")]
+        done = [self.c.redactor.redact(i) for i in await self._texts(ctx, "items")]
         if self.in_state:
             ctx["redacted"] = [_row(i) for i in done]
         else:
-            self.store.put_redacted(ctx["cid"], done)
+            await self.store.put_redacted(ctx["cid"], done)
 
     async def group(self, ctx: dict[str, Any]) -> None:
-        ctx["groups"] = [list(g.item_ids) for g in self.c.grouper.group(self._texts(ctx, "redacted"))]
+        ctx["groups"] = [list(g.item_ids) for g in self.c.grouper.group(await self._texts(ctx, "redacted"))]
 
     async def select_examples(self, ctx: dict[str, Any]) -> None:
         ctx["examples"] = []
 
     async def summarize(self, ctx: dict[str, Any]) -> None:
-        by_id = {i.id: i for i in self._texts(ctx, "redacted")}
+        by_id = {i.id: i for i in await self._texts(ctx, "redacted")}
         outs = await asyncio.gather(*(
             self.c.summarizer.run(Group(id=f"g{n}", item_ids=tuple(ids)), [by_id[i] for i in ids], self.prompt, [])
             for n, ids in enumerate(ctx["groups"])))
-        self._put(ctx, "summaries", [o.text for o in outs])
+        await self._put(ctx, "summaries", [o.text for o in outs])
 
     async def combine(self, ctx: dict[str, Any]) -> None:
-        texts = self._get(ctx, "summaries")
+        texts = await self._get(ctx, "summaries")
         out = await self.c.combiner.run([Output(id=str(n), collection_id=ctx["cid"], level=Level.GROUP, text=t)
                                          for n, t in enumerate(texts)], self.c.combine_budget)
-        self._put(ctx, "combined", out.text)
+        await self._put(ctx, "combined", out.text)
 
     async def extract(self, ctx: dict[str, Any]) -> None:
-        sources = {i.id: i.text for i in self._texts(ctx, "redacted")}
-        got = await self.c.extractor.run(self._get(ctx, "combined"), self.c.schema, sources)
-        self._put(ctx, "final", {"text": self._get(ctx, "combined"), "fields": dict(got.fields)})
+        sources = {i.id: i.text for i in await self._texts(ctx, "redacted")}
+        got = await self.c.extractor.run(await self._get(ctx, "combined"), self.c.schema, sources)
+        await self._put(ctx, "final", {"text": await self._get(ctx, "combined"), "fields": dict(got.fields)})
 
     async def rule_check(self, ctx: dict[str, Any]) -> None:
         ctx["checks"] = []
 
     async def judge(self, ctx: dict[str, Any]) -> None:
         assert self.c.judge is not None
-        final = self._get(ctx, "final")
+        final = await self._get(ctx, "final")
         out = Output(id="f", collection_id=ctx["cid"], level=Level.FINAL, text=final["text"], fields=final["fields"])
-        source = items_text(self._texts(ctx, "redacted"))[:self.c.judge_source_budget]
+        source = items_text(await self._texts(ctx, "redacted"))[:self.c.judge_source_budget]
         results = await self.c.judge.judge(out, source, self.c.rubric)
         ctx["checks"] = [{"check_id": r.check_id, "passed": r.passed, "blocking": r.blocking} for r in results]
 
     async def aggregate(self, ctx: dict[str, Any]) -> None:
         results = [CheckResult(**r) for r in ctx["checks"]]
-        results.append(CheckResult(check_id=OUTPUT_CHECK, passed=bool(self._get(ctx, "final")["text"])))
+        results.append(CheckResult(check_id=OUTPUT_CHECK, passed=bool((await self._get(ctx, "final"))["text"])))
         verdict = self.c.resolved_aggregator().decide(results, ctx["round"])
         ctx.update(verdict=verdict.value, score=review_score(results))
 
     async def revise(self, ctx: dict[str, Any]) -> None:
         if ctx["verdict"] != Verdict.REVISE.value or self.c.reviser is None:
             return
-        final = self._get(ctx, "final")
+        final = await self._get(ctx, "final")
         out = Output(id="f", collection_id=ctx["cid"], level=Level.FINAL, text=final["text"], fields=final["fields"])
         new = await self.c.reviser.run(out, [CheckResult(**r) for r in ctx["checks"] if not r["passed"]])
-        self._put(ctx, "final", {"text": new.text, "fields": dict(new.fields)})
+        await self._put(ctx, "final", {"text": new.text, "fields": dict(new.fields)})
         ctx["round"] += 1
 
     def all(self) -> list[Step]:
         return [self.load, self.redact, self.group, self.select_examples, self.summarize, self.combine,
                 self.extract, self.rule_check, self.judge, self.aggregate, self.revise]
 
-    def _put(self, ctx: dict[str, Any], key: str, value: Any) -> None:
+    async def _put(self, ctx: dict[str, Any], key: str, value: Any) -> None:
         if self.in_state:
             ctx[key] = value
         else:
-            self.store.put_step((ctx["chash"], key, ""), value)
+            await self.store.put_step((ctx["chash"], key, ""), value)
             ctx[key] = f"{ctx['cid']}:{key}"
 
-    def _get(self, ctx: dict[str, Any], key: str) -> Any:
-        return ctx[key] if self.in_state else self.store.step((ctx["chash"], key, ""))
+    async def _get(self, ctx: dict[str, Any], key: str) -> Any:
+        return ctx[key] if self.in_state else await self.store.step((ctx["chash"], key, ""))
 
 
 def _row(item: Item) -> dict[str, Any]:

@@ -18,7 +18,7 @@ async def test_redaction_failure_stops_collection_without_model_calls(redactor: 
 
     assert model.total == 0
     assert state["status"] == "fail"
-    result = store.result("m1")
+    result = await store.result("m1")
     assert result is not None and result.verdict is Verdict.FAIL and result.output_id is None
     assert "遮蔽失敗" in result.error
     assert "第 1 項待辦" not in result.error      # 例外訊息帶的原文不進紀錄
@@ -30,11 +30,11 @@ def test_building_without_redactor_is_refused() -> None:
         build_inner_graph(config, InMemoryDocStore())
 
 
-def test_store_never_falls_back_to_original() -> None:
+async def test_store_never_falls_back_to_original() -> None:
     store = InMemoryDocStore()
-    store.put_collection(meeting_collection("m1", 3))
+    await store.put_collection(meeting_collection("m1", 3))
     with pytest.raises(NotRedactedError):
-        store.redacted("m1")
+        await store.redacted("m1")
 
 
 async def test_model_only_sees_redacted_text() -> None:
@@ -71,7 +71,7 @@ async def test_examples_are_redacted_before_reaching_the_model() -> None:
 
     assert any("別的會議" in text for text in seen)          # 範例確實送了
     assert not any("5550" in text for text in seen)
-    assert "5550" not in store.examples("m1")[0].source
+    assert "5550" not in (await store.examples("m1"))[0].source
 
 
 class FailsOnExamples:
@@ -91,7 +91,7 @@ async def test_example_redaction_failure_fails_collection_without_model_calls() 
     state = await build_inner_graph(config, store).ainvoke({"source": "m1"})
 
     assert state["status"] == "fail"
-    result = store.result("m1")
+    result = await store.result("m1")
     assert result is not None and result.verdict is Verdict.FAIL
     assert result.error == "範例遮蔽失敗：RuntimeError"
     assert model.total == 0

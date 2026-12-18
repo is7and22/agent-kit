@@ -27,7 +27,7 @@ async def _selected(selector: object, *, eval_mode: bool, k: int = 2) -> Sequenc
     config = make_config({"m1": meeting_collection("m1")}, FakeModel(), example_selector=selector,
                          examples_k=k, eval_mode=eval_mode)
     state = await build_inner_graph(config, store).ainvoke({"source": "m1"})
-    assert [e.id for e in store.examples("m1")] == state["example_ids"]
+    assert [e.id for e in await store.examples("m1")] == state["example_ids"]
     return state["example_ids"]
 
 
