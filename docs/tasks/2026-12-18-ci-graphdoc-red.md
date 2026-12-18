@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-ci-red
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-18T09:48:29
+closed_at: 2026-12-18T09:53:32
+closed_sha: c6342a5
 ---
 # CI 修紅：graphdoc 測試在 GitHub Actions 被彩色 log 行打紅
 
@@ -67,3 +69,4 @@ authorized: 「要，派單修 CI 紅的測試」（2026-12-18，使用者對協
 - 09:50 backend-ak-ci-red：上色重現 `FORCE_COLOR=1 uv run --python 3.11 pytest graphdoc/tests/test_graphdoc_groups.py -k missing_group`：改前 1 failed（errors[0] 是 `\x1b[32m2026-… | \x1b[1mINFO …[IntentRouter] compiled`，同 CI），改後 1 passed（3.11、3.14 皆是）
 - 09:50 backend-ak-ci-red：全測 3.11、3.14 各 1018 passed, 64 skipped（一般與 FORCE_COLOR=1 皆綠）；`pre-commit run --all-files` 綠。風險低，不開 diff 審查
 - 09:53 backend-ak-ci-red：push 後 main CI run 50204578907（b0492f4）綠：test 3.11、3.14、pre-commit 皆 success；這次沒有 docflow 同時併入
+- 09:53 session-window：結案 backend-ak-ci-red @ c6342a5
