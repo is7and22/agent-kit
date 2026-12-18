@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-graphdoc-layers
+dispatched_at: 2026-12-18T22:20:53
 ---
 # graphdoc 分層表達流程：脈絡、階段、節點（模型或規則）
 
@@ -55,3 +57,4 @@ graphdoc 的產出改成由粗到細：先一句話與脈絡圖，再階段圖�
 2. 節點用了登記提示詞的 `kind` 是模型，宣告寫規則時列出衝突。會紅：只讀宣告
 3. markdown 段落順序如資訊與規則第 5 條；既有段落內容與改前逐字相同（快照測試）
 4. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；併 main 並 push，傳 [完成] 後停
+- 22:20 session-window：派出 backend-ak-graphdoc-layers
