@@ -16,10 +16,11 @@ jobs:
       matrix:
         python: ["3.11", "3.14"]
     # 要 Postgres 的測試（checkpointer、對話紀錄）讀 AGENT_KIT_TEST_PG_URL；沒有它這些測試會被跳過，
-    # 對話紀錄的「只增不改」與「每一輪結束寫一筆」就沒有人驗
+    # 對話紀錄的「只增不改」與「每一輪結束寫一筆」、ingest 的「換切塊中途失敗整組不變」就沒有人驗
     services:
       postgres:
-        image: postgres:17-alpine
+        # dev-ingest 的測試要 pgvector 擴充
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_PASSWORD: ci-only-password
         ports:

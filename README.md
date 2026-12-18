@@ -6,7 +6,7 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 
 ## 收什麼
 
-整個 repo 一個版本號，底下是十個子套件，import 前綴都是 `dev`（命名空間套件）：
+整個 repo 一個版本號，底下是十一個子套件，import 前綴都是 `dev`（命名空間套件）：
 
 | 子套件 | import | 內容 |
 |---|---|---|
@@ -14,6 +14,7 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 | `contracts/` | `dev.contracts` | 節點與工具的宣告詞彙 |
 | `docflow/` | `dev.docflow` | 一批文件產出摘要、結構化欄位與審稿結果的通用工作流：資料模型、12 個可替換部分、組內層圖與實驗外層圖的建構器、儲存層 port、拆節點的實測腳本；業務只寫設定。實測要選用安裝 `[bench]` |
 | `eval/` | `dev.eval` | 評估機制；Langfuse 同步是選用安裝 `[langfuse]` |
+| `ingest/` | `dev.ingest` | 知識庫建向量：讀檔介面與 Docling 實作、中文後處理、讀檔服務與 client、切段與品質檢查、向量沿用、整組換切塊與刪除同步、檢索、未命中題追查報告（`dev-ingest-trace`）；Docling、Postgres、讀檔服務各是選用安裝 |
 | `manifest/` | `dev.manifest` | agent 宣告（manifest）：格式規範、隨套件發布的 JSON Schema、從已編譯圖＋標籤檔產生、版本雜湊、依版本存檔與 `GET /agent/{id}/manifest` 端點 |
 | `graphdoc/` | `dev.graphdoc` | 由宣告產生 agent 說明文件的命令列工具，`--check` 比對文件與程式有沒有分岔 |
 | `prompts/` | `dev.prompts` | 提示詞成檔、指紋、trace metadata、鎖檔，與推主幹前檢查的命令列 `dev-prompts`（含給項目用的 pre-push hook） |
@@ -91,7 +92,7 @@ dependencies = [
 ]
 ```
 
-子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-manifest`、`dev-prompts`、`dev-record`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-manifest`、`dev-prompts`；`dev-docflow` → `dev-contracts`、`dev-eval`、`dev-prompts`（`[bench]` 另加 `dev-infra`）；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-manifest`、`dev-prompts`、`dev-record`、`dev-trace` 不依賴其他子套件。
+子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-manifest`、`dev-prompts`、`dev-record`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-manifest`、`dev-prompts`；`dev-docflow` → `dev-contracts`、`dev-eval`、`dev-prompts`（`[bench]` 另加 `dev-infra`）；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-ingest`、`dev-manifest`、`dev-prompts`、`dev-record`、`dev-trace` 不依賴其他子套件。
 
 連不到 GitHub 的環境先在能連的地方打成 wheel 帶進去。
 
@@ -103,7 +104,7 @@ dependencies = [
 
 ## 開發
 
-uv workspace，九個子套件各自是一個發行套件。要 Postgres 的測試讀 `AGENT_KIT_TEST_PG_URL`（可建資料庫的帳號），沒設就跳過；CI 起一個 Postgres 跑它們。
+uv workspace，十一個子套件各自是一個發行套件。要 Postgres 的測試讀 `AGENT_KIT_TEST_PG_URL`（可建資料庫的帳號；`dev-ingest` 的測試另要 pgvector 擴充），沒設就跳過；CI 起一個帶 pgvector 的 Postgres 跑它們。
 
 ```sh
 uv sync
@@ -131,6 +132,10 @@ pre-commit run --all-files
 改了提示詞要推主幹時二選一：`dev-prompts eval <名稱>` 跑評估，或 `dev-prompts accept <名稱>` 直接更新成新版（記為「未評估」）。直接更新由人決定：執行 session 在 `DEV_PROMPTS_ACCEPT=deny` 下跑，要帶 `--approved-by` 才放行。細節見 `prompts/README.md`。
 
 ## 相容性變更
+
+### 下一版：新增 `dev-ingest`
+
+只新增子套件，既有子套件的公開介面不變。見 `ingest/README.md`。
 
 ### 下一版：依據帶版本、管理端單筆標「此後已改過」
 

@@ -7,6 +7,7 @@ root_packages =
     dev.eval
     dev.graphdoc
     dev.infra
+    dev.ingest
     dev.manifest
     dev.prompts
     dev.record
@@ -24,6 +25,7 @@ source_modules =
     dev.eval
     dev.graphdoc
     dev.infra
+    dev.ingest
     dev.manifest
     dev.prompts
     dev.record
@@ -147,6 +149,62 @@ source_modules =
 forbidden_modules =
     dev.docflow
 
+# 讀檔、切段、向量入庫與檢索：單子允許往 contracts、eval、infra 依賴，目前一個都沒用；
+# 其他子套件都不依賴它
+[importlinter:contract:ingest-deps]
+name = dev.ingest 只可依賴 dev.contracts、dev.eval、dev.infra
+type = forbidden
+source_modules =
+    dev.ingest
+forbidden_modules =
+    dev.chat
+    dev.docflow
+    dev.graphdoc
+    dev.manifest
+    dev.prompts
+    dev.record
+    dev.trace
+
+[importlinter:contract:nobody-imports-ingest]
+name = 其他子套件不依賴 dev.ingest
+type = forbidden
+source_modules =
+    dev.chat
+    dev.contracts
+    dev.docflow
+    dev.eval
+    dev.graphdoc
+    dev.infra
+    dev.manifest
+    dev.prompts
+    dev.record
+    dev.trace
+forbidden_modules =
+    dev.ingest
+
+# 讀檔服務的依賴（Docling、Starlette）只在各自的模組：基本安裝 import dev.ingest 不會帶進它們
+[importlinter:contract:ingest-heavy-deps-isolated]
+name = dev.ingest 只有 docling_reader、service、postgres 可以 import 選用安裝的套件
+type = forbidden
+source_modules =
+    dev.ingest.chunker
+    dev.ingest.embed
+    dev.ingest.http_reader
+    dev.ingest.indexer
+    dev.ingest.model
+    dev.ingest.postprocess
+    dev.ingest.reader
+    dev.ingest.retriever
+    dev.ingest.store
+    dev.ingest.trace
+forbidden_modules =
+    docling
+    docling_core
+    starlette
+    psycopg
+    psycopg_pool
+    torch
+
 # trace 摘要是唯讀的開發工具：只查 OpenObserve 的 HTTP API，不依賴任何子套件
 # （graphdoc 的標籤檔只讀格式，不 import graphdoc，免得帶進 langgraph）
 [importlinter:contract:trace-is-leaf]
@@ -177,6 +235,7 @@ source_modules =
     dev.infra
     dev.manifest
     dev.eval
+    dev.ingest
     dev.prompts
     dev.record
     dev.trace

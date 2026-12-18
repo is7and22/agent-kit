@@ -1,0 +1,42 @@
+# syntax=docker/dockerfile:1.7
+# 讀檔服務的部署範例：建映像時預載模型，執行時離線（HF_HUB_OFFLINE=1），不連外。
+# 版本換成要用的 tag；主機位址、帳號一律由部署環境給，不寫在這裡。
+FROM python:3.12-slim
+
+ARG AGENT_KIT_TAG=v0.0.0
+ENV PIP_NO_CACHE_DIR=1 \
+    DOCLING_ARTIFACTS_PATH=/models/docling
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 git \
+ && rm -rf /var/lib/apt/lists/*
+
+# CPU 版 torch 比預設的小很多；有 GPU 的節點拿掉 --index-url 那行
+RUN pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision \
+ && pip install \
+      "dev-ingest[docling,service] @ git+https://github.com/is7and22/agent-kit@${AGENT_KIT_TAG}#subdirectory=ingest" \
+      "uvicorn>=0.30"
+
+# 預載版面、表格、RapidOCR 模型；之後不再下載
+RUN docling-tools models download layout tableformer rapidocr -o "${DOCLING_ARTIFACTS_PATH}"
+
+COPY <<'PY' /app/reader_app.py
+import os
+
+from dev.ingest import DEFAULT_POST
+from dev.ingest.docling_reader import DoclingReader
+from dev.ingest.service import create_app
+
+app = create_app(
+    DoclingReader(artifacts_path=os.environ["DOCLING_ARTIFACTS_PATH"]),
+    DEFAULT_POST,
+    max_bytes=int(os.environ.get("READER_MAX_BYTES", 50 * 1024 * 1024)),
+    timeout_s=float(os.environ.get("READER_TIMEOUT_S", 300)),
+)
+PY
+
+ENV HF_HUB_OFFLINE=1
+WORKDIR /app
+EXPOSE 8080
+# 一個 worker：DoclingReader 在行程內串行轉換，要更多吞吐量就多開幾個容器
+CMD ["uvicorn", "reader_app:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]

@@ -1,0 +1,10 @@
+{"id": "read-1", "question": "借閱證遺失要怎麼補發？", "gold": [{"entry_id": "rules", "evidence": "借閱證遺失應於三日內向管理小組申請補發"}]}
+{"id": "read-2", "question": "館內可以喝水嗎？", "gold": [{"entry_id": "rules", "evidence": "飲水須使用有蓋容器。"}]}
+{"id": "chunk-1", "question": "逾期多久會收到書面通知？", "gold": [{"entry_id": "rules", "evidence": "停權天數與逾期天數相同。逾期超過三十天者由管理小組以書面通知"}]}
+{"id": "chunk-2", "question": "書面通知後多久算遺失？", "gold": [{"entry_id": "rules", "evidence": "於公告欄張貼提醒。通知後十日內仍未歸還者依遺失處理"}]}
+{"id": "retrieve-1", "question": "討論室開放時間是幾點？", "gold": [{"entry_id": "rules", "evidence": "研討空間採線上登記"}]}
+{"id": "retrieve-2", "question": "討論室使用時間與登記方式？", "gold": [{"entry_id": "rules", "evidence": "每次最多使用兩小時"}]}
+{"id": "hit-1", "question": "本室每日上午幾點開放？", "gold": [{"entry_id": "rules", "evidence": "本室每日上午九點開放"}]}
+{"id": "hit-2", "question": "本室晚上九點關閉，週一休館嗎？", "gold": [{"entry_id": "rules", "evidence": "晚上九點關閉，週一休館。"}]}
+{"id": "hit-3", "question": "討論室假日開放時間調整嗎？", "gold": [{"entry_id": "notice-b"}]}
+{"id": "none-1", "question": "停車場收費多少？", "gold": [], "expect_none": true}

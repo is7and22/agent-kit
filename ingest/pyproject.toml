@@ -1,0 +1,27 @@
+[project]
+name = "dev-ingest"
+version = "0.1.0"
+description = "檔案讀成結構化文字、切段、向量入庫、刪除同步、檢索，與未命中題追查報告"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+# 基本安裝不帶 torch：資料模型、後處理、切段、入庫流程、記憶體實作、讀檔服務的 client
+dependencies = ["httpx>=0.27"]
+
+[project.optional-dependencies]
+# Docling 讀檔（約 1.2 GB，含 torch 與 RapidOCR）；只裝在讀檔服務那個行程
+docling = ["docling[rapidocr]>=2.159"]
+postgres = ["psycopg[binary]>=3.1.0", "psycopg-pool>=3.2.0"]
+# 讀檔服務的 ASGI app
+service = ["starlette>=0.40", "python-multipart>=0.0.9"]
+
+[project.scripts]
+dev-ingest-trace = "dev.ingest.trace:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# PEP 420 命名空間套件：dev/ 沒有 __init__.py，hatchling 的自動偵測找不到，要明確指定
+only-include = ["dev"]
