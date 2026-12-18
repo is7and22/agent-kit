@@ -62,3 +62,6 @@ LangGraph 每一步都把整個 state 寫進 checkpoint。會隨輸入量成長�
 
 ## 進度
 - 09:38 session-window：派出 backend-ak-cp-size
+- 09:40 backend-ak-cp-size：開工。暫定：python-expert skill 在本機 Skill 清單找不到，照項目既有寫法與 CI 檢查（pytest、mypy、import-linter、pre-commit）
+- 09:44 backend-ak-cp-size：做完。`SizeWarningPostgresSaver`（`AsyncPostgresSaver` 子類別）在 `_dump_blobs`、`_dump_writes` 量 saver 產生的 bytes，checkpoint 表 JSONB 欄（內聯短值與 metadata）由連線池 `configure` 掛的 psycopg JSON dumps 量，都不另外序列化；`aput` 與 `aput_writes` 都量，超過 `warn_bytes` 記 warning（大小、門檻、thread_id、checkpoint_ns、node、最大通道）。`CHECKPOINT_WARN_BYTES` 進 `autoconfigure`，預設 262144，`0` 關閉。驗收 1–4 在 `infra/tests/test_infra_checkpointer_size.py`；反向檢查：拿掉 writes 量測 Send 測試轉紅，拿掉 JSONB 量測大 state 測試轉紅。改到既有 `test_infra_autoconfig.py` 一條斷言（checkpointer 參數多了 `warn_bytes`）。3.11、3.14 各 1082 passed，mypy、import-linter、pre-commit 綠。中途協調裝好 python-expert，已照 do-confirm 把公開建構子的 `conn: Any` 收窄
+- 09:44 backend-ak-cp-size：diff 審查：風險低，不開

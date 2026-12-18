@@ -39,7 +39,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from loguru import logger
 
 from dev.contracts.submit import TaskSubmitter
-from dev.infra.checkpointer import open_postgres_checkpointer
+from dev.infra.checkpointer import DEFAULT_WARN_BYTES, open_postgres_checkpointer
 from dev.infra.llm_fake import FakeToolCallingModel
 from dev.infra.llm_spec import LlmProvider, LlmSpec, build_llm
 from dev.infra.log import configure_logging
@@ -383,12 +383,14 @@ def _read_checkpointer(r: _Reader) -> tuple[dict[str, Any], dict[str, str]]:
     schema = r.optional("CHECKPOINT_SCHEMA") or None
     setup = r.flag("CHECKPOINT_SETUP", True)
     max_size = r.number("CHECKPOINT_POOL_MAX_SIZE", 10, int)
-    values = {"conninfo": url, "schema": schema, "setup": setup, "max_size": max_size}
+    warn_bytes = r.number("CHECKPOINT_WARN_BYTES", DEFAULT_WARN_BYTES, int)
+    values = {"conninfo": url, "schema": schema, "setup": setup, "max_size": max_size, "warn_bytes": warn_bytes}
     shown = {
         "db_url": mask_conninfo(url),
         "schema": schema or "(連線預設)",
         "setup": "1" if setup else "0",
         "pool_max_size": str(max_size),
+        "warn_bytes": str(warn_bytes) if warn_bytes else "0（關閉）",
     }
     return values, shown
 
@@ -575,7 +577,13 @@ async def autoconfigure(
         if "checkpointer" in vals:
             cp = vals["checkpointer"]
             objects["checkpointer"] = await stack.enter_async_context(
-                open_postgres_checkpointer(cp["conninfo"], max_size=cp["max_size"], setup=cp["setup"], schema=cp["schema"])
+                open_postgres_checkpointer(
+                    cp["conninfo"],
+                    max_size=cp["max_size"],
+                    setup=cp["setup"],
+                    schema=cp["schema"],
+                    warn_bytes=cp["warn_bytes"],
+                )
             )
         logger.info("{}", settings.table())
         yield Infra(

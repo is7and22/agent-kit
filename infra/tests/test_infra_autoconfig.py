@@ -191,7 +191,24 @@ async def test_checkpointer_uses_open_postgres_checkpointer(monkeypatch: pytest.
     _set(monkeypatch, {"CHECKPOINT_DB_URL": FULL_ENV["CHECKPOINT_DB_URL"], "CHECKPOINT_SCHEMA": "agent_cp", "CHECKPOINT_SETUP": "0"})
     async with autoconfigure(disable={"llm", "mcp", "jwt", "log"}) as infra:
         assert infra.checkpointer is sentinel
-    assert calls == [(FULL_ENV["CHECKPOINT_DB_URL"], {"max_size": 10, "setup": False, "schema": "agent_cp"})]
+    assert calls == [(FULL_ENV["CHECKPOINT_DB_URL"], {"max_size": 10, "setup": False, "schema": "agent_cp", "warn_bytes": 256 * 1024})]
+
+
+async def test_checkpointer_warn_bytes_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, Any]] = []
+
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def fake_open(conninfo: str, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        yield object()
+
+    monkeypatch.setattr(ac, "open_postgres_checkpointer", fake_open)
+    _set(monkeypatch, {"CHECKPOINT_DB_URL": FULL_ENV["CHECKPOINT_DB_URL"], "CHECKPOINT_WARN_BYTES": "0"})
+    async with autoconfigure(disable={"llm", "mcp", "jwt", "log"}):
+        pass
+    assert calls[0]["warn_bytes"] == 0
 
 
 def test_fake_model_calls_first_bound_tool() -> None:

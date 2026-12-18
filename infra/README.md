@@ -9,7 +9,7 @@ agent 端接外部資源的轉接：JWT 驗證、Postgres checkpointer、LLM 建
 | 模組 | 呼叫端給 | 得到 |
 |---|---|---|
 | `dev.infra.security` | 密鑰、租戶與使用者的 claim 名稱 | `JwtVerifier.verify_bearer`，可直接當 `build_copilot_router(verify_token=...)` |
-| `dev.infra.checkpointer` | 連線字串、選用的 `schema` | `open_postgres_checkpointer()`：有連線池與探活的 `AsyncPostgresSaver` |
+| `dev.infra.checkpointer` | 連線字串、選用的 `schema`、`warn_bytes` | `open_postgres_checkpointer()`：有連線池與探活、寫入過大會記 warning 的 `AsyncPostgresSaver`（`SizeWarningPostgresSaver`） |
 | `dev.infra.llm_spec` | `LlmSpec`（provider、模型、金鑰） | `build_llm()`：純函式，每次造新的 |
 | `dev.infra.llm_factory` | 各角色的 `LlmSpec`、閘道位址 | `LlmRoles`（依角色快取）、`via_gateway()` |
 | `dev.infra.llm_fake` | 無 | `FakeToolCallingModel`：不碰網路，回呼叫第一個綁定工具的 tool call |
@@ -22,6 +22,22 @@ agent 端接外部資源的轉接：JWT 驗證、Postgres checkpointer、LLM 建
 | `dev.infra.log` | logger 名稱、等級 | `configure_logging()`：服務 logger 設等級，loguru 轉進 `<名稱>.kit` |
 
 checkpoint 表要放在獨立 schema 時傳 `open_postgres_checkpointer(url, schema="agent_cp")`：會先建 schema（`setup=False` 時不建），連線池每條連線的 search_path 指向它。名稱只收 `[a-z_][a-z0-9_]*`；連線字串已在 `options` 設 search_path 又給 `schema` 會 `ValueError`。
+
+### checkpoint 寫入大小警告
+
+LangGraph 每一步都把整個 state 寫進 checkpoint。批次項目全文、檢索回來的原文段落、工具回傳的大筆資料這類會隨輸入成長或單筆很大的資料放進 state，不會有任何錯誤，只會讓 checkpoint 表越長越大、每一步越來越慢。所以 checkpointer 量每次寫入的位元組數，超過門檻記一筆 warning：
+
+```
+[Checkpointer] 單次寫入 300589 bytes 超過門檻 262144 bytes（checkpoint，thread_id=t-1，checkpoint_ns=''，node=-，最大：(checkpoint 內聯)=300589）；大資料放儲存層，state 只放 id
+```
+
+- 量兩種寫入：`checkpoint` 是每一步的 checkpoint（`aput`），`writes` 是各任務的寫入（`aput_writes`，含 `Send` 展開的平行分支，`node` 是寫入的節點，取不到時是 `-`）。「最大」列出佔最多的通道；`(checkpoint 內聯)` 是 checkpoint 表 JSONB 欄裡的短值（字串、數字）與 metadata
+- 量的是實際送進資料庫的序列化結果，不另外再序列化一次；中文一字算三個位元組
+- 只記 log，不擋寫入、不截斷 state；量測本身出錯會吞掉記 debug，寫入照常
+- 門檻：`open_postgres_checkpointer(url, warn_bytes=...)`，或 `autoconfigure()` 的 `CHECKPOINT_WARN_BYTES`。預設 256 KiB（`262144`），`0` 關閉
+- 自己用 `SizeWarningPostgresSaver(conn)` 建、不經 `open_postgres_checkpointer` 時，JSONB 欄量不到，只量 blob 與 writes
+
+看到這筆警告：把大資料寫進儲存層（資料庫、物件儲存），state 只放它的 id，節點要用時再用 id 讀；`Send` 給分支的也只帶 id。不要靠調高門檻讓警告消失。
 
 `McpProtocolClient` 的 trace context 經 `params._meta` 帶到 server：行程有 OpenTelemetry 的當前 span 時 `mcp` SDK 自己寫 traceparent；沒有 OpenTelemetry 的呼叫端傳 `trace_meta=lambda: {"traceparent": ...}`。
 
@@ -106,6 +122,7 @@ Google GenAI 是選用安裝：`dev-infra[google]`。MCP 協定客戶端也是�
 | | `CHECKPOINT_SCHEMA` | | 不設（連線的 search_path） |
 | | `CHECKPOINT_SETUP` | | `1`（建表與 schema；`0` 由 migration 負責） |
 | | `CHECKPOINT_POOL_MAX_SIZE` | | `10` |
+| | `CHECKPOINT_WARN_BYTES` | | `262144`（256 KiB）；單次寫入超過就記 warning，`0` 關閉 |
 | JWT | `JWT_SECRET` | 是 | |
 | | `JWT_TENANT_CLAIMS` | | `tenant_id`（逗號分隔，依序取第一個有值的） |
 | | `JWT_USER_CLAIMS` | | `sub` |
