@@ -60,17 +60,22 @@ chat 那側的接法見 `chat/README.md`。
 - `clarify`（jsonb，可空）：這一輪的追問 `{"asked", "candidates"}`。沒有追問是 `NULL`
 - 形狀在交出時（`dev.chat.record_part.submit_record_part`）就驗過，本套件照存，不判斷內容
 
+### 自訂明細
+
+- `detail`（jsonb，可空）：agent 自己的結構化結果，一個 JSON object，格式由 agent 自訂，本套件照存、不解讀。沒交是 `NULL`（交了空的 object 是 `{}`）
+
 ### 舊表升級
 
-`entry`、`timing`、`answers.version`、`answers.interrupt_ids`、`answers.decision`、`answers.evidence`、`answers.clarify` 與 `access_log.answer_id` 是後來加的欄位，`manifest_versions` 是後來加的表（`CREATE TABLE IF NOT EXISTS`，建好就掛上同樣的觸發器）。`setup()` 先查缺哪些欄位才 `ALTER TABLE` 補上（`ALTER` 會拿 ACCESS EXCLUSIVE 鎖，欄位都在時就不跑，啟動時不會卡住讀寫），重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。
+`entry`、`timing`、`answers.version`、`answers.interrupt_ids`、`answers.decision`、`answers.evidence`、`answers.clarify`、`answers.detail` 與 `access_log.answer_id` 是後來加的欄位，`manifest_versions` 是後來加的表（`CREATE TABLE IF NOT EXISTS`，建好就掛上同樣的觸發器）。`setup()` 先查缺哪些欄位才 `ALTER TABLE` 補上（`ALTER` 會拿 ACCESS EXCLUSIVE 鎖，欄位都在時就不跑，啟動時不會卡住讀寫），重跑不出錯；加欄位不觸發只增不改的觸發器，舊列的新欄位是 `NULL`。
 
-- `setup=False` 的環境要由 migration 帳號跑一次 `setup()`（或照 `dev.record.postgres._ADDED_COLUMNS`、`_ADDED_INDEXES` 補），agent 的帳號沒有 `ALTER` 權限。這一版新加的兩欄（`<schema>` 換成實際的 schema）：
+- `setup=False` 的環境要由 migration 帳號跑一次 `setup()`（或照 `dev.record.postgres._ADDED_COLUMNS`、`_ADDED_INDEXES` 補），agent 的帳號沒有 `ALTER` 權限。後來加的 jsonb 欄（`<schema>` 換成實際的 schema）：
 
   ```sql
   ALTER TABLE <schema>.answers ADD COLUMN IF NOT EXISTS evidence jsonb;
   ALTER TABLE <schema>.answers ADD COLUMN IF NOT EXISTS clarify jsonb;
+  ALTER TABLE <schema>.answers ADD COLUMN IF NOT EXISTS detail jsonb;
   ```
-- 先升 kit、還沒補欄位時，`add_answer` 退回舊欄位照寫（不帶入口、耗時摘要、version、中斷 id 與決定、依據與追問），記 warning。缺欄位時先只拿掉最新的一批（依據與追問），已補好的照寫。沒有中斷 id、決定、依據、追問的回答不寫這幾欄，在只缺這幾欄的舊表上不會撞缺欄位；管理端的新查詢要等補完欄位才能用
+- 先升 kit、還沒補欄位時，`add_answer` 退回舊欄位照寫（不帶入口、耗時摘要、version、中斷 id 與決定、依據與追問、自訂明細），記 warning。缺欄位時先只拿掉最新的一批（自訂明細），已補好的照寫。沒有中斷 id、決定、依據、追問、自訂明細的回答不寫這幾欄，在只缺這幾欄的舊表上不會撞缺欄位；管理端的新查詢要等補完欄位才能用
 - 表已經很大時，`answers_by_agent` 第一次建會擋寫入；先由 migration 用 `CREATE INDEX CONCURRENTLY` 建好同名索引，`setup()` 就會略過
 
 ### 規則

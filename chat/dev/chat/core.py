@@ -45,7 +45,7 @@ agent 送 `{"event": "outcome", "data": {"id": "<結果種類>"}}` 宣告這一�
 
 ## agent 交的紀錄部分
 
-節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、回答、工具呼叫明細、角色、依據、追問、這一輪記不記。
+節點用 `dev.chat.record_part.submit_record_part` 交出要存的問題、回答、工具呼叫明細、角色、依據、追問、自訂明細、這一輪記不記。
 暫存在這裡開（三個入口同一條路），整輪跑完寫紀錄時合併，同一欄位以 agent 交的為準。
 """
 
@@ -76,6 +76,7 @@ from loguru import logger
 from pydantic_core import to_jsonable_python
 
 from dev.chat.agui import AguiTranslator, ResumeRejected, _guarded_resume, _pending_interrupts, _with_interrupt_ids
+from dev.chat.attachments import Attachment, provide_attachments
 from dev.chat.declare.flywheel_signal import collect_pending_signals
 from dev.chat.record import (
     ANSWER_RECORDED_EVENT,
@@ -178,6 +179,8 @@ class TurnInput:
     run_id: str
     common: Mapping[str, Any]
     message: str | None = None
+    # 使用者訊息帶的附檔，節點用 `dev.chat.attachments.current_attachments` 取；不進 `question`
+    attachments: tuple[Attachment, ...] = ()
     tool_results: list[dict[str, str]] | None = None
     resume: object = None
     answered: frozenset[str] = frozenset()
@@ -197,7 +200,7 @@ class TurnInput:
     def turn_kind(self) -> TurnKind:
         if self.resume is not None:
             return TurnKind.RESUME
-        if self.message:
+        if self.message or self.attachments:
             return TurnKind.MESSAGE
         if self.tool_results:
             return TurnKind.TOOL_RESULTS
@@ -415,7 +418,8 @@ def _source(turn: TurnInput, agent: ChatAgent, kwargs: dict[str, Any]) -> AsyncI
         )
     if turn.tool_results:
         return agent.astream_events(message=None, tool_results=turn.tool_results, **kwargs)
-    return agent.astream_events(message=turn.message, **kwargs)
+    # 只傳檔、沒打字：給空字串而不是 None。None 是「沒有新訊息」，停在中斷時只會重送卡片
+    return agent.astream_events(message=(turn.message or "") if turn.attachments else turn.message, **kwargs)
 
 
 def run_turn(turn: TurnInput) -> AsyncIterator[BaseEvent]:
@@ -512,7 +516,11 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
                 event = event.model_copy(update={"metadata": meta})
             yield event
 
-    with collect_pending_signals() as pending, collect_record_part() as part:
+    with (
+        collect_pending_signals() as pending,
+        collect_record_part() as part,
+        provide_attachments(turn.attachments),
+    ):
         try:
             async for item in _source(turn, agent, kwargs):
                 name = item.get("event")

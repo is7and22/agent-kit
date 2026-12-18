@@ -336,6 +336,8 @@ def _detail_wire(a: Answer) -> dict[str, Any]:
         # agent 交的依據與追問（`submit_record_part`），原樣帶出；沒交或加欄位前的舊列是 null
         "evidence": list(a.evidence) if a.evidence is not None else None,
         "clarify": a.clarify,
+        # agent 自訂的明細，原樣帶出；沒交或加欄位前的舊列是 null
+        "detail": a.detail,
     }
 
 

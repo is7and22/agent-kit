@@ -75,6 +75,7 @@ from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from dev.chat.agui import namespaced_thread_id
+from dev.chat.attachments import current_attachments
 from dev.chat.confirm_gate import read_decision
 from dev.chat.declare.flywheel_signal import PendingSignal, collect_pending_signals
 from dev.chat.record_part import RecordPart, collect_record_part
@@ -340,6 +341,7 @@ async def write_turn(
                 decision=turn.decision.complete(turn.user_id, role) if turn.decision is not None else None,
                 evidence=part.evidence,
                 clarify=part.clarify,
+                detail=part.detail,
             )
         )
     except Exception:  # noqa: BLE001 — 紀錄寫不進去不能讓使用者這一輪失敗
@@ -406,7 +408,7 @@ class _RecordingAgent:
         return getattr(self._inner, name)
 
     def astream_events(self, message: str | None = None, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
-        if message:
+        if message or (message is not None and current_attachments()):
             kind = TurnKind.MESSAGE
         elif kwargs.get("tool_results"):
             kind = TurnKind.TOOL_RESULTS

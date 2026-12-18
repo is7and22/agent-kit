@@ -33,6 +33,7 @@ from ag_ui.core import BaseEvent, StepFinishedEvent, StepStartedEvent
 from loguru import logger
 
 from dev.chat.agui import namespaced_thread_id
+from dev.chat.attachments import Attachment
 from dev.chat.core import TurnInput, TurnRecording, TurnResult, collect_turn, run_turn
 
 if TYPE_CHECKING:
@@ -60,8 +61,13 @@ async def run_mcp_turn(
     send_progress: SendProgress | None = None,
     callbacks: Sequence[BaseCallbackHandler] = (),
     run_id: str | None = None,
+    attachments: Sequence[Attachment] = (),
 ) -> TurnResult:
-    """跑一輪並回最後結果。`identity` 至少要有 `tenant_id`、`user_id`（與對話端點同一套命名空間）。"""
+    """跑一輪並回最後結果。`identity` 至少要有 `tenant_id`、`user_id`（與對話端點同一套命名空間）。
+
+    `message` 是提問文字。工具收得到檔案時放 `attachments`，不要塞進 `message`；手上是 AG-UI 的
+    content 陣列時用 `dev.chat.attachments.split_user_content` 拆。
+    """
     tenant, user = identity.get("tenant_id"), identity.get("user_id")
     if not tenant or not user:
         raise ValueError("已驗身分缺 tenant_id 或 user_id，無法定出對話命名空間")
@@ -83,6 +89,7 @@ async def run_mcp_turn(
             "callbacks": list(callbacks),
         },
         message=message,
+        attachments=tuple(attachments),
         manifest=manifest,
         recording=recording,
         rich=True,

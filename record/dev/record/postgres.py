@@ -157,6 +157,7 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("answers", "decision", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS decision jsonb"),
     ("answers", "evidence", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS evidence jsonb"),
     ("answers", "clarify", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS clarify jsonb"),
+    ("answers", "detail", "ALTER TABLE {s}.answers ADD COLUMN IF NOT EXISTS detail jsonb"),
     (
         "access_log",
         "answer_id",
@@ -268,11 +269,19 @@ class PostgresRecordStore:
             params["evidence"] = Jsonb(list(new.evidence))
         if new.clarify is not None:
             params["clarify"] = Jsonb(new.clarify)
+        if new.detail is not None:
+            params["detail"] = Jsonb(new.detail)
         async with self._pool.connection() as conn:
             # `setup=False` 的部署先升了 kit、migration 還沒補欄位：一次拿掉一批後補的欄位重試，
             # 先只拿掉最新的一批，已經補好的照寫。紀錄不能因缺欄位斷掉
             columns = list(params)
-            for missing in (("evidence", "clarify"), ("interrupt_ids", "decision"), ("version",), ("entry", "timing")):
+            for missing in (
+                ("detail",),
+                ("evidence", "clarify"),
+                ("interrupt_ids", "decision"),
+                ("version",),
+                ("entry", "timing"),
+            ):
                 try:
                     cur = await conn.execute(self._insert_answer(columns), params)
                     break
@@ -693,6 +702,7 @@ def _answer(r: Mapping[str, Any]) -> Answer:
         decision=Decision.from_dict(r["decision"]) if r.get("decision") else None,
         evidence=tuple(r["evidence"]) if r.get("evidence") is not None else None,
         clarify=r.get("clarify"),
+        detail=r.get("detail"),
     )
 
 

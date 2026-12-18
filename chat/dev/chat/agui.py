@@ -62,6 +62,7 @@ from fastapi import APIRouter, HTTPException, Request
 from loguru import logger
 from sse_starlette.sse import EventSourceResponse
 
+from .attachments import Attachment, split_user_content
 from .history import ThreadHistoryReader
 
 if TYPE_CHECKING:
@@ -663,8 +664,13 @@ def build_copilot_router(
                 turn.tool_results = tool_results
             else:
                 # 沒有 user 訊息是合法的：那是由 agent 先開口
-                logger.info("[AGUI] run | thread={} | agent={}", thread_id, resolved_id)
-                turn.message = _last_user_message(body)
+                try:
+                    turn.message, turn.attachments = _last_user_message(body)
+                except ValueError as e:
+                    raise HTTPException(status_code=422, detail=str(e)) from e
+                logger.info(
+                    "[AGUI] run | thread={} | agent={} | attachments={}", thread_id, resolved_id, len(turn.attachments)
+                )
         return turn, identity, entry
 
     def _entry(request: Request, default: str) -> str:
@@ -887,10 +893,15 @@ def _tool_results_after_last_user(body: dict[str, Any]) -> list[dict[str, str]]:
     return out
 
 
-def _last_user_message(body: dict[str, Any]) -> str:
-    """這一輪要處理的使用者訊息：最後一則 user 訊息（歷史在 checkpointer 裡）。"""
+def _last_user_message(body: dict[str, Any]) -> tuple[str, tuple[Attachment, ...]]:
+    """這一輪要處理的使用者訊息：最後一則 user 訊息（歷史在 checkpointer 裡）的文字與附檔。
+
+    content 陣列的格式不對時丟 `ValueError`，見 `split_user_content`。
+    """
     for m in reversed(body.get("messages") or []):
         if m.get("role") == "user":
             content = m.get("content")
-            return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-    return ""
+            if isinstance(content, list):
+                return split_user_content(content)
+            return (content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)), ()
+    return "", ()

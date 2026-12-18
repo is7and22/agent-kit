@@ -638,6 +638,47 @@ async def test_setup_adds_evidence_columns_old_rows_null_and_append_only(scratch
                 await conn.execute(statement.format(s=SCHEMA))
 
 
+DETAIL = {"schema": "demo/1", "items": [{"id": "fake-1", "ok": True, "score": 0.5, "note": None}]}
+
+
+async def test_detail_round_trip(store: PostgresRecordStore) -> None:
+    """自訂明細原樣讀回，單筆與清單查詢都帶；沒交是 None，空 object 讀回空 object。"""
+    written = await store.add_answer(replace(_new(MEMBER_A), detail=DETAIL))
+    assert written.detail == DETAIL
+    assert (await store.get_answer(written.answer_id)) == written
+    plain = await store.add_answer(_new(MEMBER_A))
+    empty = await store.add_answer(replace(_new(MEMBER_A), detail={}))
+    listed = await store.answers_of(written.conversation_key)
+    assert {a.answer_id: a.detail for a in listed} == {
+        written.answer_id: DETAIL,
+        plain.answer_id: None,
+        empty.answer_id: {},
+    }
+
+
+async def test_setup_adds_detail_to_existing_table(scratch_db: str) -> None:
+    """上一版的表（補到 clarify）跑 setup 後可寫可讀，舊列是 None，而且寫入後不能改。"""
+    from psycopg import AsyncConnection, errors
+
+    await _create_old_tables(scratch_db)
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        await conn.execute(
+            f"ALTER TABLE {SCHEMA}.answers ADD COLUMN entry text, ADD COLUMN timing jsonb, ADD COLUMN version text,"
+            " ADD COLUMN interrupt_ids jsonb, ADD COLUMN decision jsonb, ADD COLUMN evidence jsonb, ADD COLUMN clarify jsonb"
+        )
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, setup=False, max_size=2) as store:
+        # 還沒補欄位：只少 detail，依據與追問照寫
+        old = await store.add_answer(replace(_new(MEMBER_A), evidence=EVIDENCE, clarify=CLARIFY, detail=DETAIL))
+        assert (old.evidence, old.clarify, old.detail) == (EVIDENCE, CLARIFY, None)
+    async with open_postgres_record_store(scratch_db, schema=SCHEMA, max_size=2) as store:
+        assert (await store.get_answer(old.answer_id)) == old
+        written = await store.add_answer(replace(_new(MEMBER_A), detail=DETAIL))
+        assert (await store.get_answer(written.answer_id)) == written and written.detail == DETAIL
+    async with await AsyncConnection.connect(scratch_db, autocommit=True) as conn:
+        with pytest.raises(errors.RaiseException, match="append-only"):
+            await conn.execute(f"UPDATE {SCHEMA}.answers SET detail = NULL")
+
+
 async def test_missing_only_evidence_columns_keeps_decision(scratch_db: str) -> None:
     """已補到 decision、還沒補依據與追問的舊表（setup=False）：只拿掉這兩欄，其餘照寫。"""
     from psycopg import AsyncConnection

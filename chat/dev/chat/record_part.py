@@ -34,13 +34,16 @@
 | `record=False` | 照常寫 |
 | `evidence` | 不寫（`NULL`） |
 | `clarify` | 不寫（`NULL`） |
+| `detail` | 不寫（`NULL`） |
 
 `evidence` 是這一輪回答依據的清單，每項 `{source, label, url?, excerpt?, version?, readAt?}`：`source`
 是 agent 自訂、可穩定比對的識別（例 `row:123`），`label` 給人看，`url`、`excerpt` 可選。`version` 是讀到
 的那一版 `{kind, value}`，`kind` 是 `commit`（40 字 hex 的 git sha）、`updated_at`（來源自己的更新時間，
 ISO 8601 帶時區）或 `content_hash`（`sha256:` 加 64 字 hex）；`readAt` 是讀到的時間（ISO 8601 帶時區）。
 兩者可選，照交的原樣存。有 git 的來源，`url` 由 agent 寫成指向那個 commit 的連結，核心不組。`clarify` 是這一輪在追問時
-的 `{asked, candidates}`（問了什麼、候選清單，候選可空），沒有追問就不交。
+的 `{asked, candidates}`（問了什麼、候選清單，候選可空），沒有追問就不交。`detail` 是 agent 自己的結構化
+結果，一個 JSON object：格式由 agent 自訂，kit 只驗存得進去，不解讀內容。交了不只一次時整份以最後一次
+為準，不逐鍵合併。
 
 ## 規則
 
@@ -96,6 +99,7 @@ class RecordPart:
     record: bool | None = None
     evidence: tuple[dict[str, Any], ...] | None = None
     clarify: dict[str, Any] | None = None
+    detail: dict[str, Any] | None = None
 
     def merged(self, later: RecordPart) -> RecordPart:
         """`later` 有交的欄位蓋過這一份；`evidence` 接在後面。"""
@@ -134,13 +138,14 @@ def submit_record_part(
     record: bool | None = None,
     evidence: Sequence[Mapping[str, Any]] | None = None,
     clarify: Mapping[str, Any] | None = None,
+    detail: Mapping[str, Any] | None = None,
 ) -> None:
     """交出這一輪紀錄裡 agent 那一部分。見模組 docstring。
 
     值不合法時丟 `TypeError`、`ValueError`（寫錯的是節點，要在開發時就紅）：`tool_calls` 每一筆
     要是可轉 JSON 的 dict，`role` 不得是空字串；`evidence` 每一項要有非空字串的 `source`、`label`
     （訊息指出第幾項），`version`、`readAt` 有交就要合格式，`clarify` 要有非空字串的 `asked`。兩者
-    都不收規定以外的鍵。
+    都不收規定以外的鍵。`detail` 要是可轉 JSON 的 dict，不驗裡面有哪些鍵。
     """
     if question is not None and not isinstance(question, str):
         raise TypeError(f"question 要是字串：{type(question).__name__}")
@@ -157,6 +162,7 @@ def submit_record_part(
         calls = tuple(_tool_call(c) for c in tool_calls)
     items = None if evidence is None else _evidence(evidence)
     asking = None if clarify is None else _clarify(clarify)
+    own = None if detail is None else _detail(detail)
     bucket = _BUCKET.get()
     if bucket is None:
         logger.debug("[record] 沒有接紀錄，agent 交的紀錄部分丟掉")
@@ -170,6 +176,7 @@ def submit_record_part(
             record=record,
             evidence=items,
             clarify=asking,
+            detail=own,
         )
     )
 
@@ -276,6 +283,24 @@ def _clarify(clarify: Mapping[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError) as e:
         raise TypeError(f"clarify 的 candidates 要能轉成 JSON：{e}") from e
     _no_nul(out, "clarify ")
+    return out
+
+
+def _detail(detail: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(detail, Mapping):
+        raise TypeError(f"detail 要是 dict：{type(detail).__name__}")
+    try:
+        # 內容沒有固定形狀，jsonb 不收的值（NaN、Infinity、落單的 surrogate）也要在這裡擋：
+        # 寫入時才失敗的話，丟的是整筆紀錄
+        text = json.dumps(dict(detail), allow_nan=False, ensure_ascii=False)
+        text.encode("utf-8")
+    except TypeError as e:
+        raise TypeError(f"detail 要能轉成 JSON：{e}") from e
+    except ValueError as e:
+        raise ValueError(f"detail 要能轉成 JSON：{e}") from e
+    # 來回一次順便深拷貝，節點交出後再改自己的 dict，紀錄不跟著變
+    out: dict[str, Any] = json.loads(text)
+    _no_nul(out, "detail ")
     return out
 
 

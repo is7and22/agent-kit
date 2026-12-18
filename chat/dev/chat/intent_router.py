@@ -45,6 +45,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StateSnapshot
 from loguru import logger
 
+from dev.chat.attachments import current_attachments
 from dev.chat.client_tools import answered_tool_call_ids, client_tool_names
 from dev.chat.confirm_gate import (
     CONFIRM_GATE_NODE,
@@ -938,7 +939,9 @@ class IntentRouter:
                 }
                 return
 
-        messages = [HumanMessage(content=message)] if message else []
+        # 只傳檔、沒打字也是使用者送出的一輪，不是 agent 主動開場（那會跳過分類、重跑開場白）
+        has_input = bool(message) or (message is not None and bool(current_attachments()))
+        messages = [HumanMessage(content=message or "")] if has_input else []
         # user_id／thread_id／tenant_id 除了進 configurable 也放進初始 state：節點函式
         # 只收得到 state（見 `ChatState`）。resume 不必重做，checkpointer 會帶著走。
         # `agent_initiated` 由入口層明說，不讓 router 從 messages 推。

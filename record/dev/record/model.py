@@ -299,6 +299,8 @@ class NewAnswer:
     evidence: tuple[dict[str, Any], ...] | None = None
     # 這一輪的追問 `{asked, candidates}`；沒有追問是 None
     clarify: dict[str, Any] | None = None
+    # agent 自訂的明細，一個 JSON object；格式由 agent 定，這裡照存不解讀。沒交是 None
+    detail: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -336,6 +338,7 @@ class Answer:
     decision: Decision | None = None
     evidence: tuple[dict[str, Any], ...] | None = None
     clarify: dict[str, Any] | None = None
+    detail: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

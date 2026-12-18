@@ -297,6 +297,33 @@ async def ask(question: str, thread: str, ctx: Context) -> str:
 
 `progress_from_context` 讀 `ctx.request_context.meta` 的 token：MCP Python SDK v2 的 meta 是 dict（鍵 `progress_token`），舊版是物件（屬性 `progressToken`），兩種都收。沒帶 token、或 Context 不在請求中，回 `(None, None)`，一則進度都不送。
 
+### 使用者訊息的附檔：`current_attachments`
+
+AG-UI 使用者訊息的 `content` 可以是字串，也可以是陣列。是陣列時，`text` 依序直接接起來當提問，`document` 收成附檔，節點自己取：
+
+```python
+from dev.chat.attachments import current_attachments
+
+async def read_file(state):
+    for a in current_attachments():      # 沒有附檔是空 tuple
+        if a.kind == "data":
+            text = await parse(base64.b64decode(a.value), a.mime_type, a.filename)
+```
+
+| 欄位 | 內容 |
+|---|---|
+| `kind`、`value` | `data`：base64 字串；`url`：網址；`file`：模型供應商發的檔案代號 |
+| `mime_type` | `source.mimeType`。`data` 一定有，其餘可能是 `None` |
+| `filename` | `metadata.filename`（協定沒有檔名欄位），沒有再看這一項上的 `filename`，都沒有是 `None` |
+| `provider` | `file` 才有：代號是哪一家發的，可能是 `None` |
+
+- 附檔不進提問、不進紀錄的 `question`、不進 graph state 與 checkpoint，也不會自動送進模型；要送由 agent 自己送
+- 三個入口同一個取法。`/run`、`/invoke` 從 body 拆；MCP 由工具傳 `run_mcp_turn(attachments=[Attachment(...)])`，沒傳是空的；直接呼叫 `run_turn` 的放 `TurnInput.attachments`。手上是 content 陣列時用 `split_user_content` 拆成文字與附檔
+- 只屬於帶它來的那一輪。續答、客戶端工具結果回來的那一輪拿到的是空的；`interrupt()` 續答時節點會從頭重跑，那時也取不到，所以中斷後還要用的東西先在前一個節點存進 state（存解析結果或檔案編號，不存 base64）
+- 只傳檔、沒打字時提問是空字串，仍算使用者送出的一輪（`turn_kind` 是 `message`，不走 `entry_flow`），訊息列會多一則空的 `HumanMessage`
+- 圖片、聲音、影片不支援：略過並記 warning；整則只有這些時回 422。`document` 缺 `source`、`value`，或 `data` 缺 `mimeType` 也回 422
+- 內容、檔名、mimeType、網址都是客戶端給的，不可信。kit 不解碼、不限大小、不下載；抓 `url` 之前由 agent 檢查能不能連
+
 ## 對話紀錄與訊號
 
 每一輪的回答、使用者回饋、系統訊號寫進 `dev-record`（表與查詢見 `record/README.md`）。`build_copilot_router` 的參數不變，接法是包 `get_agent`、多掛一條 router：
@@ -406,6 +433,7 @@ async def search(state):                    # 依據：這一輪回答根據了�
 | `record=False` | 照常寫 |
 | `evidence` | 不寫（`null`） |
 | `clarify` | 不寫（`null`） |
+| `detail` | 不寫（`null`） |
 
 - 可以分幾次、在不同節點交；同一欄位以最後一次為準，沒交的不動。合併時 agent 交的蓋過核心的，`tool_calls` 交了就整份取代
 - `evidence` 例外：每次交的接在前面交的後面，照交出順序。兩個節點各查一部分依據時兩部分都在
@@ -413,8 +441,21 @@ async def search(state):                    # 依據：這一輪回答根據了�
 - 以 interrupt 結束的一輪，回答欄只有 agent 知道（例：卡片上那句話）：在 `interrupt()` 前交 `answer`，進中斷那一筆。暫存一輪一個，續答那一輪交的只進續答那一筆
 - 交了 `record=False` 的那一輪一筆都不寫（失敗紀錄也不寫），也不記 error log
 - 交了 `question` 時原文不寫進紀錄的任何欄位，紀錄這邊的 log 本來就不帶問題
-- 值不合法（`question`、`answer` 不是字串，`tool_calls` 轉不成 JSON、`role` 空字串，`evidence` 某項缺 `source` 或 `label`、`version` 或 `readAt` 格式不對，`clarify` 缺 `asked`）當場丟 `TypeError`／`ValueError`，`evidence` 的錯誤訊息指出第幾項；沒接紀錄時交了不會出錯，直接丟掉
+- 值不合法（`question`、`answer` 不是字串，`tool_calls` 轉不成 JSON、`role` 空字串，`evidence` 某項缺 `source` 或 `label`、`version` 或 `readAt` 格式不對，`clarify` 缺 `asked`，`detail` 不是 dict 或轉不成 JSON）當場丟 `TypeError`／`ValueError`，`evidence` 的錯誤訊息指出第幾項；沒接紀錄時交了不會出錯，直接丟掉
 - 都不交時紀錄與以前相同
+
+#### 自訂明細：`detail`
+
+共用欄位放不下的結構化結果，用 `detail` 交，跟同一筆回答一起存、一起讀回（`Answer.detail`、管理端單筆的 `detail`）：
+
+```python
+submit_record_part(detail={"schema": "demo-result/1", "items": [{"id": "fake-1", "passed": True}]})
+```
+
+- 一個 JSON object。格式由 agent 自訂，kit 不驗有哪些鍵、不解讀內容；建議寫在 agent 自己的宣告或契約裡，並放一個格式版本，之後改格式時讀的一方才分得出舊紀錄
+- 交了不只一次時整份以最後一次為準，不逐鍵合併
+- 不是 dict、轉不成 JSON、含 NaN、Infinity 或 NUL 字元，當場丟 `TypeError`／`ValueError`：這些 Postgres 的 jsonb 不收，等到寫入才失敗會丟掉整筆紀錄
+- 寫入後不能改。不要放使用者附檔的內容，放檔案編號
 
 #### 依據與追問：一輪結果的共同形狀
 
@@ -522,7 +563,7 @@ app.include_router(
 | 路徑 | 做什麼 |
 |---|---|
 | `GET /agent/{id}/records` | 查詢參數 `entry`、`excludeEntry`、`outcome`（都可重複）、`since`、`until`（ISO 8601，要帶時區，沒帶回 422）、`cursor`、`limit`（1–200）。回 `{records: [{answerId, createdAt, tenantId, userId, role, entry, question, outcome, totalMs, traceId}], nextCursor}`，新的在前 |
-| `GET /agent/{id}/records/{answerId}` | 完整的一筆：上面那些加 `threadId`、`turnKind`、`answer`、`toolCalls`、`version`、`timing`、`traceLinks`、`interruptIds`、`decision`（`{userId, role, decidedAt, interruptId, action, edited?, reason?}`，續答才有）、`evidence`（每項多 `changedSince`）、`clarify`（agent 沒交或舊列是 `null`）。列表不帶這兩欄。每讀一次寫一筆查看紀錄 |
+| `GET /agent/{id}/records/{answerId}` | 完整的一筆：上面那些加 `threadId`、`turnKind`、`answer`、`toolCalls`、`version`、`timing`、`traceLinks`、`interruptIds`、`decision`（`{userId, role, decidedAt, interruptId, action, edited?, reason?}`，續答才有）、`evidence`（每項多 `changedSince`）、`clarify`、`detail`（agent 自訂，原樣）（後三欄 agent 沒交或舊列是 `null`，列表不帶）。每讀一次寫一筆查看紀錄 |
 
 - `scope_of(identity, agent_id)` 回 `RecordScope`：`None` 或 `RecordScope.none()` 看不到，兩條路徑都 403；`RecordScope.all_tenants()` 看全部租戶；`RecordScope.of("t1", ...)` 只看這些租戶。列出與單筆套同一個範圍，範圍外與不屬於這個 agent 的單筆一律 404，不透露存不存在。預設失敗是收窄：要看全部得明確回 `all_tenants()`
 - 查看紀錄寫不進去就回 500、不給內容
