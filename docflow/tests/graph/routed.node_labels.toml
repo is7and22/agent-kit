@@ -1,0 +1,80 @@
+# 由 dev.docflow.introspect.labels_toml 產生，不手改
+
+[nodes."load"]
+label = "載入"
+domain = "docflow.load"
+
+[nodes."redact"]
+label = "遮蔽"
+domain = "docflow.redact"
+
+[nodes."group"]
+label = "分組"
+domain = "docflow.group"
+
+[nodes."select_examples"]
+label = "選範例"
+domain = "docflow.select_examples"
+
+[nodes."empty"]
+label = "空集合產出"
+domain = "docflow.empty"
+
+[nodes."summarize"]
+label = "摘要"
+domain = "docflow.summarize"
+
+[nodes."combine"]
+label = "合併"
+domain = "docflow.combine"
+
+[nodes."gate"]
+label = "關卡"
+domain = "docflow.gate"
+
+[nodes."extract"]
+label = "抽取"
+domain = "docflow.extract"
+
+[nodes."rule_check"]
+label = "規則檢查"
+domain = "docflow.rule_check"
+
+[nodes."judge"]
+label = "模型評審"
+domain = "docflow.judge"
+
+[nodes."aggregate"]
+label = "彙總"
+domain = "docflow.aggregate"
+
+[nodes."revise"]
+label = "改寫"
+domain = "docflow.revise"
+
+[nodes."finalize"]
+label = "定稿處理"
+domain = "docflow.finalize"
+
+[nodes."output"]
+label = "產出"
+domain = "docflow.output"
+
+[nodes."fail"]
+label = "標失敗"
+domain = "docflow.fail"
+
+[routes.fan_out]
+label = "有幾組"
+
+[routes.route_after_aggregate]
+label = "判定是什麼"
+
+[routes.route_after_finalize]
+label = "處理後過關卡了嗎"
+
+[routes.route_after_gate]
+label = "關卡過了嗎"
+
+[routes.route_after_redact]
+label = "遮蔽成功了嗎"

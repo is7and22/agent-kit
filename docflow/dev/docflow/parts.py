@@ -36,6 +36,7 @@ from dev.docflow.model import (
     Item,
     Output,
     Result,
+    Review,
     Verdict,
 )
 from dev.prompts import Prompt
@@ -89,7 +90,11 @@ class Grouper(Protocol):
 
 
 class ExampleSelector(Protocol):
-    """`exclude` 是不得選的集合 id。評估模式下節點一律把本集合加進去，選回來後再濾一次。"""
+    """`exclude` 是不得選的集合 id。評估模式下節點一律把本集合加進去，選回來後再濾一次。
+
+    `collection` 的 `items` 是遮蔽後的項目（略過的不在內），`attachments` 是空的：實作拿它算向量
+    或查詢時不會送出原文。
+    """
 
     def select(self, collection: Collection, k: int, exclude: frozenset[str]) -> list[Example]: ...
 
@@ -101,8 +106,21 @@ class Summarizer(Protocol):
                   examples: Sequence[Example]) -> Output: ...
 
 
+@dataclass(frozen=True)
+class CombineContext:
+    """合併時可參考的集合資訊。`item_count` 是載入的件數（遮蔽時略過的不扣）；
+    `group_labels` 依組的順序，與 `outputs` 一一對應。"""
+
+    item_count: int
+    group_labels: tuple[str, ...]
+
+
 class Combiner(Protocol):
-    """`budget` 是一次模型呼叫可放的字元數。"""
+    """`budget` 是一次模型呼叫可放的字元數。
+
+    實作的 `run` 有名為 `context` 的參數時，節點另外傳 `context=CombineContext(...)`；
+    沒有就照舊只傳兩個參數，既有實作不必改。
+    """
 
     async def run(self, outputs: Sequence[Output], budget: int) -> Output: ...
 
@@ -129,7 +147,11 @@ class Extraction:
 
 
 class Extractor(Protocol):
-    """`sources` 是 `{item_id: 遮蔽後原文}`，引文驗證用。"""
+    """`sources` 是 `{item_id: 遮蔽後原文}`，引文驗證用。
+
+    實作的 `run` 有名為 `combined` 的參數時，節點另外傳 `combined=<合併產出的 Output>`
+    （拿得到合併時給的 `fields`）；沒有就照舊只傳三個參數。存檔的欄位一律是回傳的 `Extraction.fields`。
+    """
 
     async def run(self, text: str, schema: Sequence[FieldSpec],
                   sources: Mapping[str, str]) -> Extraction: ...
@@ -165,6 +187,16 @@ class Reviser(Protocol):
     """`failed` 只有不合格的項目（含證據）。回傳的新版要帶 `round`。"""
 
     async def run(self, output: Output, failed: Sequence[CheckResult]) -> Output: ...
+
+
+class Finalizer(Protocol):
+    """產出節點選定版本後再處理一次（例：強制替換某些詞）。`review` 是選定的那一輪審稿紀錄。
+
+    回傳的產出經 `DocflowConfig.gates` 再檢查一次，有阻擋項不過就標 fail。不是 12 個部分之一，
+    沒設就不在圖上。
+    """
+
+    async def run(self, output: Output, review: Review) -> Output: ...
 
 
 class ReferenceCheck(Protocol):

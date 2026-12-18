@@ -5,7 +5,7 @@
 | 模組 | 內容 |
 |---|---|
 | `model` | 資料模型：`Collection`、`Item`、`Attachment`、`Group`、`Output`、`CheckResult`、`Review`、`Result` |
-| `parts` | 12 個部分的 Protocol 與 `Part` 列舉 |
+| `parts` | 12 個部分的 Protocol、`Part` 列舉，以及選用的 `Finalizer`、`CombineContext` |
 | `defaults` | 不呼叫模型的預設實作：分組、選範例、彙總、對參考答案 |
 | `llm_parts` | 呼叫模型的預設實作：摘要、四種合併、抽取（引文驗證）、評審、改寫 |
 | `store` | `DocStore` port 與記憶體實作 |
@@ -51,17 +51,18 @@ from dev.docflow.model import (
     Output,
     Result,
     Review,
+    Skipped,
     Verdict,
 )
-from dev.docflow.parts import FieldSpec, Part, RubricItem
+from dev.docflow.parts import CombineContext, FieldSpec, Finalizer, Part, RubricItem
 from dev.docflow.store import DocStore, InMemoryDocStore
 
 __all__ = [
-    "TASK_NAME", "Attachment", "CheckResult", "Collection", "ConcatCombiner", "DefaultAggregator",
+    "TASK_NAME", "Attachment", "CheckResult", "Collection", "CombineContext", "ConcatCombiner", "DefaultAggregator",
     "DefaultGrouper", "DocStore", "DocflowConfig", "DocflowState", "Evidence", "Example", "ExperimentState",
-    "FieldMatch", "FieldSpec", "Group", "InMemoryDocStore", "Item", "Level", "LlmExtractor", "LlmReviser",
+    "FieldMatch", "FieldSpec", "Finalizer", "Group", "InMemoryDocStore", "Item", "Level", "LlmExtractor", "LlmReviser",
     "LlmSummarizer", "MapReduceCombiner", "NoExamples", "Output", "Part", "PoolExampleSelector",
-    "RefineCombiner", "Result", "Review", "RubricItem", "StepJudge", "TreeCombiner", "Verdict",
+    "RefineCombiner", "Result", "Review", "RubricItem", "Skipped", "StepJudge", "TreeCombiner", "Verdict",
     "build_experiment_graph", "build_inner_graph", "collection_task", "default_prompt", "describe",
     "labels_toml", "submit_collection",
 ]

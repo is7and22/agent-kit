@@ -22,6 +22,7 @@ from dev.docflow import (
     DocflowConfig,
     FieldSpec,
     Item,
+    Level,
     LlmExtractor,
     LlmReviser,
     LlmSummarizer,
@@ -29,7 +30,7 @@ from dev.docflow import (
     StepJudge,
     TreeCombiner,
 )
-from dev.docflow.model import CheckResult, Output
+from dev.docflow.model import CheckResult, Output, Review
 
 SPEAKERS = ("甲", "乙", "丙", "丁")
 TOPIC = "季度排程檢討"
@@ -151,3 +152,40 @@ def make_config(collections: Mapping[str, Collection], model: FakeModel, *, max_
     }
     values.update(overrides)
     return DocflowConfig(**values)
+
+
+class MaxLength:
+    """關卡：產出文字不超過 `limit` 字。"""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+
+    def check(self, output: Output) -> CheckResult:
+        ok = len(output.text) <= self.limit
+        return CheckResult(check_id="gate.max_length", passed=ok, reason="" if ok else f"超過 {self.limit} 字")
+
+
+class AppendMark:
+    """定稿處理：產出後面接 `mark`。"""
+
+    def __init__(self, mark: str = "（定稿）") -> None:
+        self.mark = mark
+
+    async def run(self, output: Output, review: Review) -> Output:
+        return replace(output, text=output.text + self.mark)
+
+
+def fixed_empty_output(collection: Collection) -> Output:
+    return Output(id="", collection_id=collection.id, level=Level.FINAL, text="本批沒有內容")
+
+
+def first_review(reviews: Any) -> Review:
+    return reviews[0]
+
+
+def routed_overrides() -> dict[str, Any]:
+    """四個路由設定點全設的值（graphdoc 與測試共用）。"""
+    return {"redact_retries": 2, "on_empty_item": "skip", "empty_output": fixed_empty_output,
+            "gates_after_combine": (MaxLength(10_000),), "gates_after_revise": (MaxLength(10_000),),
+            "gates_after_finalize": (MaxLength(10_000),), "select_review": first_review,
+            "finalize": AppendMark()}

@@ -15,12 +15,12 @@
 | 部分 | 介面 | 預設實作 | 節點 |
 |---|---|---|---|
 | 載入 | `Loader.load(source) -> Collection` | 無。缺的來源寫在 `Collection.missing`，原樣進產出 | `load` |
-| 遮蔽 | `Redactor.redact(item) -> Item` | 無。沒設就建不了圖；丟例外或回空字串，集合標 fail，不送原文 | `redact` |
+| 遮蔽 | `Redactor.redact(item) -> Item` | 無。沒設就建不了圖；丟例外或回空字串，集合標 fail，不送原文（重試與略過見「路由設定點」） | `redact` |
 | 分組 | `Grouper.group(items) -> list[Group]` | `DefaultGrouper`：小批整批一組；可依欄位分組；依天切段、每段有上限、相鄰小段合併、沒時間的放最後 | `group` |
-| 選範例 | `ExampleSelector.select(collection, k, exclude)` | `NoExamples`；`PoolExampleSelector` 從範例池挑。評估模式節點一律排除本集合，選回來再濾一次。挑到的範例經同一個 Redactor 遮蔽，遮蔽失敗集合標 fail | `select_examples` |
+| 選範例 | `ExampleSelector.select(collection, k, exclude)` | `NoExamples`；`PoolExampleSelector` 從範例池挑。收到的集合只帶遮蔽後的項目、不帶附件，實作拿它算向量也不會送出原文。評估模式節點一律排除本集合，選回來再濾一次。挑到的範例經同一個 Redactor 遮蔽，遮蔽失敗集合標 fail | `select_examples` |
 | 摘要 | `Summarizer.run(group, items, prompt, examples) -> Output` | `LlmSummarizer`，提示詞走 `dev.prompts` | `summarize`，每組一個 `Send` 平行跑 |
-| 合併 | `Combiner.run(outputs, budget) -> Output` | `TreeCombiner`；另有 `MapReduceCombiner`、`RefineCombiner`、`ConcatCombiner`；`skip_if` 設跳過條件（預設只有一份就不合併） | `combine` |
-| 抽取 | `Extractor.run(text, schema, sources) -> Extraction` | `LlmExtractor`：回 JSON，每個值附項目 id 與引文；引文去掉空白後對不回那一件原文，值就清空。回應解析不了時 `Extraction.error` 非空，圖記一條阻擋的 `docflow.extract_parsed`，每輪都算，最後是高風險 | `extract` |
+| 合併 | `Combiner.run(outputs, budget) -> Output` | `TreeCombiner`；另有 `MapReduceCombiner`、`RefineCombiner`、`ConcatCombiner`；`skip_if` 設跳過條件（預設只有一份就不合併）。實作的 `run` 宣告了 `context` 參數，節點另傳 `CombineContext`（載入件數、各組 label） | `combine` |
+| 抽取 | `Extractor.run(text, schema, sources) -> Extraction` | `LlmExtractor`：回 JSON，每個值附項目 id 與引文；引文去掉空白後對不回那一件原文，值就清空。回應解析不了時 `Extraction.error` 非空，圖記一條阻擋的 `docflow.extract_parsed`，每輪都算，最後是高風險。實作的 `run` 宣告了 `combined` 參數，節點另傳合併產出的 `Output`（拿得到合併給的 `fields`） | `extract` |
 | 規則檢查 | `RuleCheck.check(output) -> CheckResult` | 無 | `rule_check` |
 | 模型評審 | `Judge.judge(output, source, rubric) -> list[CheckResult]` | `StepJudge`：固定評估步驟；判定可設二元，或分數加門檻；評審模型可以另外注入。沒回到的項目算不過 | `judge` |
 | 彙總 | `Aggregator.decide(results, round) -> Verdict` | `DefaultAggregator`：阻擋項有不過的，還有輪數就 revise，沒有就 high_risk；產出本身是空的就 fail | `aggregate` |
@@ -40,9 +40,89 @@
 | `Output` | level（group／combine／final）、text、fields、evidence（每個值附 item_id 與引文）、round |
 | `CheckResult` | check_id、passed、blocking（阻擋或只警告）、reason、evidence、score |
 | `Review` | round、output_id、results、verdict（pass／revise／high_risk／fail）、score |
-| `Result` | 一個集合的結果：verdict、選用的 output_id、每輪 reviews、missing、error |
+| `Result` | 一個集合的結果：verdict、選用的 output_id、每輪 reviews、missing、error、skipped（遮蔽時略過的件：`Skipped(item_id, reason)`，不含原文） |
 
-冪等鍵是 `(collection hash, step, step_version)`。摘要、合併、抽取在內容與設定都沒變時沿用上次的產出。step_version 由這幾樣組成：`DocflowConfig.step_versions`、實作類別名、實作的 `settings()`（預設實作帶模型名稱、提示詞指紋與參數），以及這一步實際的輸入（遮蔽後的文字、範例內容、各組摘要、抽取用的原文）。產出 id 後面接鍵的指紋，設定來回切換（例如評估模式與正式模式）時各用各的產出。自己寫的實作要把會影響產出的參數放進 `settings()`，否則改了參數會沿用舊產出；不方便的話改 `step_versions`。抽取回應解析不了的那次不記冪等鍵。審稿每次都重跑。
+冪等鍵是 `(collection hash, step, step_version)`。摘要、合併、抽取在內容與設定都沒變時沿用上次的產出。step_version 由這幾樣組成：`DocflowConfig.step_versions`、實作類別名、實作的 `settings()`（預設實作帶模型名稱、提示詞指紋與參數），以及這一步實際的輸入（遮蔽後的文字、範例內容、各組摘要、抽取用的原文）。產出 id 後面接鍵的指紋，設定來回切換（例如評估模式與正式模式）時各用各的產出。自己寫的實作要把會影響產出的參數放進 `settings()`，否則改了參數會沿用舊產出；不方便的話改 `step_versions`。抽取回應解析不了的那次不記冪等鍵。審稿每次都重跑。`CombineContext` 與合併產出的 `fields` 只在實作宣告了對應參數時才傳，傳了就進冪等鍵。
+
+關卡（`gates_after_*`）、`select_review`、`finalize` 不進冪等鍵：它們都在有冪等鍵的步驟之後，每次重跑都重新執行，不會沿用舊結果；它們也不改摘要、合併、抽取的輸入，所以那幾步的舊產出仍然有效。
+
+## 路由設定點
+
+`DocflowConfig` 的這幾個欄位改圖的走向。預設值等於沒設，沒設的設定點不在圖上加節點，圖跟沒有這些設定時完全相同（`dev-graphdoc --check` 對同一份設定穩定）。
+
+| 設定點 | 預設 | 有設時 | 圖上 |
+|---|---|---|---|
+| `redact_retries: int` | 0 | 遮蔽某一件丟例外時再試幾次，用完才整個集合 fail | 不加節點 |
+| `on_empty_item: "fail" \| "skip"` | `"fail"` | `"skip"`：回空字串的那一件略過，id 與原因記進 `Result.skipped`，其他件照跑。略過的件不進分組、摘要、抽取、評審，也不交給選範例與 `empty_output`。標失敗時已略過的紀錄照樣寫 | 不加節點 |
+| `empty_output`（收 `Collection`、回 `Output` 的函式） | None：沒有任何組就 fail | 沒有任何組（含全部被略過）時呼叫它，不呼叫模型，判定 PASS。收到的集合只帶遮蔽後的項目、不帶附件 | `empty`（`docflow.empty`） |
+| `gates_after_combine: tuple[RuleCheck, ...]` | `()` | 合併產出先過這些檢查，任一阻擋項不過就 fail，不抽取、不評審。原因寫檢查 id 與理由 | `gate`（`docflow.gate`） |
+| `gates_after_revise: tuple[RuleCheck, ...]` | `()` | 改寫產出先過這些檢查，不過就 fail，不再進規則檢查與評審 | 同一個 `gate` 節點 |
+| `select_review`（收 `Review` 序列、回其中一筆的函式） | None：通過的版本裡挑，否則全部裡挑 `(score, round)` 最大 | 產出節點用它挑版本；回傳的不是傳入的其中一筆就 raise | 不加節點 |
+| `finalize: Finalizer` | None | 挑定版本後 `Finalizer.run(output, review)` 再處理一次，結果經 `gates_after_finalize`，不過就 fail | `finalize`（`docflow.finalize`） |
+| `gates_after_finalize: tuple[RuleCheck, ...]` | `()` | 見上；有設就要給 `finalize` | 在 `finalize` 節點裡 |
+
+關卡的結果寫進 `DocStore.checks`：合併後的在第 0 輪、改寫後的在改寫那一輪（全過時也會出現在那一輪的審稿紀錄裡），`finalize` 後的在 `graph.FINALIZE_ROUND`。
+
+四個設定點全設的圖（`tests/graph/docflow_inner_routed.md`）：
+
+<!-- graphdoc:docflow_inner_routed -->
+```mermaid
+flowchart TB
+    n0(["開始"])
+    n1["docflow.load 載入"]
+    n2["docflow.redact 遮蔽"]
+    n3["docflow.group 分組"]
+    n4["docflow.select_examples 選範例"]
+    n5["docflow.empty 空集合產出"]
+    n6["docflow.summarize 摘要"]
+    n7["docflow.combine 合併"]
+    n8["docflow.gate 關卡"]
+    n9["docflow.extract 抽取"]
+    n10["docflow.rule_check 規則檢查"]
+    n11["docflow.judge 模型評審"]
+    n12["docflow.aggregate 彙總"]
+    n13["docflow.revise 改寫"]
+    n14["docflow.finalize 定稿處理"]
+    n15["docflow.output 產出"]
+    n16["docflow.fail 標失敗"]
+    n17(["結束"])
+    n0 --> n1
+    n1 --> n2
+    n3 --> n4
+    n5 --> n17
+    n6 --> n7
+    n7 --> n8
+    n9 --> n10
+    n10 --> n11
+    n11 --> n12
+    n13 --> n8
+    n15 --> n17
+    n16 --> n17
+    d0{"遮蔽成功了嗎"}
+    n2 --> d0
+    d0 -->|"遮蔽完成"| n3
+    d0 -->|"遮蔽失敗"| n16
+    d1{"有幾組"}
+    n4 --> d1
+    d1 -->|"每組平行摘要"| n6
+    d1 -->|"沒有任何組（含全部被略過）"| n5
+    d1 -->|"範例遮蔽失敗"| n16
+    d2{"關卡過了嗎"}
+    n8 --> d2
+    d2 -->|"合併後關卡全過"| n9
+    d2 -->|"改寫後關卡全過"| n10
+    d2 -->|"關卡有阻擋項不過"| n16
+    d3{"判定是什麼"}
+    n12 --> d3
+    d3 -->|"阻擋項不過、還有改寫輪數"| n13
+    d3 -->|"通過或高風險"| n14
+    d3 -->|"產出本身失敗"| n16
+    d4{"處理後過關卡了嗎"}
+    n14 --> d4
+    d4 -->|"處理後關卡全過"| n15
+    d4 -->|"處理後關卡有阻擋項不過"| n16
+```
+<!-- /graphdoc:docflow_inner_routed -->
 
 ## 最小用法
 

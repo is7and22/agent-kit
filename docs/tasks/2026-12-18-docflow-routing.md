@@ -16,6 +16,18 @@ dispatched_at: 2026-12-18T11:58:29
 風險：中（改既有公開介面的行為；預設值必須維持現在的行為）
 authorized: 「先派 agent-kit 單修 docflow 的四個缺口」（2026-12-18，使用者對協調 mini-16 (3)）
 
+## 追加（協調 2026-12-18）
+
+同一張單做，各自補驗收測試：
+
+A. 抽取拿得到合併產出的欄位：現在 extract 只把 combined.text 給 Extractor.run，存檔時 fields 換成 got.fields，Combiner 的 Output.fields 會丟。改成 Extractor 收到合併產出的 Output（或至少 fields），預設實作行為不變。測試：Combiner 給的 fields 在抽取時拿得到
+B. 選範例不得拿到原文：ExampleSelector.select 收到的 collection 目前帶未遮蔽 items，實作若拿它算向量就送出原文。改成只給遮蔽後的項目（store.redacted）。這是個資問題，不是選項。測試：選範例替身收到的文字不含埋入的原文字串
+C. 標失敗時也寫 Result.skipped（遮蔽先略過 Y、後來 X 重試用完整卷 fail，略過紀錄要在）
+D. gates 依位置分三組：gates_after_combine、gates_after_revise、gates_after_finalize，預設都空
+E. Combiner 拿得到載入件數（略過的不扣）與每組的 label，用於「件數超過門檻且兩類以上才先同類整合」這類規則；做成 run 的選用參數或 context 物件，不破壞既有實作
+
+不做：從中間節點起跑（業務自己用 checkpointer 包）；實驗外層對參考稿跑審稿（業務自己做）。驗收 1「既有測試不改一行全綠」照舊。
+
 ## 一句話
 
 第一個用 docflow 的業務發現 `build_inner_graph` 有四處路由寫死，只好在自己的程式裡重組整張圖。這張單把四處改成 `DocflowConfig` 的設定點，**預設值等於現在的行為**，既有測試不改就要綠。

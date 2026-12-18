@@ -82,6 +82,8 @@ ROUTE_QUESTIONS = {
     "fan_out": "有幾組",
     "route_after_aggregate": "判定是什麼",
     "fan_out_cases": "有幾筆案例",
+    "route_after_gate": "關卡過了嗎",
+    "route_after_finalize": "處理後過關卡了嗎",
 }
 _FRAMEWORK_LABELS = {"output": "產出", "fail": "標失敗", "dataset": "讀資料集", "run": "跑內層圖",
                      "report": "彙整報告"}

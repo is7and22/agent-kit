@@ -169,8 +169,19 @@ class Example:
 
 
 @dataclass(frozen=True)
+class Skipped:
+    """遮蔽時被略過的一件：只記 id 與原因，不含原文。"""
+
+    item_id: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class Result:
-    """一個集合跑完的結果：最後選用的版本、判定、每輪審稿、缺的來源。失敗時 `error` 有值。"""
+    """一個集合跑完的結果：最後選用的版本、判定、每輪審稿、缺的來源。失敗時 `error` 有值。
+
+    `skipped` 是遮蔽時被略過的項目（`DocflowConfig.on_empty_item="skip"` 才會有）。
+    """
 
     collection_id: str
     verdict: Verdict
@@ -178,3 +189,4 @@ class Result:
     reviews: tuple[Review, ...] = ()
     missing: tuple[str, ...] = ()
     error: str = ""
+    skipped: tuple[Skipped, ...] = ()

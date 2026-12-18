@@ -1,0 +1,3 @@
+# 設了全部路由設定點的內層圖：關卡、空集合產出、定稿處理都在圖上。標籤檔由 dev.docflow.labels_toml 產生
+title = "docflow 內層圖：設了全部路由設定點"
+node_labels = "routed.node_labels.toml"
