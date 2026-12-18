@@ -1,9 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 session: backend-ak-ci-red
 repo: agent-kit
 maps_to: [賦能]
+dispatched_at: 2026-12-18T09:48:29
 ---
 # CI 修紅：graphdoc 測試在 GitHub Actions 被彩色 log 行打紅
 
@@ -61,3 +62,4 @@ authorized: 「要，派單修 CI 紅的測試」（2026-12-18，使用者對協
 （結案時照 dev-checks ticket-format 填）
 
 ## 進度
+- 09:48 session-window：派出 backend-ak-ci-red
