@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-graphdoc-layers
 dispatched_at: 2026-12-18T22:20:53
+closed_at: 2026-12-18T22:35:53
+closed_sha: dfa1b76
 ---
 # graphdoc 分層表達流程：脈絡、階段、節點（模型或規則）
 
@@ -65,3 +67,4 @@ graphdoc 的產出改成由粗到細：先一句話與脈絡圖，再階段圖�
 - 22:35 backend-ak-graphdoc-layers：暫定：沒宣告 group 時依序用節點的 phase、flow、整張圖當階段（先用已有的宣告）；沒宣告 failure_nodes 時依節點名推，文件註明是推的；宣告「混合」而只推得出模型或工具時採用宣告、不算衝突（推論看不到另一半）
 - 22:35 backend-ak-graphdoc-layers：協調同意改動：v0.6.0 逐字比對測試明列排除新增的四段與欄位；sample_agent 四檔、docflow/tests/graph 六檔由產生器重產，git diff 只有新增行；golden/v0.6.0 與 docflow 測試沒動
 - 22:35 backend-ak-graphdoc-layers：驗收 1、2、3 見 graphdoc/tests/test_graphdoc_overview.py 與 test_graphdoc_flowchart.py；3.11、3.14 全套測試、mypy、lint-imports 綠（需要真 PostgreSQL 等環境的 75 條照舊 skip）。風險低，不開 diff 審查
+- 22:35 session-window：結案 backend-ak-graphdoc-layers @ dfa1b76
