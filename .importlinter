@@ -3,6 +3,7 @@
 root_packages =
     dev.chat
     dev.contracts
+    dev.docflow
     dev.eval
     dev.graphdoc
     dev.infra
@@ -19,6 +20,7 @@ type = forbidden
 source_modules =
     dev.chat
     dev.contracts
+    dev.docflow
     dev.eval
     dev.graphdoc
     dev.infra
@@ -112,6 +114,39 @@ forbidden_modules =
     dev.prompts
     dev.trace
 
+# 文件批次工作流：只往 contracts、prompts、eval 依賴；實測腳本另外用 dev.infra 的 checkpointer
+# （選用安裝 [bench]），其他子套件都不依賴它
+[importlinter:contract:docflow-deps]
+name = dev.docflow 只依賴 dev.contracts、dev.prompts、dev.eval（實測腳本另可用 dev.infra）
+type = forbidden
+source_modules =
+    dev.docflow
+forbidden_modules =
+    dev.chat
+    dev.graphdoc
+    dev.manifest
+    dev.record
+    dev.trace
+    dev.infra
+ignore_imports =
+    dev.docflow.bench_nodes -> dev.infra.checkpointer
+
+[importlinter:contract:nobody-imports-docflow]
+name = 其他子套件不依賴 dev.docflow
+type = forbidden
+source_modules =
+    dev.chat
+    dev.contracts
+    dev.eval
+    dev.graphdoc
+    dev.infra
+    dev.manifest
+    dev.prompts
+    dev.record
+    dev.trace
+forbidden_modules =
+    dev.docflow
+
 # trace 摘要是唯讀的開發工具：只查 OpenObserve 的 HTTP API，不依賴任何子套件
 # （graphdoc 的標籤檔只讀格式，不 import graphdoc，免得帶進 langgraph）
 [importlinter:contract:trace-is-leaf]
@@ -137,6 +172,7 @@ type = forbidden
 source_modules =
     dev.chat
     dev.contracts
+    dev.docflow
     dev.graphdoc
     dev.infra
     dev.manifest

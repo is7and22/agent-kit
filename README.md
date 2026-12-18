@@ -6,12 +6,13 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 
 ## 收什麼
 
-整個 repo 一個版本號，底下是九個子套件，import 前綴都是 `dev`（命名空間套件）：
+整個 repo 一個版本號，底下是十個子套件，import 前綴都是 `dev`（命名空間套件）：
 
 | 子套件 | import | 內容 |
 |---|---|---|
 | `chat/` | `dev.chat` | 執行核心（串流、同步、MCP 三種入口共用，紀錄寫一次）、AG-UI 端點、事件轉換、interrupt 與 resume、對話歷史、thread_id、狀態基底、意圖路由、flow 建構器、對話紀錄的掛點與回饋端點 |
 | `contracts/` | `dev.contracts` | 節點與工具的宣告詞彙 |
+| `docflow/` | `dev.docflow` | 一批文件產出摘要、結構化欄位與審稿結果的通用工作流：資料模型、12 個可替換部分、組內層圖與實驗外層圖的建構器、儲存層 port、拆節點的實測腳本；業務只寫設定。實測要選用安裝 `[bench]` |
 | `eval/` | `dev.eval` | 評估機制；Langfuse 同步是選用安裝 `[langfuse]` |
 | `manifest/` | `dev.manifest` | agent 宣告（manifest）：格式規範、隨套件發布的 JSON Schema、從已編譯圖＋標籤檔產生、版本雜湊、依版本存檔與 `GET /agent/{id}/manifest` 端點 |
 | `graphdoc/` | `dev.graphdoc` | 由宣告產生 agent 說明文件的命令列工具，`--check` 比對文件與程式有沒有分岔 |
@@ -90,7 +91,7 @@ dependencies = [
 ]
 ```
 
-子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-manifest`、`dev-prompts`、`dev-record`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-manifest`、`dev-prompts`；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-manifest`、`dev-prompts`、`dev-record`、`dev-trace` 不依賴其他子套件。
+子套件之間的相依（例：`dev-chat` 依賴 `dev-contracts`）在本 repo 裡由 uv workspace 解析；從 git 引用時要把用到的每個子套件都寫出來、指同一個 tag，否則安裝工具會去 PyPI 找，找不到或裝到別人的同名套件。相依關係：`dev-chat` → `dev-contracts`、`dev-manifest`、`dev-prompts`、`dev-record`；`dev-graphdoc` → `dev-chat`、`dev-contracts`、`dev-manifest`、`dev-prompts`；`dev-docflow` → `dev-contracts`、`dev-eval`、`dev-prompts`（`[bench]` 另加 `dev-infra`）；`dev-contracts`、`dev-eval`、`dev-infra`、`dev-manifest`、`dev-prompts`、`dev-record`、`dev-trace` 不依賴其他子套件。
 
 連不到 GitHub 的環境先在能連的地方打成 wheel 帶進去。
 

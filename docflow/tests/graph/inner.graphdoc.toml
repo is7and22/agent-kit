@@ -1,0 +1,3 @@
+# 內層圖（處理一個集合）的 graphdoc 設定。標籤檔由 dev.docflow.labels_toml 產生
+title = "docflow 內層圖：處理一個集合"
+node_labels = "inner.node_labels.toml"

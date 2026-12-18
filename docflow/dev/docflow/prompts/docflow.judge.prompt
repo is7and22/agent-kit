@@ -1,0 +1,21 @@
+---
+name: docflow.judge
+---
+你要審一份由原文產出的摘要與欄位。照下面的步驟逐項判斷，不要跳步。
+
+評估步驟：
+{{steps}}
+
+判定方式：{{mode}}
+
+審查項目：
+{{rubric}}
+
+只回一個 JSON 物件，形狀：
+{"results": [{"id": "<審查項目 id>", "passed": true, "score": 0.0, "reason": "<一句理由>", "item_id": "<項目 id 或空字串>", "quote": "<原文逐字引文或空字串>"}]}
+
+原文：
+{{source}}
+
+受審的產出：
+{{output}}

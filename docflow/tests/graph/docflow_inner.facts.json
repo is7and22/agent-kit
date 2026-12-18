@@ -1,0 +1,1273 @@
+{
+  "checkpoints": {
+    "non_node": [],
+    "not_applicable": [],
+    "partial": [],
+    "undeclared": [
+      "intent_recognition",
+      "entity_extraction",
+      "tool_calling",
+      "state_management",
+      "short_term_memory",
+      "long_term_memory",
+      "planning",
+      "human_in_the_loop",
+      "guardrails",
+      "confidence_score",
+      "observability",
+      "evaluation",
+      "hallucination"
+    ]
+  },
+  "components": [],
+  "extensions": {},
+  "flowchart": {
+    "graph": {
+      "branches": [
+        {
+          "route": "route_after_redact",
+          "source": "redact",
+          "targets": [
+            {
+              "label": "遮蔽完成",
+              "target": "group"
+            },
+            {
+              "label": "遮蔽失敗",
+              "target": "fail"
+            }
+          ]
+        },
+        {
+          "route": "fan_out",
+          "source": "select_examples",
+          "targets": [
+            {
+              "label": "每組平行摘要",
+              "target": "summarize"
+            },
+            {
+              "label": "沒有任何項目",
+              "target": "fail"
+            }
+          ]
+        },
+        {
+          "route": "route_after_aggregate",
+          "source": "aggregate",
+          "targets": [
+            {
+              "label": "阻擋項不過、還有改寫輪數",
+              "target": "revise"
+            },
+            {
+              "label": "通過或高風險",
+              "target": "output"
+            },
+            {
+              "label": "產出本身失敗",
+              "target": "fail"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "label": null,
+          "source": "__start__",
+          "target": "load"
+        },
+        {
+          "label": null,
+          "source": "load",
+          "target": "redact"
+        },
+        {
+          "label": null,
+          "source": "group",
+          "target": "select_examples"
+        },
+        {
+          "label": null,
+          "source": "summarize",
+          "target": "combine"
+        },
+        {
+          "label": null,
+          "source": "combine",
+          "target": "extract"
+        },
+        {
+          "label": null,
+          "source": "extract",
+          "target": "rule_check"
+        },
+        {
+          "label": null,
+          "source": "rule_check",
+          "target": "judge"
+        },
+        {
+          "label": null,
+          "source": "judge",
+          "target": "aggregate"
+        },
+        {
+          "label": null,
+          "source": "revise",
+          "target": "rule_check"
+        },
+        {
+          "label": null,
+          "source": "output",
+          "target": "__end__"
+        },
+        {
+          "label": null,
+          "source": "fail",
+          "target": "__end__"
+        }
+      ],
+      "end": "__end__",
+      "nodes": [
+        {
+          "id": "load"
+        },
+        {
+          "id": "redact"
+        },
+        {
+          "id": "group"
+        },
+        {
+          "id": "select_examples"
+        },
+        {
+          "id": "summarize"
+        },
+        {
+          "id": "combine"
+        },
+        {
+          "id": "extract"
+        },
+        {
+          "id": "rule_check"
+        },
+        {
+          "id": "judge"
+        },
+        {
+          "id": "aggregate"
+        },
+        {
+          "id": "revise"
+        },
+        {
+          "id": "output"
+        },
+        {
+          "id": "fail"
+        }
+      ],
+      "start": "__start__"
+    },
+    "labels": {
+      "aggregate": {
+        "domain": "docflow.aggregate",
+        "label": "彙總"
+      },
+      "combine": {
+        "domain": "docflow.combine",
+        "label": "合併"
+      },
+      "extract": {
+        "domain": "docflow.extract",
+        "label": "抽取"
+      },
+      "fail": {
+        "domain": "docflow.fail",
+        "label": "標失敗"
+      },
+      "group": {
+        "domain": "docflow.group",
+        "label": "分組"
+      },
+      "judge": {
+        "domain": "docflow.judge",
+        "label": "模型評審"
+      },
+      "load": {
+        "domain": "docflow.load",
+        "label": "載入"
+      },
+      "output": {
+        "domain": "docflow.output",
+        "label": "產出"
+      },
+      "redact": {
+        "domain": "docflow.redact",
+        "label": "遮蔽"
+      },
+      "revise": {
+        "domain": "docflow.revise",
+        "label": "改寫"
+      },
+      "rule_check": {
+        "domain": "docflow.rule_check",
+        "label": "規則檢查"
+      },
+      "select_examples": {
+        "domain": "docflow.select_examples",
+        "label": "選範例"
+      },
+      "summarize": {
+        "domain": "docflow.summarize",
+        "label": "摘要"
+      }
+    },
+    "labels_file": "inner.node_labels.toml",
+    "required": true,
+    "route_labels": {
+      "fan_out": "有幾組",
+      "route_after_aggregate": "判定是什麼",
+      "route_after_redact": "遮蔽成功了嗎"
+    },
+    "undeclared": [],
+    "undeclared_routes": []
+  },
+  "flows": [],
+  "graph_errors": {
+    "outer": null,
+    "retries": []
+  },
+  "guardrails": null,
+  "intents": null,
+  "invariants": [],
+  "llm_roles": null,
+  "nodes": [
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "load",
+      "label": "載入",
+      "owner": "項目",
+      "phase": "準備",
+      "reads": [
+        "source"
+      ],
+      "retry_attempts": null,
+      "summary": "Loader 讀進集合，項目全文存進 DocStore；state 只留 id 與 hash",
+      "tools": [],
+      "writes": {
+        "collection_hash": "str",
+        "collection_id": "str",
+        "missing_count": "int",
+        "round": "int",
+        "status": "str"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "redact",
+      "label": "遮蔽",
+      "owner": "項目",
+      "phase": "準備",
+      "reads": [
+        "collection_id"
+      ],
+      "retry_attempts": null,
+      "summary": "逐件遮蔽；丟例外或回空字串就整個集合標 fail，不送原文",
+      "tools": [],
+      "writes": {
+        "error": "str",
+        "status": "str"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "group",
+      "label": "分組",
+      "owner": "項目",
+      "phase": "準備",
+      "reads": [
+        "collection_id"
+      ],
+      "retry_attempts": null,
+      "summary": "把遮蔽後的項目分組",
+      "tools": [],
+      "writes": {
+        "group_ids": "list[str]"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "select_examples",
+      "label": "選範例",
+      "owner": "項目",
+      "phase": "準備",
+      "reads": [
+        "collection_id"
+      ],
+      "retry_attempts": null,
+      "summary": "挑摘要用的範例；評估模式一律排除本集合",
+      "tools": [],
+      "writes": {
+        "example_ids": "list[str]"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "summarize",
+      "label": "摘要",
+      "owner": "項目",
+      "phase": "產出",
+      "reads": [
+        "collection_id",
+        "collection_hash",
+        "group_id",
+        "example_ids"
+      ],
+      "retry_attempts": null,
+      "summary": "一組一次模型呼叫寫摘要；內容與設定沒變就沿用上次",
+      "tools": [],
+      "writes": {
+        "group_output_ids": "list[str]"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "combine",
+      "label": "合併",
+      "owner": "項目",
+      "phase": "產出",
+      "reads": [
+        "collection_id",
+        "collection_hash",
+        "group_ids",
+        "group_output_ids"
+      ],
+      "retry_attempts": null,
+      "summary": "把各組摘要合成一份",
+      "tools": [],
+      "writes": {
+        "combined_id": "str"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "extract",
+      "label": "抽取",
+      "owner": "項目",
+      "phase": "產出",
+      "reads": [
+        "collection_id",
+        "collection_hash",
+        "combined_id"
+      ],
+      "retry_attempts": null,
+      "summary": "依欄位定義抽值，引文對不回原文的值清空",
+      "tools": [],
+      "writes": {
+        "output_id": "str",
+        "round": "int"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "rule_check",
+      "label": "規則檢查",
+      "owner": "項目",
+      "phase": "審稿",
+      "reads": [
+        "collection_id",
+        "output_id",
+        "round"
+      ],
+      "retry_attempts": null,
+      "summary": "逐條跑規則檢查，結果存 DocStore",
+      "tools": [],
+      "writes": {}
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "judge",
+      "label": "模型評審",
+      "owner": "項目",
+      "phase": "審稿",
+      "reads": [
+        "collection_id",
+        "output_id",
+        "round"
+      ],
+      "retry_attempts": null,
+      "summary": "模型照固定步驟逐項評審，結果存 DocStore",
+      "tools": [],
+      "writes": {}
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "aggregate",
+      "label": "彙總",
+      "owner": "項目",
+      "phase": "審稿",
+      "reads": [
+        "collection_id",
+        "output_id",
+        "round"
+      ],
+      "retry_attempts": null,
+      "summary": "彙總這一輪的檢查結果下判定，每輪寫一筆審稿紀錄",
+      "tools": [],
+      "writes": {
+        "verdict": "str"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "revise",
+      "label": "改寫",
+      "owner": "項目",
+      "phase": "審稿",
+      "reads": [
+        "collection_id",
+        "output_id",
+        "round"
+      ],
+      "retry_attempts": null,
+      "summary": "只帶不合格項與證據重寫，回到規則檢查",
+      "tools": [],
+      "writes": {
+        "output_id": "str",
+        "round": "int"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "output",
+      "label": "產出",
+      "owner": "項目",
+      "phase": "收尾",
+      "reads": [
+        "collection_id"
+      ],
+      "retry_attempts": null,
+      "summary": "選分數最好的一版，寫產出與審稿紀錄",
+      "tools": [],
+      "writes": {
+        "output_id": "str",
+        "status": "str"
+      }
+    },
+    {
+      "capabilities": [],
+      "cells": {
+        "confidence_score": {
+          "reason": "",
+          "state": "—"
+        },
+        "entity_extraction": {
+          "reason": "",
+          "state": "—"
+        },
+        "evaluation": {
+          "reason": "",
+          "state": "—"
+        },
+        "guardrails": {
+          "reason": "",
+          "state": "—"
+        },
+        "hallucination": {
+          "reason": "",
+          "state": "—"
+        },
+        "human_in_the_loop": {
+          "reason": "",
+          "state": "—"
+        },
+        "intent_recognition": {
+          "reason": "",
+          "state": "—"
+        },
+        "long_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "observability": {
+          "reason": "",
+          "state": "—"
+        },
+        "planning": {
+          "reason": "",
+          "state": "—"
+        },
+        "short_term_memory": {
+          "reason": "",
+          "state": "—"
+        },
+        "state_management": {
+          "reason": "",
+          "state": "—"
+        },
+        "tool_calling": {
+          "reason": "",
+          "state": "—"
+        }
+      },
+      "checkpoints": [],
+      "declared": true,
+      "flow": null,
+      "guardrails": [],
+      "id": "fail",
+      "label": "標失敗",
+      "owner": "項目",
+      "phase": "收尾",
+      "reads": [
+        "collection_id",
+        "error"
+      ],
+      "retry_attempts": null,
+      "summary": "集合標 fail，寫下原因",
+      "tools": [],
+      "writes": {
+        "error": "str",
+        "status": "str"
+      }
+    }
+  ],
+  "prompts": [],
+  "raw_graph": "---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tload(load)\n\tredact(redact)\n\tgroup(group)\n\tselect_examples(select_examples)\n\tsummarize(summarize)\n\tcombine(combine)\n\textract(extract)\n\trule_check(rule_check)\n\tjudge(judge)\n\taggregate(aggregate)\n\trevise(revise)\n\toutput(output)\n\tfail(fail)\n\t__end__([<p>__end__</p>]):::last\n\t__start__ --> load;\n\taggregate -.-> fail;\n\taggregate -.-> output;\n\taggregate -.-> revise;\n\tcombine --> extract;\n\textract --> rule_check;\n\tgroup --> select_examples;\n\tjudge --> aggregate;\n\tload --> redact;\n\tredact -.-> fail;\n\tredact -.-> group;\n\trevise --> rule_check;\n\trule_check --> judge;\n\tselect_examples -.-> fail;\n\tselect_examples -.-> summarize;\n\tsummarize --> combine;\n\tfail --> __end__;\n\toutput --> __end__;\n\tclassDef default fill:#f2f0ff,line-height:1.2\n\tclassDef first fill-opacity:0\n\tclassDef last fill:#bfb6fc\n",
+  "requirement_coverage": {
+    "declared": false
+  },
+  "schema": 1,
+  "slots": [],
+  "slug": "docflow_inner",
+  "sources": [
+    {
+      "declares": "產生器設定：prompt、slot、非節點檢查點",
+      "path": "inner.graphdoc.toml"
+    },
+    {
+      "declares": "節點標籤（流程圖上的節點名稱、設計節點代號、菱形的判斷）",
+      "path": "inner.node_labels.toml"
+    }
+  ],
+  "title": "docflow 內層圖：處理一個集合",
+  "tools": [],
+  "undeclared": {
+    "checkpoints": [
+      "intent_recognition",
+      "entity_extraction",
+      "tool_calling",
+      "state_management",
+      "short_term_memory",
+      "long_term_memory",
+      "planning",
+      "human_in_the_loop",
+      "guardrails",
+      "confidence_score",
+      "observability",
+      "evaluation",
+      "hallucination"
+    ],
+    "nodes": [],
+    "tools": []
+  }
+}

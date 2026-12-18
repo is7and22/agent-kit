@@ -1,0 +1,3 @@
+# 外層圖（實驗）的 graphdoc 設定。內層圖以子圖展開（run:*）
+title = "docflow 外層圖：實驗"
+node_labels = "experiment.node_labels.toml"

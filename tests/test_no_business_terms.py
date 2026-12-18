@@ -71,7 +71,7 @@ FORBIDDEN_ZH = (
 # 含禁用字、但本身不是業務名詞的詞，比對前先拿掉（「客戶端」是 client side）
 ALLOWED_ZH = ("客戶端",)
 
-SCANNED_DIRS = ("chat", "contracts", "eval", "graphdoc", "infra", "tests", ".github")
+SCANNED_DIRS = ("chat", "contracts", "docflow", "eval", "graphdoc", "infra", "tests", ".github")
 SCANNED_SUFFIXES = {
     ".py", ".md", ".toml", ".yml", ".yaml", ".json", ".cfg", ".ini", ".txt",
     ".sh", ".sql", ".html", ".js", ".j2", "",

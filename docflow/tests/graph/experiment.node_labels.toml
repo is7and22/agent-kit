@@ -1,0 +1,81 @@
+# 由 dev.docflow.introspect.labels_toml 產生，不手改
+
+[nodes."dataset"]
+label = "讀資料集"
+domain = "docflow.dataset"
+
+[nodes."experiment"]
+label = "對照參考答案"
+domain = "docflow.experiment"
+
+[nodes."report"]
+label = "彙整報告"
+domain = "docflow.report"
+
+[nodes."run:load"]
+label = "載入"
+domain = "docflow.load"
+
+[nodes."run:redact"]
+label = "遮蔽"
+domain = "docflow.redact"
+
+[nodes."run:group"]
+label = "分組"
+domain = "docflow.group"
+
+[nodes."run:select_examples"]
+label = "選範例"
+domain = "docflow.select_examples"
+
+[nodes."run:summarize"]
+label = "摘要"
+domain = "docflow.summarize"
+
+[nodes."run:combine"]
+label = "合併"
+domain = "docflow.combine"
+
+[nodes."run:extract"]
+label = "抽取"
+domain = "docflow.extract"
+
+[nodes."run:rule_check"]
+label = "規則檢查"
+domain = "docflow.rule_check"
+
+[nodes."run:judge"]
+label = "模型評審"
+domain = "docflow.judge"
+
+[nodes."run:aggregate"]
+label = "彙總"
+domain = "docflow.aggregate"
+
+[nodes."run:revise"]
+label = "改寫"
+domain = "docflow.revise"
+
+[nodes."run:output"]
+label = "產出"
+domain = "docflow.output"
+
+[nodes."run:fail"]
+label = "標失敗"
+domain = "docflow.fail"
+
+[nodes."run"]
+label = "跑內層圖"
+domain = "docflow.run"
+
+[routes.fan_out]
+label = "有幾組"
+
+[routes.fan_out_cases]
+label = "有幾筆案例"
+
+[routes.route_after_aggregate]
+label = "判定是什麼"
+
+[routes.route_after_redact]
+label = "遮蔽成功了嗎"
