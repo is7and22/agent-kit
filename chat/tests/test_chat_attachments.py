@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import itertools
 import json
@@ -20,6 +21,7 @@ from dev.chat.attachments import Attachment, current_attachments, split_user_con
 from dev.chat.core import RecordingConfig, TurnInput, TurnRecording, collect_turn, run_turn
 from dev.chat.declare import text_reply_node
 from dev.chat.intent_router import IntentRouter
+from dev.chat.intent_classifier import IntentResult
 from dev.chat.mcp_entry import run_mcp_turn
 from dev.chat.record import record_turns
 from dev.chat.state import ChatState
@@ -70,7 +72,7 @@ class FakeStore:
 class Agent:
     """一個 flow 的 `IntentRouter`，記下節點每一輪看到的訊息與附檔。"""
 
-    def __init__(self) -> None:
+    def __init__(self, classifier: Any = None) -> None:
         self.seen: list[tuple[list[str], tuple[Attachment, ...], bool | None]] = []
         self.saver = MemorySaver()
 
@@ -84,7 +86,7 @@ class Agent:
         builder.add_node("reply", reply)
         builder.add_edge(START, "reply")
         builder.add_edge("reply", END)
-        self.router = IntentRouter(flows={"main": builder.compile()}, default_flow="main", checkpointer=self.saver)
+        self.router = IntentRouter(flows={"main": builder.compile()}, default_flow="main", checkpointer=self.saver, intent_classifier=classifier)
 
 
 def _app(agent: Any, store: FakeStore) -> FastAPI:
@@ -207,6 +209,87 @@ async def test_document_only_is_still_a_user_turn(legacy: bool) -> None:
     assert [(a.question, a.turn_kind) for a in store.answers] == [("", TurnKind.MESSAGE)]
 
 
+async def test_document_only_does_not_call_classifier() -> None:
+    """會紅：拿空字串去呼叫分類模型（有的供應商不收，整輪失敗）。"""
+    asked: list[str] = []
+
+    class Classifier:
+        async def classify(self, text: str) -> IntentResult:
+            asked.append(text)
+            return IntentResult(name="main", confidence=1.0)
+
+    agent, store = Agent(Classifier()), FakeStore()
+    app = _app(agent.router, store)
+    await _post(app, [DOCUMENT])
+    assert asked == [] and agent.seen[0][1] == (EXPECTED,)
+    await _post(app, CONTENT)
+    assert asked == ["請看這份檔案"]
+
+
+@pytest.mark.parametrize("other", [{"resume": {"confirmed": True}}, {"tool_results": [{"tool_call_id": "c1", "content": "ok"}]}])
+async def test_resume_and_tool_result_turns_have_no_attachments(other: dict[str, Any]) -> None:
+    seen: list[tuple[Attachment, ...]] = []
+
+    class Plain:
+        async def astream_events(self, message: str | None, **kwargs: Any) -> Any:
+            seen.append(current_attachments())
+            yield {"event": "done", "data": "{}"}
+
+        async def aresume_events(self, decision: object, **kwargs: Any) -> Any:
+            seen.append(current_attachments())
+            yield {"event": "done", "data": "{}"}
+
+        async def pending_interrupts(self, thread_id: str) -> list[str]:
+            return ["i1"]
+
+    turn = TurnInput(
+        agent=Plain(), thread_id="t", run_id="r", common={}, attachments=(EXPECTED,), answered=frozenset({"i1"}), **other
+    )
+    await collect_turn(run_turn(turn))
+    assert seen == [()]
+    assert turn.turn_kind is not TurnKind.MESSAGE
+
+
+async def test_concurrent_turns_and_sync_nodes_see_only_their_own() -> None:
+    seen: dict[str, tuple[Attachment, ...]] = {}
+    started = 0
+    all_started = asyncio.Event()
+
+    async def gate(state: ChatState) -> dict[str, Any]:
+        nonlocal started
+        started += 1
+        if started == 4:
+            all_started.set()
+        await all_started.wait()
+        return {}
+
+    def read(state: ChatState) -> dict[str, Any]:  # 同步節點在執行緒池跑
+        seen[str(state["messages"][-1].content)] = current_attachments()
+        return {}
+
+    builder = StateGraph(ChatState)
+    builder.add_node("gate", gate)
+    builder.add_node("read", read)
+    builder.add_edge(START, "gate")
+    builder.add_edge("gate", "read")
+    builder.add_edge("read", END)
+    router = IntentRouter(flows={"main": builder.compile()}, default_flow="main", checkpointer=MemorySaver())
+
+    files = {f"q{i}": (Attachment("url", f"https://example.test/{i}"),) if i % 2 else () for i in range(4)}
+    await asyncio.wait_for(
+        asyncio.gather(
+            *(
+                run_mcp_turn(
+                    router, agent_id=AGENT_ID, identity=IDENTITY, client_thread_id=q, message=q, attachments=a
+                )
+                for q, a in files.items()
+            )
+        ),
+        timeout=10,
+    )
+    assert seen == files
+
+
 async def test_bad_content_is_422_without_echoing_it() -> None:
     agent, store = Agent(), FakeStore()
     bad = {"type": "document", "source": {"type": "data", "value": B64}}
@@ -243,6 +326,7 @@ def test_unsupported_part_is_skipped_when_something_else_remains() -> None:
 @pytest.mark.parametrize(
     "content",
     [
+        [],
         [IMAGE],
         ["不是物件"],
         [{"type": "text"}],

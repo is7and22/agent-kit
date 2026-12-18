@@ -58,4 +58,19 @@ authorized: 「剛好可以擴充 ai 對話的 ui 元件.讓可以支持檔案�
 3. 使用者訊息是「文字＋一個 document」的陣列：紀錄的 `question` 只有文字、沒有 base64；agent 拿得到那個附檔（mimeType、filename、內容）。三個入口各一支測試。會紅：仍 `json.dumps` 整段
 4. content 是純字串的舊請求行為不變。會紅：字串被當成陣列處理
 5. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；diff 審查（中級）；併 main 並 push，傳 [完成] 後停
+
+## 進度
+
 - 17:30 session-window：派出 backend-ak-record-detail
+- 17:31 backend-ak-record-detail：開工，讀單與收尾規則，載 `python-expert`；Postgres 用臨時容器
+- 17:39 backend-ak-record-detail：實作、測試、審查完成
+  - 附檔介面：節點呼叫 `dev.chat.attachments.current_attachments()`，三個入口都經 `TurnInput.attachments`（MCP 是 `run_mcp_turn(attachments=)`，沒傳是空的）。用 contextvar 不放 graph state，base64 才不會進 checkpoint。續答與工具結果的輪次是空的
+  - 驗收 1：`tests/test_record_detail_end_to_end.py`（Postgres，`RecordStore` 與管理端單筆都讀回，沒交是 None）、`test_detail_round_trip`（清單查詢也帶）
+  - 驗收 2：`test_setup_adds_detail_to_existing_table`（舊列 None、補欄後可寫可讀、寫入後不能改；`setup=False` 還沒補時只少這一欄）
+  - 驗收 3、4：`chat/tests/test_chat_attachments.py`（`/run`、`/invoke`、MCP、`run_turn`；紀錄與 checkpoint 沒有 base64；純字串不變）
+  - 驗收 5：3.11 與 3.14 各 1300 passed、1 skipped；lint-imports、mypy、`pre-commit run --all-files` 綠
+  - 暫定：只傳檔、沒打字算使用者送出的一輪，不走開場 flow、不呼叫分類器（理由：當成 agent 主動開場會重跑開場白，檔案沒人處理）
+  - 暫定：content 陣列格式不對、是空的、或整則只有圖片聲音影片回 422；跟文字或 document 混在一起的圖片略過並記 warning（理由：靜默略過整則會變成空訊息）
+  - 暫定：檔名讀 `metadata.filename`，沒有再讀那一項上的 `filename`（理由：協定的 document 沒有檔名欄位）
+  - 暫定：管理端單筆多帶 `detail`，列表不帶（同依據與追問）
+  - diff 審查：唯讀子代理載 `python-expert`，必修 0、可修 5，都已修：只傳檔時不拿空字串呼叫分類器；空陣列回 422；續答與工具結果的輪次在核心就不交附檔；補並行、同步節點、續答的測試；README 寫明 loguru 要設 `diagnose=False`，否則節點解碼失敗時 log 會帶附檔開頭。不修：舊表缺的是較早的欄位時，warning 會先報缺 `detail` 再重試（原本分批重試就如此，資料不會寫錯）

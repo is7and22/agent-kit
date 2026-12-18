@@ -320,9 +320,10 @@ async def read_file(state):
 - 附檔不進提問、不進紀錄的 `question`、不進 graph state 與 checkpoint，也不會自動送進模型；要送由 agent 自己送
 - 三個入口同一個取法。`/run`、`/invoke` 從 body 拆；MCP 由工具傳 `run_mcp_turn(attachments=[Attachment(...)])`，沒傳是空的；直接呼叫 `run_turn` 的放 `TurnInput.attachments`。手上是 content 陣列時用 `split_user_content` 拆成文字與附檔
 - 只屬於帶它來的那一輪。續答、客戶端工具結果回來的那一輪拿到的是空的；`interrupt()` 續答時節點會從頭重跑，那時也取不到，所以中斷後還要用的東西先在前一個節點存進 state（存解析結果或檔案編號，不存 base64）
-- 只傳檔、沒打字時提問是空字串，仍算使用者送出的一輪（`turn_kind` 是 `message`，不走 `entry_flow`），訊息列會多一則空的 `HumanMessage`
-- 圖片、聲音、影片不支援：略過並記 warning；整則只有這些時回 422。`document` 缺 `source`、`value`，或 `data` 缺 `mimeType` 也回 422
+- 只傳檔、沒打字時提問是空字串，仍算使用者送出的一輪（`turn_kind` 是 `message`，不走 `entry_flow`），訊息列會多一則空的 `HumanMessage`。分流不呼叫分類器，走目前的 flow 或 `default_flow`；自己把 `messages` 送進模型的節點要先處理空訊息，有些供應商不收
+- 圖片、聲音、影片不支援：略過並記 warning；整則只有這些、或陣列是空的回 422。`document` 缺 `source`、`value`，或 `data` 缺 `mimeType` 也回 422
 - 內容、檔名、mimeType、網址都是客戶端給的，不可信。kit 不解碼、不限大小、不下載；抓 `url` 之前由 agent 檢查能不能連
+- 正式環境的 loguru sink 設 `diagnose=False`：預設會在 traceback 印出變數值，節點解碼失敗時 log 會帶到附檔內容的開頭
 
 ## 對話紀錄與訊號
 

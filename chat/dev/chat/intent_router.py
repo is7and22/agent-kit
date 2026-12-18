@@ -548,6 +548,9 @@ class IntentRouter:
                 return {"intent": (active_flow or default_flow), "confidence": 1.0 if active_flow else 0.0}
             # content 型別上可能是 list（多段內容）；extract_text 對字串不改行為
             text = extract_text(last_human.content)
+            if not text:
+                # 只傳檔、沒打字：沒有文字可分類，不拿空字串去呼叫模型
+                return {"intent": (active_flow or default_flow), "confidence": 1.0}
             negation = _has_negation_cue(text, self._negation_markers)
 
             # ── 表單內，注入了偵測器 ────────────────────────────────────────

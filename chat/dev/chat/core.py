@@ -179,7 +179,8 @@ class TurnInput:
     run_id: str
     common: Mapping[str, Any]
     message: str | None = None
-    # 使用者訊息帶的附檔，節點用 `dev.chat.attachments.current_attachments` 取；不進 `question`
+    # 使用者訊息帶的附檔，節點用 `dev.chat.attachments.current_attachments` 取；不進 `question`。
+    # 只在訊息輪有效：同時給了 `resume` 或 `tool_results` 時不交給節點
     attachments: tuple[Attachment, ...] = ()
     tool_results: list[dict[str, str]] | None = None
     resume: object = None
@@ -200,11 +201,15 @@ class TurnInput:
     def turn_kind(self) -> TurnKind:
         if self.resume is not None:
             return TurnKind.RESUME
-        if self.message or self.attachments:
+        if self.message or self.message_attachments:
             return TurnKind.MESSAGE
         if self.tool_results:
             return TurnKind.TOOL_RESULTS
         return TurnKind.AGENT_INITIATED
+
+    @property
+    def message_attachments(self) -> tuple[Attachment, ...]:
+        return () if self.resume is not None or self.tool_results else self.attachments
 
     @property
     def question(self) -> str:
@@ -419,7 +424,7 @@ def _source(turn: TurnInput, agent: ChatAgent, kwargs: dict[str, Any]) -> AsyncI
     if turn.tool_results:
         return agent.astream_events(message=None, tool_results=turn.tool_results, **kwargs)
     # 只傳檔、沒打字：給空字串而不是 None。None 是「沒有新訊息」，停在中斷時只會重送卡片
-    return agent.astream_events(message=(turn.message or "") if turn.attachments else turn.message, **kwargs)
+    return agent.astream_events(message=(turn.message or "") if turn.message_attachments else turn.message, **kwargs)
 
 
 def run_turn(turn: TurnInput) -> AsyncIterator[BaseEvent]:
@@ -519,7 +524,7 @@ async def _run(turn: TurnInput) -> AsyncIterator[BaseEvent]:  # noqa: C901 — �
     with (
         collect_pending_signals() as pending,
         collect_record_part() as part,
-        provide_attachments(turn.attachments),
+        provide_attachments(turn.message_attachments),
     ):
         try:
             async for item in _source(turn, agent, kwargs):

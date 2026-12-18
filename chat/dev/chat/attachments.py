@@ -51,7 +51,7 @@ class Attachment:
 def split_user_content(content: Sequence[object]) -> tuple[str, tuple[Attachment, ...]]:
     """AG-UI 的 content 陣列 → （提問文字，附檔）。文字部分依序直接接起來，不加分隔。
 
-    圖片、聲音、影片等其他種類不支援：有別的內容可處理時略過並記 warning（只記種類）。格式不對，或
+    圖片、聲音、影片等其他種類不支援：有別的內容可處理時略過並記 warning（只記種類）。格式不對，空陣列，或
     整則都是不支援的種類，丟 `ValueError`（訊息不帶內容）：略過的話會變成一則空訊息，使用者以為送到了。
     """
     texts: list[str] = []
@@ -71,9 +71,9 @@ def split_user_content(content: Sequence[object]) -> tuple[str, tuple[Attachment
             attachments.append(_document(part, where))
         else:
             unsupported.append(str(kind)[:40])
+    if not texts and not attachments:
+        raise ValueError("content 沒有可處理的內容，只支援 text 與 document")
     if unsupported:
-        if not texts and not attachments:
-            raise ValueError("content 沒有可處理的內容，只支援 text 與 document")
         logger.warning("[attachments] 略過不支援的內容種類 | types={}", unsupported)
     return "".join(texts), tuple(attachments)
 
