@@ -1,6 +1,9 @@
 """儲存層 port：項目全文、附件、遮蔽後的項目、各層產出、檢查結果、審稿紀錄、冪等鍵。
 
-state 只放 id、hash 與短的值；節點要全文時自己從這裡讀。`InMemoryDocStore` 是記憶體實作，
+state 只放 id、hash 與短的值；節點要全文時自己從這裡讀。
+
+介面是同步的：節點在事件迴圈裡直接呼叫。實作若要走網路（例如遠端資料庫），每次呼叫要短，
+或在實作內部自己排程；慢的實作會擋住同一個 worker 上平行的摘要。`InMemoryDocStore` 是記憶體實作，
 開發、測試與實測腳本用；正式環境由項目照 `DocStore` 實作一份注入。
 
 讀遮蔽後的項目時找不到就 raise，不退回原文：遮蔽失敗而靜默送出原文不會有任何錯誤訊息，
@@ -59,8 +62,8 @@ class DocStore(Protocol):
     def put_result(self, result: Result) -> None: ...
     def result(self, collection_id: str) -> Result | None: ...
 
-    def step(self, key: StepKey) -> Any | None: ...
-    def put_step(self, key: StepKey, value: Any) -> None: ...
+    def step(self, key: StepKey) -> str | None: ...
+    def put_step(self, key: StepKey, output_id: str) -> None: ...
 
     def put_case(self, case: Mapping[str, Any]) -> None: ...
     def case(self, case_id: str) -> Mapping[str, Any]: ...
@@ -80,7 +83,7 @@ class InMemoryDocStore:
         self._checks: dict[tuple[str, int], dict[str, list[CheckResult]]] = {}
         self._reviews: dict[str, list[Review]] = {}
         self._results: dict[str, Result] = {}
-        self._steps: dict[StepKey, Any] = {}
+        self._steps: dict[StepKey, str] = {}
         self._cases: dict[str, Mapping[str, Any]] = {}
         self._reports: dict[str, Mapping[str, Any]] = {}
 
@@ -155,11 +158,11 @@ class InMemoryDocStore:
     def result(self, collection_id: str) -> Result | None:
         return self._results.get(collection_id)
 
-    def step(self, key: StepKey) -> Any | None:
+    def step(self, key: StepKey) -> str | None:
         return self._steps.get(key)
 
-    def put_step(self, key: StepKey, value: Any) -> None:
-        self._steps[key] = value
+    def put_step(self, key: StepKey, output_id: str) -> None:
+        self._steps[key] = output_id
 
     def put_case(self, case: Mapping[str, Any]) -> None:
         self._cases[str(case["id"])] = case

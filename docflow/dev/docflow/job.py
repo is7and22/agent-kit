@@ -37,7 +37,11 @@ def submit_collection(submitter: TaskSubmitter, source: str, *, queue: str | Non
 
 
 def collection_task(graph: CompiledStateGraph) -> Callable[..., dict[str, Any]]:
-    """執行端的同步函式：跑完內層圖，回最後的 state。"""
+    """執行端的同步函式：跑完內層圖，回最後的 state。
+
+    內部用 `asyncio.run`，所以要在沒有事件迴圈的執行緒裡呼叫（Celery worker 就是）。
+    已經在 async 程式裡的，直接 `await graph.ainvoke(...)`，不要經這個函式。
+    """
     def run(source: str, thread_id: str | None = None) -> dict[str, Any]:
         config: RunnableConfig = {"configurable": {"thread_id": thread_id or thread_id_for(source)}}
         state: DocflowState = {"source": source}

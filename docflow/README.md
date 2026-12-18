@@ -8,7 +8,7 @@
 
 只往 `dev-contracts`、`dev-prompts`、`dev-eval` 依賴，`.importlinter` 的 `docflow-deps` 守著。實測腳本另外要 `dev-infra` 的 checkpointer 與 sqlite checkpointer，放在選用安裝 `[bench]`。
 
-模型、checkpointer、儲存層都由組裝根注入。
+模型、checkpointer、儲存層都由組裝根注入。`DocStore` 是同步介面，節點在事件迴圈裡直接呼叫：實作若走網路，每次呼叫要短，慢的實作會擋住同一個 worker 上平行的摘要。
 
 ## 12 個部分
 
@@ -17,10 +17,10 @@
 | 載入 | `Loader.load(source) -> Collection` | 無。缺的來源寫在 `Collection.missing`，原樣進產出 | `load` |
 | 遮蔽 | `Redactor.redact(item) -> Item` | 無。沒設就建不了圖；丟例外或回空字串，集合標 fail，不送原文 | `redact` |
 | 分組 | `Grouper.group(items) -> list[Group]` | `DefaultGrouper`：小批整批一組；可依欄位分組；依天切段、每段有上限、相鄰小段合併、沒時間的放最後 | `group` |
-| 選範例 | `ExampleSelector.select(collection, k, exclude)` | `NoExamples`；`PoolExampleSelector` 從範例池挑。評估模式節點一律排除本集合，選回來再濾一次 | `select_examples` |
+| 選範例 | `ExampleSelector.select(collection, k, exclude)` | `NoExamples`；`PoolExampleSelector` 從範例池挑。評估模式節點一律排除本集合，選回來再濾一次。挑到的範例經同一個 Redactor 遮蔽，遮蔽失敗集合標 fail | `select_examples` |
 | 摘要 | `Summarizer.run(group, items, prompt, examples) -> Output` | `LlmSummarizer`，提示詞走 `dev.prompts` | `summarize`，每組一個 `Send` 平行跑 |
 | 合併 | `Combiner.run(outputs, budget) -> Output` | `TreeCombiner`；另有 `MapReduceCombiner`、`RefineCombiner`、`ConcatCombiner`；`skip_if` 設跳過條件（預設只有一份就不合併） | `combine` |
-| 抽取 | `Extractor.run(text, schema, sources) -> Extraction` | `LlmExtractor`：回 JSON，每個值附項目 id 與引文；引文去掉空白後對不回那一件原文，值就清空 | `extract` |
+| 抽取 | `Extractor.run(text, schema, sources) -> Extraction` | `LlmExtractor`：回 JSON，每個值附項目 id 與引文；引文去掉空白後對不回那一件原文，值就清空。回應解析不了時 `Extraction.error` 非空，圖記一條阻擋的 `docflow.extract_parsed`，每輪都算，最後是高風險 | `extract` |
 | 規則檢查 | `RuleCheck.check(output) -> CheckResult` | 無 | `rule_check` |
 | 模型評審 | `Judge.judge(output, source, rubric) -> list[CheckResult]` | `StepJudge`：固定評估步驟；判定可設二元，或分數加門檻；評審模型可以另外注入。沒回到的項目算不過 | `judge` |
 | 彙總 | `Aggregator.decide(results, round) -> Verdict` | `DefaultAggregator`：阻擋項有不過的，還有輪數就 revise，沒有就 high_risk；產出本身是空的就 fail | `aggregate` |
@@ -42,7 +42,7 @@
 | `Review` | round、output_id、results、verdict（pass／revise／high_risk／fail）、score |
 | `Result` | 一個集合的結果：verdict、選用的 output_id、每輪 reviews、missing、error |
 
-冪等鍵是 `(collection hash, step, step_version)`。摘要、合併、抽取在內容與設定都沒變時沿用上次的產出；step_version 由 `DocflowConfig.step_versions`、實作類別名、實作的 `settings()`、提示詞指紋與輸入組成。審稿每次都重跑。
+冪等鍵是 `(collection hash, step, step_version)`。摘要、合併、抽取在內容與設定都沒變時沿用上次的產出。step_version 由這幾樣組成：`DocflowConfig.step_versions`、實作類別名、實作的 `settings()`（預設實作帶模型名稱、提示詞指紋與參數），以及這一步實際的輸入（遮蔽後的文字、範例內容、各組摘要、抽取用的原文）。產出 id 後面接鍵的指紋，設定來回切換（例如評估模式與正式模式）時各用各的產出。自己寫的實作要把會影響產出的參數放進 `settings()`，否則改了參數會沿用舊產出；不方便的話改 `step_versions`。抽取回應解析不了的那次不記冪等鍵。審稿每次都重跑。
 
 ## 最小用法
 
@@ -75,7 +75,7 @@ result = store.result("batch-17")    # verdict、選用版本、每輪審稿
 ```python
 from dev.docflow import TASK_NAME, collection_task, submit_collection
 
-handlers = {TASK_NAME: collection_task(graph)}   # 執行端（Celery worker 或 InProcessSubmitter）
+handlers = {TASK_NAME: collection_task(graph)}   # 執行端：Celery worker，或沒有事件迴圈的執行緒（內部用 asyncio.run）
 submit_collection(submitter, "batch-17")         # 派工端，預設 queue="batch"
 ```
 
@@ -130,7 +130,7 @@ flowchart TB
     d1{"有幾組"}
     n4 --> d1
     d1 -->|"每組平行摘要"| n5
-    d1 -->|"沒有任何項目"| n13
+    d1 -->|"沒有任何項目，或範例遮蔽失敗"| n13
     d2{"判定是什麼"}
     n10 --> d2
     d2 -->|"阻擋項不過、還有改寫輪數"| n11
@@ -141,8 +141,8 @@ flowchart TB
 
 - 每個非邊界節點的 `NodeSpec.semantic_tag` 是 `docflow.<部分>`（`describe(graph)` 讀得到），`kind` 用固定的 `NodeKind`：會呼叫模型的五個部分是 LLM，其他是 COMPUTE。產出與標失敗兩個收尾節點標 `docflow.output`、`docflow.fail`
 - 節點用 `node_io` 宣告讀寫的 state key
-- state 只放 id、hash 與短的值。項目全文、遮蔽後全文、各層產出、檢查結果、審稿紀錄都在 `DocStore`，節點要用時自己讀。每個節點回傳前檢查 state 字串，超過 `max_state_chars`（預設 512）就 raise
-- 遮蔽有三道：建圖時沒有 `redactor` 就 raise；遮蔽失敗走標失敗，後面呼叫模型的節點都不會跑；`DocStore.redacted()` 找不到遮蔽後的版本就 raise，不退回原文
+- state 只放 id、hash 與短的值。項目全文、遮蔽後全文、各層產出、檢查結果、審稿紀錄都在 `DocStore`，節點要用時自己讀。每個節點回傳前檢查 state 字串，超過 `max_state_chars`（預設 512）就 raise；輸入的 `source` 也照同一個上限檢查
+- 遮蔽有三道：建圖時沒有 `redactor` 就 raise；項目或範例遮蔽失敗走標失敗，後面呼叫模型的節點都不會跑；`DocStore.redacted()` 找不到遮蔽後的版本就 raise，不退回原文
 - 改寫回到規則檢查，不回摘要。彙總的實作就算判 revise，輪數用完時路由一律改判 high_risk
 - 產出節點選分數最好的一版：有通過的就從通過的版本裡挑，沒有就從全部版本挑
 
@@ -187,7 +187,7 @@ flowchart TB
         d1{"有幾組"}
         n7 --> d1
         d1 -->|"每組平行摘要"| n8
-        d1 -->|"沒有任何項目"| n16
+        d1 -->|"沒有任何項目，或範例遮蔽失敗"| n16
         d2{"判定是什麼"}
         n13 --> d2
         d2 -->|"阻擋項不過、還有改寫輪數"| n14
@@ -204,10 +204,11 @@ flowchart TB
     d3{"有幾筆案例"}
     n1 --> d3
     d3 -->|"每筆案例平行跑內層圖"| n2
+    d3 -->|"資料集是空的"| n18
 ```
 <!-- /graphdoc:docflow_experiment -->
 
-外層一律用評估模式建內層圖，選範例時排除本集合。內層圖當子圖用，每筆案例一個 `Send`。報告的形狀照 `dev.eval`（`run_at`、`cases_version`、`summary`、`results`），檔名用 `dev.eval.run_tag.build_run_tag`。
+外層一律用評估模式建內層圖，選範例時排除本集合。排除靠 `Example.collection_id` 跟 Loader 回的集合 id 相同；範例池的 id 寫法要跟 Loader 一致，不然排不掉。內層圖當子圖用，每筆案例一個 `Send`。報告的形狀照 `dev.eval`（`run_at`、`cases_version`、`summary`、`results`），檔名用 `dev.eval.run_tag.build_run_tag`。
 
 ## 重產圖
 

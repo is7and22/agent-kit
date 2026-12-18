@@ -117,10 +117,15 @@ class FieldSpec:
 
 @dataclass(frozen=True)
 class Extraction:
-    """抽取結果。引文對不回原文的值是 None，`evidence` 沒有那個欄位。"""
+    """抽取結果。引文對不回原文的值是 None，`evidence` 沒有那個欄位。
+
+    `error` 非空表示整個回應沒抽成（例如解析不了），跟「模型說沒有這個值」分開：
+    圖會記一條阻擋的檢查 `docflow.extract_parsed`，這次的產出不記冪等鍵。
+    """
 
     fields: Mapping[str, Any]
     evidence: Mapping[str, tuple[Evidence, ...]] = field(default_factory=dict)
+    error: str = ""
 
 
 class Extractor(Protocol):

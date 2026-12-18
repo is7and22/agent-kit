@@ -31,6 +31,10 @@
             {
               "label": "每筆案例平行跑內層圖",
               "target": "run"
+            },
+            {
+              "label": "資料集是空的",
+              "target": "experiment"
             }
           ]
         }
@@ -88,7 +92,7 @@
                     "target": "run:summarize"
                   },
                   {
-                    "label": "沒有任何項目",
+                    "label": "沒有任何項目，或範例遮蔽失敗",
                     "target": "run:fail"
                   }
                 ]
@@ -617,6 +621,7 @@
       "writes": {
         "collection_hash": "str",
         "collection_id": "str",
+        "error": "str",
         "missing_count": "int",
         "round": "int",
         "status": "str"
@@ -839,10 +844,12 @@
         "collection_id"
       ],
       "retry_attempts": null,
-      "summary": "挑摘要用的範例；評估模式一律排除本集合",
+      "summary": "挑摘要用的範例並遮蔽；評估模式一律排除本集合",
       "tools": [],
       "writes": {
-        "example_ids": "list[str]"
+        "error": "str",
+        "example_ids": "list[str]",
+        "status": "str"
       }
     },
     {
@@ -919,7 +926,7 @@
       "summary": "一組一次模型呼叫寫摘要；內容與設定沒變就沿用上次",
       "tools": [],
       "writes": {
-        "group_output_ids": "list[str]"
+        "group_outputs": "dict[str, str]"
       }
     },
     {
@@ -990,7 +997,7 @@
         "collection_id",
         "collection_hash",
         "group_ids",
-        "group_output_ids"
+        "group_outputs"
       ],
       "retry_attempts": null,
       "summary": "把各組摘要合成一份",
@@ -1530,7 +1537,7 @@
     }
   ],
   "prompts": [],
-  "raw_graph": "---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tdataset(dataset)\n\texperiment(experiment)\n\treport(report)\n\t__end__([<p>__end__</p>]):::last\n\t__start__ --> dataset;\n\tdataset -.-> run\\3aload;\n\texperiment --> report;\n\trun\\3a__end__ --> experiment;\n\treport --> __end__;\n\tsubgraph run\n\trun\\3aload(load)\n\trun\\3aredact(redact)\n\trun\\3agroup(group)\n\trun\\3aselect_examples(select_examples)\n\trun\\3asummarize(summarize)\n\trun\\3acombine(combine)\n\trun\\3aextract(extract)\n\trun\\3arule_check(rule_check)\n\trun\\3ajudge(judge)\n\trun\\3aaggregate(aggregate)\n\trun\\3arevise(revise)\n\trun\\3aoutput(output)\n\trun\\3afail(fail)\n\trun\\3a__end__(<p>__end__</p>)\n\trun\\3aaggregate -.-> run\\3afail;\n\trun\\3aaggregate -.-> run\\3aoutput;\n\trun\\3aaggregate -.-> run\\3arevise;\n\trun\\3acombine --> run\\3aextract;\n\trun\\3aextract --> run\\3arule_check;\n\trun\\3agroup --> run\\3aselect_examples;\n\trun\\3ajudge --> run\\3aaggregate;\n\trun\\3aload --> run\\3aredact;\n\trun\\3aredact -.-> run\\3afail;\n\trun\\3aredact -.-> run\\3agroup;\n\trun\\3arevise --> run\\3arule_check;\n\trun\\3arule_check --> run\\3ajudge;\n\trun\\3aselect_examples -.-> run\\3afail;\n\trun\\3aselect_examples -.-> run\\3asummarize;\n\trun\\3asummarize --> run\\3acombine;\n\trun\\3afail --> run\\3a__end__;\n\trun\\3aoutput --> run\\3a__end__;\n\tend\n\tclassDef default fill:#f2f0ff,line-height:1.2\n\tclassDef first fill-opacity:0\n\tclassDef last fill:#bfb6fc\n",
+  "raw_graph": "---\nconfig:\n  flowchart:\n    curve: linear\n---\ngraph TD;\n\t__start__([<p>__start__</p>]):::first\n\tdataset(dataset)\n\texperiment(experiment)\n\treport(report)\n\t__end__([<p>__end__</p>]):::last\n\t__start__ --> dataset;\n\tdataset -.-> experiment;\n\tdataset -.-> run\\3aload;\n\texperiment --> report;\n\trun\\3a__end__ --> experiment;\n\treport --> __end__;\n\tsubgraph run\n\trun\\3aload(load)\n\trun\\3aredact(redact)\n\trun\\3agroup(group)\n\trun\\3aselect_examples(select_examples)\n\trun\\3asummarize(summarize)\n\trun\\3acombine(combine)\n\trun\\3aextract(extract)\n\trun\\3arule_check(rule_check)\n\trun\\3ajudge(judge)\n\trun\\3aaggregate(aggregate)\n\trun\\3arevise(revise)\n\trun\\3aoutput(output)\n\trun\\3afail(fail)\n\trun\\3a__end__(<p>__end__</p>)\n\trun\\3aaggregate -.-> run\\3afail;\n\trun\\3aaggregate -.-> run\\3aoutput;\n\trun\\3aaggregate -.-> run\\3arevise;\n\trun\\3acombine --> run\\3aextract;\n\trun\\3aextract --> run\\3arule_check;\n\trun\\3agroup --> run\\3aselect_examples;\n\trun\\3ajudge --> run\\3aaggregate;\n\trun\\3aload --> run\\3aredact;\n\trun\\3aredact -.-> run\\3afail;\n\trun\\3aredact -.-> run\\3agroup;\n\trun\\3arevise --> run\\3arule_check;\n\trun\\3arule_check --> run\\3ajudge;\n\trun\\3aselect_examples -.-> run\\3afail;\n\trun\\3aselect_examples -.-> run\\3asummarize;\n\trun\\3asummarize --> run\\3acombine;\n\trun\\3afail --> run\\3a__end__;\n\trun\\3aoutput --> run\\3a__end__;\n\tend\n\tclassDef default fill:#f2f0ff,line-height:1.2\n\tclassDef first fill-opacity:0\n\tclassDef last fill:#bfb6fc\n",
   "requirement_coverage": {
     "declared": false
   },

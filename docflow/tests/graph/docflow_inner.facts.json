@@ -47,7 +47,7 @@
               "target": "summarize"
             },
             {
-              "label": "沒有任何項目",
+              "label": "沒有任何項目，或範例遮蔽失敗",
               "target": "fail"
             }
           ]
@@ -319,6 +319,7 @@
       "writes": {
         "collection_hash": "str",
         "collection_id": "str",
+        "error": "str",
         "missing_count": "int",
         "round": "int",
         "status": "str"
@@ -541,10 +542,12 @@
         "collection_id"
       ],
       "retry_attempts": null,
-      "summary": "挑摘要用的範例；評估模式一律排除本集合",
+      "summary": "挑摘要用的範例並遮蔽；評估模式一律排除本集合",
       "tools": [],
       "writes": {
-        "example_ids": "list[str]"
+        "error": "str",
+        "example_ids": "list[str]",
+        "status": "str"
       }
     },
     {
@@ -621,7 +624,7 @@
       "summary": "一組一次模型呼叫寫摘要；內容與設定沒變就沿用上次",
       "tools": [],
       "writes": {
-        "group_output_ids": "list[str]"
+        "group_outputs": "dict[str, str]"
       }
     },
     {
@@ -692,7 +695,7 @@
         "collection_id",
         "collection_hash",
         "group_ids",
-        "group_output_ids"
+        "group_outputs"
       ],
       "retry_attempts": null,
       "summary": "把各組摘要合成一份",

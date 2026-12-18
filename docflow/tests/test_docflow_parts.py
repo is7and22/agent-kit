@@ -160,6 +160,13 @@ async def test_extractor_drops_values_whose_quote_does_not_match(quote: str, ite
 async def test_extractor_unparseable_answer_gives_empty_fields() -> None:
     got = await LlmExtractor(Echo("不是 JSON")).run("摘要", [FieldSpec("owner", "負責人")], {"i1": "x"})
     assert got.fields == {"owner": None}
+    assert got.error                     # 跟「模型說沒有」分得開
+
+
+async def test_extractor_no_value_is_not_an_error() -> None:
+    answer = json.dumps({"fields": {"owner": None}})
+    got = await LlmExtractor(Echo(answer)).run("摘要", [FieldSpec("owner", "負責人")], {"i1": "x"})
+    assert got.fields == {"owner": None} and got.error == ""
 
 
 # ── 評審 ─────────────────────────────────────────────
@@ -178,6 +185,13 @@ async def test_score_mode_uses_threshold() -> None:
 async def test_missing_or_broken_judgement_fails(answer: str) -> None:
     got = await StepJudge(Echo(answer)).judge(OUT, "原文", RUBRIC)
     assert got[0].check_id == "grounded" and not got[0].passed
+
+
+async def test_non_numeric_score_fails_instead_of_raising() -> None:
+    answer = json.dumps({"results": [{"id": "grounded", "score": "high"}, {"id": "tone", "score": 0.9}]})
+    got = await StepJudge(Echo(answer), mode="score").judge(OUT, "原文", RUBRIC)
+    assert [(r.check_id, r.passed) for r in got] == [("grounded", False), ("tone", True)]
+    assert "不是數字" in got[0].reason
 
 
 async def test_judge_prompt_has_fixed_steps() -> None:

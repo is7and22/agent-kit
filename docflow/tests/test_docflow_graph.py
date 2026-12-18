@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+
 import pytest
 from docflow_docs import HERE, INNER, LABEL_FILES, OUTER, README, flowchart, inner, outer
 from docflow_fixtures import FakeModel, make_config, meeting_collection
@@ -79,6 +80,14 @@ async def test_node_writing_long_string_to_state_is_refused() -> None:
     config = make_config({}, FakeModel(), loader=LongIdLoader())
     with pytest.raises(StateTooLargeError, match="load.collection_id"):
         await build_inner_graph(config, InMemoryDocStore()).ainvoke({"source": "m1"})
+
+
+async def test_full_text_as_input_source_is_refused() -> None:
+    model = FakeModel()
+    config = make_config({}, model)
+    with pytest.raises(StateTooLargeError, match="source"):
+        await build_inner_graph(config, InMemoryDocStore()).ainvoke({"source": "會議全文" * 200})
+    assert model.total == 0
 
 
 @pytest.mark.parametrize("name", sorted(LABEL_FILES))

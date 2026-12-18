@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from langgraph.graph.state import CompiledStateGraph
+
 from dev.contracts.graph import EdgeSpec, NodeKind, NodeSpec
 from dev.docflow.graph import FRAMEWORK_TAGS, node_tag
 from dev.docflow.parts import Part
@@ -33,7 +35,7 @@ def _tag(node_id: str, data: Any) -> str | None:
 class DocflowGraph:
     """一張 docflow 圖的中立描述。"""
 
-    def __init__(self, compiled: Any, *, xray: bool = False) -> None:
+    def __init__(self, compiled: CompiledStateGraph, *, xray: bool = False) -> None:
         self._graph = compiled.get_graph(xray=1) if xray else compiled.get_graph()
         self._routing = {e.source for e in self._graph.edges if e.conditional}
 
@@ -64,13 +66,13 @@ class DocflowGraph:
         return specs
 
     def graph_edges(self) -> list[EdgeSpec]:
-        return [EdgeSpec(source=e.source, target=e.target, condition=e.data or None) for e in self._graph.edges]
+        return [EdgeSpec(source=e.source, target=e.target, condition=str(e.data) if e.data else None) for e in self._graph.edges]
 
     def flow_names(self) -> list[str]:
         return []
 
 
-def describe(compiled: Any, *, xray: bool = False) -> DocflowGraph:
+def describe(compiled: CompiledStateGraph, *, xray: bool = False) -> DocflowGraph:
     return DocflowGraph(compiled, xray=xray)
 
 
@@ -89,7 +91,7 @@ def _q(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def labels_toml(compiled: Any) -> str:
+def labels_toml(compiled: CompiledStateGraph) -> str:
     """graphdoc 的節點標籤檔（`node_labels`）內容。節點依圖上順序，路由依函式名排序。"""
     graph = compiled.get_graph(xray=1)
     lines = ["# 由 dev.docflow.introspect.labels_toml 產生，不手改", ""]

@@ -25,12 +25,12 @@
 | `dataset` | 項目 | 讀帶版本的資料集，案例存 DocStore | `dataset_path` | `case_ids`（list[str]）、`dataset_hash`（str）、`dataset_version`（str） | — |
 | `experiment` | 項目 | 逐筆案例對參考答案逐項判定 | `case_ids` | `compared_ids`（list[str]） | — |
 | `report` | 項目 | 彙整成 dev.eval 形狀的報告 | `case_ids`、`dataset_version`、`dataset_hash` | `passed`（int）、`report_path`（str）、`run_tag`（str）、`total`（int） | — |
-| `run:load` | 項目 | Loader 讀進集合，項目全文存進 DocStore；state 只留 id 與 hash | `source` | `collection_hash`（str）、`collection_id`（str）、`missing_count`（int）、`round`（int）、`status`（str） | — |
+| `run:load` | 項目 | Loader 讀進集合，項目全文存進 DocStore；state 只留 id 與 hash | `source` | `collection_hash`（str）、`collection_id`（str）、`error`（str）、`missing_count`（int）、`round`（int）、`status`（str） | — |
 | `run:redact` | 項目 | 逐件遮蔽；丟例外或回空字串就整個集合標 fail，不送原文 | `collection_id` | `error`（str）、`status`（str） | — |
 | `run:group` | 項目 | 把遮蔽後的項目分組 | `collection_id` | `group_ids`（list[str]） | — |
-| `run:select_examples` | 項目 | 挑摘要用的範例；評估模式一律排除本集合 | `collection_id` | `example_ids`（list[str]） | — |
-| `run:summarize` | 項目 | 一組一次模型呼叫寫摘要；內容與設定沒變就沿用上次 | `collection_id`、`collection_hash`、`group_id`、`example_ids` | `group_output_ids`（list[str]） | — |
-| `run:combine` | 項目 | 把各組摘要合成一份 | `collection_id`、`collection_hash`、`group_ids`、`group_output_ids` | `combined_id`（str） | — |
+| `run:select_examples` | 項目 | 挑摘要用的範例並遮蔽；評估模式一律排除本集合 | `collection_id` | `error`（str）、`example_ids`（list[str]）、`status`（str） | — |
+| `run:summarize` | 項目 | 一組一次模型呼叫寫摘要；內容與設定沒變就沿用上次 | `collection_id`、`collection_hash`、`group_id`、`example_ids` | `group_outputs`（dict[str, str]） | — |
+| `run:combine` | 項目 | 把各組摘要合成一份 | `collection_id`、`collection_hash`、`group_ids`、`group_outputs` | `combined_id`（str） | — |
 | `run:extract` | 項目 | 依欄位定義抽值，引文對不回原文的值清空 | `collection_id`、`collection_hash`、`combined_id` | `output_id`（str）、`round`（int） | — |
 | `run:rule_check` | 項目 | 逐條跑規則檢查，結果存 DocStore | `collection_id`、`output_id`、`round` | — | — |
 | `run:judge` | 項目 | 模型照固定步驟逐項評審，結果存 DocStore | `collection_id`、`output_id`、`round` | — | — |
@@ -173,7 +173,7 @@ flowchart TB
         d1{"有幾組"}
         n7 --> d1
         d1 -->|"每組平行摘要"| n8
-        d1 -->|"沒有任何項目"| n16
+        d1 -->|"沒有任何項目，或範例遮蔽失敗"| n16
         d2{"判定是什麼"}
         n13 --> d2
         d2 -->|"阻擋項不過、還有改寫輪數"| n14
@@ -190,6 +190,7 @@ flowchart TB
     d3{"有幾筆案例"}
     n1 --> d3
     d3 -->|"每筆案例平行跑內層圖"| n2
+    d3 -->|"資料集是空的"| n18
 ```
 
 未宣告標籤的節點：無
@@ -211,6 +212,7 @@ graph TD;
 	report(report)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> dataset;
+	dataset -.-> experiment;
 	dataset -.-> run\3aload;
 	experiment --> report;
 	run\3a__end__ --> experiment;

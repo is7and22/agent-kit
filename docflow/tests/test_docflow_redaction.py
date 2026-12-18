@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from docflow_fixtures import EmptyRedactor, FakeModel, MaskDigits, RaisingRedactor, make_config, meeting_collection
 
-from dev.docflow import InMemoryDocStore, Verdict, build_inner_graph
+from dev.docflow import Example, InMemoryDocStore, Item, PoolExampleSelector, Verdict, build_inner_graph
 from dev.docflow.store import NotRedactedError
 
 
@@ -51,3 +51,47 @@ async def test_model_only_sees_redacted_text() -> None:
 
     assert seen
     assert not any("5550" in text for text in seen)
+
+
+POOL = PoolExampleSelector((Example(id="e-a", collection_id="other-a", source="別的會議，分機 55501234",
+                                    summary="摘要，分機 55509876"),))
+
+
+async def test_examples_are_redacted_before_reaching_the_model() -> None:
+    seen: list[str] = []
+
+    class Spy(FakeModel):
+        async def ainvoke(self, input, config=None, **kwargs):  # type: ignore[no-untyped-def]
+            seen.append(input[-1].content)
+            return await super().ainvoke(input, config)
+
+    store = InMemoryDocStore()
+    config = make_config({"m1": meeting_collection("m1")}, Spy(), example_selector=POOL, examples_k=1)
+    await build_inner_graph(config, store).ainvoke({"source": "m1"})
+
+    assert any("別的會議" in text for text in seen)          # 範例確實送了
+    assert not any("5550" in text for text in seen)
+    assert "5550" not in store.examples("m1")[0].source
+
+
+class FailsOnExamples:
+    """項目遮得過、範例遮不過。"""
+
+    def redact(self, item: Item) -> Item:
+        if item.id.startswith("e-"):
+            raise RuntimeError(item.text)
+        return MaskDigits().redact(item)
+
+
+async def test_example_redaction_failure_fails_collection_without_model_calls() -> None:
+    model = FakeModel()
+    store = InMemoryDocStore()
+    config = make_config({"m1": meeting_collection("m1")}, model, redactor=FailsOnExamples(),
+                         example_selector=POOL, examples_k=1)
+    state = await build_inner_graph(config, store).ainvoke({"source": "m1"})
+
+    assert state["status"] == "fail"
+    result = store.result("m1")
+    assert result is not None and result.verdict is Verdict.FAIL
+    assert result.error == "範例遮蔽失敗：RuntimeError"
+    assert model.total == 0

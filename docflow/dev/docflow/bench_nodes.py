@@ -289,11 +289,13 @@ async def run_variant(name: str, n_items: int, latency: float, saver: BaseCheckp
         graph = chain_graph([[step] for step in Steps(config, in_state=True).all()], saver)
         nodes = 11
     started = time.perf_counter()
-    await graph.ainvoke({"source": collection.id}, run)
+    try:
+        await graph.ainvoke({"source": collection.id}, run)
+    finally:
+        # 還原，下一組用同一個 checkpointer
+        for attr in ("aput", "aput_writes"):
+            saver.__dict__.pop(attr, None)
     elapsed = time.perf_counter() - started
-    # 還原，下一組用同一個 checkpointer
-    for attr in ("aput", "aput_writes"):
-        saver.__dict__.pop(attr, None)
     return Row(name, nodes, elapsed, meter.bytes, meter.puts, model.calls)
 
 

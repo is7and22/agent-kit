@@ -34,6 +34,7 @@ async def ask(model: ChatModel, prompt: Prompt, **values: object) -> str:
     rendered = prompt.render(**values)
     response = await model.ainvoke([HumanMessage(content=rendered.text)],
                                    config={"metadata": rendered.metadata})
+    # 動態取值：ChatModel 只約定回 BaseMessage，測試替身或包裝過的模型可能直接回字串
     return extract_text(getattr(response, "content", response))
 
 
@@ -54,6 +55,12 @@ def items_text(items: Sequence[Item]) -> str:
     return "\n".join(f"[{i.id}] {i.text}" for i in items)
 
 
+def model_id(model: object) -> str:
+    """模型的識別：類別名加模型名稱。進冪等鍵，換模型就重算。"""
+    name = getattr(model, "model_name", None) or getattr(model, "model", None)  # 動態取值：LangChain 各家欄位名不同
+    return f"{type(model).__name__}:{name or ''}"
+
+
 def _norm(text: str) -> str:
     """比對引文用：去掉所有空白。中文的空白多半是排版，不是內容。"""
     return "".join(text.split())
@@ -65,6 +72,10 @@ def _norm(text: str) -> str:
 class LlmSummarizer:
     def __init__(self, model: ChatModel) -> None:
         self.model = model
+
+    def settings(self) -> str:
+        """提示詞由節點傳入、已在冪等鍵裡；這裡只帶模型。"""
+        return model_id(self.model)
 
     async def run(self, group: Group, items: Sequence[Item], prompt: Prompt,
                   examples: Sequence[Example]) -> Output:
@@ -89,6 +100,11 @@ class _Combiner:
         self.model = model
         self.prompt = prompt or default_prompt("combine")
         self.skip_if = skip_if
+
+    def settings(self) -> str:
+        return "|".join((model_id(self.model) if self.model else "", self.prompt.sha,
+                         getattr(self.skip_if, "__qualname__", repr(self.skip_if)),  # 動態取值：可能是 partial
+                         str(getattr(self, "fan_in", ""))))  # 動態取值：只有 TreeCombiner 有
 
     async def run(self, outputs: Sequence[Output], budget: int) -> Output:
         if not outputs:
@@ -177,6 +193,9 @@ class LlmExtractor:
         self.prompt = prompt or default_prompt("extract")
         self.source_budget = source_budget
 
+    def settings(self) -> str:
+        return f"{model_id(self.model)}|{self.prompt.sha}|{self.source_budget}"
+
     async def run(self, text: str, schema: Sequence[FieldSpec], sources: Mapping[str, str]) -> Extraction:
         if not schema:
             return Extraction(fields={})
@@ -189,10 +208,11 @@ class LlmExtractor:
         raw = await ask(self.model, self.prompt, text=text,
                         schema="\n".join(f"- {f.name}：{f.description}" for f in schema),
                         sources="\n".join(shown))
+        error = ""
         try:
             data = parse_json(raw).get("fields", {})
         except (ValueError, AttributeError):
-            data = {}
+            data, error = {}, "抽取回應解析不了"
         fields: dict[str, Any] = {}
         evidence: dict[str, tuple[Evidence, ...]] = {}
         for spec in schema:
@@ -205,7 +225,7 @@ class LlmExtractor:
                 evidence[spec.name] = (Evidence(item_id=item_id, quote=quote),)
             else:
                 fields[spec.name] = None
-        return Extraction(fields=fields, evidence=evidence)
+        return Extraction(fields=fields, evidence=evidence, error=error)
 
 
 # ── 模型評審 ─────────────────────────────────────────
@@ -259,7 +279,12 @@ class StepJudge:
                 results.append(CheckResult(check_id=item.id, passed=False, blocking=item.blocking,
                                            reason=broken or "評審沒有回這一項", score=0.0))
                 continue
-            score = float(row.get("score") or 0.0)
+            try:
+                score = float(row.get("score") or 0.0)
+            except (TypeError, ValueError):
+                results.append(CheckResult(check_id=item.id, passed=False, blocking=item.blocking,
+                                           reason="評審回的分數不是數字", score=0.0))
+                continue
             passed = bool(row.get("passed")) if self.mode == "binary" else score >= self.threshold
             quote, item_id = str(row.get("quote") or ""), str(row.get("item_id") or "")
             results.append(CheckResult(

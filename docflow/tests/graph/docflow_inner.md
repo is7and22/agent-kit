@@ -22,12 +22,12 @@
 
 | 節點 | 歸屬 | 說明 | 讀 | 寫 | 工具 |
 |---|---|---|---|---|---|
-| `load` | 項目 | Loader 讀進集合，項目全文存進 DocStore；state 只留 id 與 hash | `source` | `collection_hash`（str）、`collection_id`（str）、`missing_count`（int）、`round`（int）、`status`（str） | — |
+| `load` | 項目 | Loader 讀進集合，項目全文存進 DocStore；state 只留 id 與 hash | `source` | `collection_hash`（str）、`collection_id`（str）、`error`（str）、`missing_count`（int）、`round`（int）、`status`（str） | — |
 | `redact` | 項目 | 逐件遮蔽；丟例外或回空字串就整個集合標 fail，不送原文 | `collection_id` | `error`（str）、`status`（str） | — |
 | `group` | 項目 | 把遮蔽後的項目分組 | `collection_id` | `group_ids`（list[str]） | — |
-| `select_examples` | 項目 | 挑摘要用的範例；評估模式一律排除本集合 | `collection_id` | `example_ids`（list[str]） | — |
-| `summarize` | 項目 | 一組一次模型呼叫寫摘要；內容與設定沒變就沿用上次 | `collection_id`、`collection_hash`、`group_id`、`example_ids` | `group_output_ids`（list[str]） | — |
-| `combine` | 項目 | 把各組摘要合成一份 | `collection_id`、`collection_hash`、`group_ids`、`group_output_ids` | `combined_id`（str） | — |
+| `select_examples` | 項目 | 挑摘要用的範例並遮蔽；評估模式一律排除本集合 | `collection_id` | `error`（str）、`example_ids`（list[str]）、`status`（str） | — |
+| `summarize` | 項目 | 一組一次模型呼叫寫摘要；內容與設定沒變就沿用上次 | `collection_id`、`collection_hash`、`group_id`、`example_ids` | `group_outputs`（dict[str, str]） | — |
+| `combine` | 項目 | 把各組摘要合成一份 | `collection_id`、`collection_hash`、`group_ids`、`group_outputs` | `combined_id`（str） | — |
 | `extract` | 項目 | 依欄位定義抽值，引文對不回原文的值清空 | `collection_id`、`collection_hash`、`combined_id` | `output_id`（str）、`round`（int） | — |
 | `rule_check` | 項目 | 逐條跑規則檢查，結果存 DocStore | `collection_id`、`output_id`、`round` | — | — |
 | `judge` | 項目 | 模型照固定步驟逐項評審，結果存 DocStore | `collection_id`、`output_id`、`round` | — | — |
@@ -167,7 +167,7 @@ flowchart TB
     d1{"有幾組"}
     n4 --> d1
     d1 -->|"每組平行摘要"| n5
-    d1 -->|"沒有任何項目"| n13
+    d1 -->|"沒有任何項目，或範例遮蔽失敗"| n13
     d2{"判定是什麼"}
     n10 --> d2
     d2 -->|"阻擋項不過、還有改寫輪數"| n11
