@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,9 @@ from dev.graphdoc.labels import parse_labels
 from graphdoc_sample.project import LABELED
 
 SAMPLE = Path(__file__).parent / "graphdoc_sample"
+
+#: 終端色碼；CI 上 loguru 會替 log 行上色，比對前先去掉
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 #: 範例圖的每個節點都寫了 group；區的第一次出現順序是「乙區、甲區、丙區」，刻意不照字母
 GROUPED = """\
@@ -117,7 +121,8 @@ def test_missing_group_turns_check_red_and_names_the_node(tmp_path: Path) -> Non
     assert _cli(root).returncode == 0              # 不帶旗標照舊產出
     result = _cli(root, "--check")
     assert result.returncode == 1
-    errors = [line for line in result.stderr.splitlines() if " | INFO " not in line]   # 去掉 log 行
+    plain = _ANSI.sub("", result.stderr)
+    errors = [line for line in plain.splitlines() if " | INFO " not in line]   # 去掉 log 行
     assert errors == [
         "節點沒有寫區（node_labels.toml 有節點寫了 group，每個圖節點都要寫）：request:ask_missing"]
     _, _, facts = generate(_project(tmp_path / "again", partial))
