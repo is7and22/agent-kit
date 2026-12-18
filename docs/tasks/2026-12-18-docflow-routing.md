@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 session: backend-ak-docflow-routing
 repo: agent-kit
 maps_to: [賦能]
 dispatched_at: 2026-12-18T11:58:29
+closed_at: 2026-12-18T12:17:35
+closed_sha: 3c2e3b0
 ---
 # dev.docflow：建構器寫死的四處路由改成設定點
 
@@ -124,3 +126,4 @@ diff 審查：中風險，宣稱完成前派審查子代理看 diff，載 `pytho
       - finalize 產出的 id 加上實作類別名
       - 測試替身的型別
     - 不修：gate 用 `round == 0` 判斷來源。審查者在同一個 thread 跑兩次確認成立；改成加來源旗標，要動既有節點的 writes
+- 12:17 session-window：結案 backend-ak-docflow-routing @ 3c2e3b0
