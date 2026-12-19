@@ -464,7 +464,7 @@ submit_record_part(detail={"schema": "demo-result/1", "items": [{"id": "fake-1",
 
 | 欄位 | 形狀 |
 |---|---|
-| `evidence` | 清單，每項 `{source, label, url?, excerpt?, version?, readAt?}`。`source` 由 agent 自訂、可穩定比對（例 `row:123`、`repo:owner/name#path@sha`），`label` 給人看，`url`、`excerpt` 可選；`version`、`readAt` 見下面「依據的版本」。不收其他鍵 |
+| `evidence` | 清單，每項 `{source, label, url?, excerpt?, version?, readAt?, check?}`。`source` 由 agent 自訂、可穩定比對（例 `row:123`、`repo:owner/name#path@sha`），`label` 給人看，`url`、`excerpt` 可選；`version`、`readAt` 見下面「依據的版本」；`check` 由引用查核寫，見「引用查核」。不收其他鍵 |
 | `clarify` | 這一輪在追問時給 `{asked, candidates}`：問了什麼、候選清單（可空，不給存成 `[]`）。沒有追問就不交，存 `null` |
 
 - 什麼算依據：回答實際根據的那幾筆資料，人看了能回頭查證的單位（一列資料、一份文件的一段、一個檔案的某一版）。查過但沒用上的不算；模型自己的推論不算
@@ -519,6 +519,64 @@ submit_record_part(evidence=[{
 管理端單筆要標「此後已改過」時，項目注入 `evidence_changed`（見「管理端讀紀錄」），拿 `version` 跟來源現在的那一版比。
 
 為什麼用 contextvars（同 `emit_flywheel_signal`）而不用其他形狀：graph 的 state 欄位要每個項目的 state 都加同名欄位，自己實作 `ChatAgent` 的也沒有 state 可讀；`CUSTOM` 事件會原樣送到前端，遮蔽前後的問題與引用明細都不該出去；給 `RecordingConfig` 一個回呼只拿得到請求與身分，拿不到節點跑出來的東西，而且 MCP 入口沒有 `RecordingConfig`。三個入口都經 `run_turn`，暫存在那裡開，走的是同一條路。
+
+### 引用查核：`CitationGate`
+
+回答附的每一條依據，都要在這次執行實際取到的來源裡找得到。查核是一個節點，掛在交出回答之前：
+
+```python
+from dev.chat.citation import Citation, CitationAction, CitationGate, CitedAnswer, Source
+
+
+class CheckCitations(CitationGate):
+    async def cited(self, state):
+        return CitedAnswer(
+            citations=[Citation(source=c["source"], label=c["title"], excerpt=c["quote"]) for c in state["citations"]],
+            sources=[Source(id=s["id"], text=s["text"]) for s in state["sources"]],
+        )
+
+    async def deliver(self, state, report):      # 交出：沒有問題，或處置是 MARK
+        note = f"（{len(report.missing)} 條依據查不到）" if report.missing else ""
+        return {"messages": [AIMessage(content=state["draft"] + note)]}
+
+    async def withhold(self, state, report):     # 不交出：處置是 BLOCK 或 REWRITE
+        return {"messages": [AIMessage(content="找不到可靠的依據，這題先不回答。")]}
+
+    @text_reply_node                             # 這個節點自己把文字送給使用者時才要
+    async def __call__(self, state):
+        return await super().__call__(state)
+
+
+builder.add_node("check_citations", CheckCitations(on_missing=CitationAction.BLOCK))
+```
+
+| 參數 | 內容 |
+|---|---|
+| `on_missing` | 必填，kit 沒有預設。`BLOCK` 擋下、`MARK` 標記後照交、`REWRITE` 交回重寫；也可以給函式 `(state, results) -> CitationAction` |
+| `on_uncited` | 回答一條依據都沒附時的處置。預設照常交出（寒暄沒有依據可附）。每個回答都該有依據的 agent 要設，不然模型不附依據就繞過查核 |
+| `checker` | 預設 `ExactCitationChecker`。語意比對自己實作 `CitationChecker`：每條依據回一筆 `CitationResult`，少回或順序不對就丟錯 |
+
+預設的比對：先用 `source` 找來源，再看 `excerpt` 有沒有逐字出現在那份來源裡。空白與全半形的差異不計，數字不能被切斷（`5件` 不算出現在 `15件` 裡）。編號對而內容被改過、沒附 `excerpt`，都是找不到。很短的摘錄容易剛好出現在來源裡，提示詞要求模型附完整的一句。
+
+接的時候要注意：
+
+- **`sources` 只放這次執行取到的**，不是整個資料庫，也不是上一輪留在 state 裡的（state 欄位掛在外層圖、有 checkpointer 時會跨輪保留，每輪開頭要清）。範圍放大的話，模型引了沒讀過的東西也會過，kit 看不出來
+- **回答的草稿放自己的 state 欄位，不要先放進 `messages`**。放進去的話，擋下之後草稿仍在對話歷史裡。產生草稿的模型節點也不要貼 `@llm_reply_node`，token 會在查核之前就串給使用者
+- 接在開放出口（`build_react_open_exit` 的 `after`）時回答已經在 `messages` 裡：用同一個 `id` 的 `AIMessage` 取代它，`__call__` 不要貼 `@text_reply_node`
+- `REWRITE` 之後怎麼走由項目的條件邊決定，`withhold` 回一個 state 欄位讓它判斷。次數上限也由項目管，例如 `on_missing` 給函式，重寫過一次就改回 `BLOCK`
+- 查核器丟例外時這一輪失敗，回答不會交出
+
+結果寫進紀錄 `evidence` 每一項的 `check`，管理端單筆讀得到：
+
+| 鍵 | 內容 |
+|---|---|
+| `found` | 找得到是 `true` |
+| `reason` | 找不到的原因。找得到時沒有這個鍵 |
+| `action` | 找不到時採用的處置：`block` 或 `mark` |
+
+- 掛了查核就由它交 `evidence`，其他節點不要再交同一批，會重複
+- 交回重寫的那一版不進紀錄，只記一行 log（條數）：`evidence` 是累加的，進了會跟最後交出那一版的依據混在一起
+- 一條依據都沒附的，`evidence` 是空清單
 
 ### 人的決定：續答那一輪
 

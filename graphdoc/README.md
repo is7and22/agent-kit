@@ -156,13 +156,13 @@ facts JSON 的 `checkpoints.items` 固定 13 筆，每個檢查點一筆：
 | `state` | 顯示 | 意思 |
 |---|---|---|
 | `wired` | ✅ 有接上 | 從程式看得出來，拿掉宣告判定不變 |
-| `missing` | ❌ 沒接上 | 結構規則有節點沒實作，或 `IntentRouter` 的接點沒注入東西 |
+| `missing` | ❌ 沒接上 | 結構規則有節點沒實作，`IntentRouter` 的接點沒注入東西，或圖上沒有引用查核節點（幻覺） |
 | `partial` | ⚠️ 只做了一半（宣告） | `partial_checkpoints` |
 | `declared` | ⚠️ 宣告，未由結構保證 | 只有 `@implements` 或 `non_node_checkpoints` |
 | `not_applicable` | 刻意不做（宣告） | `not_applicable_checkpoints` |
 | `undeclared` | ⚠️ 未宣告 | 推不出，也沒宣告 |
 
-同時符合好幾種時依序取第一個：沒守住的結構規則、`partial`、`wired`、`not_applicable`、`declared`、接點沒注入的 `missing`、`undeclared`。宣告刻意不做而程式裡有接上的，以程式為準，另列在 `checkpoints.conflicts`。
+同時符合好幾種時依序取第一個：沒守住的結構規則、`partial`、`wired`、`not_applicable`、`declared`、接點沒注入或沒掛引用查核的 `missing`、`undeclared`。宣告刻意不做而程式裡有接上的，以程式為準，另列在 `checkpoints.conflicts`。
 
 `basis` 是憑什麼判的，由強到弱：`interface`（型別）、`wiring`（注入與接線）、`detected`（程式引用了，不保證走得到）。`provider` 是那個能力由誰提供：`agent-kit`（本 repo）或 `project`。
 
@@ -179,8 +179,9 @@ kit 推得出的：
 | 意圖識別、信心分數 | `IntentRouter` 注入了 `intent_classifier`（信心分數另要門檻大於 0） |
 | 護欄 | `IntentRouter` 注入了 `turn_interceptors`。`enforces` 是節點自己貼的，算宣告 |
 | 可觀測性 | `IntentRouter` 建構時注入了 `callbacks`。只在每次請求帶入的看不到 |
+| 幻覺 | 圖上有節點繼承 `dev.chat.citation.CitationGate`，子圖每一層都看。沒有掛、也沒有任何宣告時是 `missing`，同時仍列在 `undeclared`，`--require-declared` 照樣擋 |
 
-規劃、評估、幻覺推不出來，要靠結構規則或宣告。
+規劃、評估推不出來，要靠結構規則或宣告。
 
 ### 結構規則：符合條件的節點都要實作某介面
 

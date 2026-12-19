@@ -150,11 +150,11 @@
       {
         "checkpoint": "hallucination",
         "structure": {
-          "basis": null,
-          "detail": "",
+          "basis": "interface",
+          "detail": "圖上沒有引用查核節點（CitationGate）",
           "nodes": [],
-          "provider": null,
-          "state": "undeclared"
+          "provider": "agent-kit",
+          "state": "missing"
         },
         "unverifiable": null
       }

@@ -13,6 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import interrupt
 
+from dev.chat.citation import CitationAction, CitationGate, CitationReport, CitedAnswer
 from dev.chat.declare.text_reply import collect_text_reply_nodes, text_reply_node
 from dev.chat.flow_builders import build_static_reply_subgraph
 from dev.chat.intent_router import IntentRouter
@@ -237,6 +238,41 @@ def test_bare_declaration_is_not_wired(tmp_path: Path) -> None:
     md, _, facts = generate(_project(tmp_path, lambda: _graph({"n": says_so})))
     assert _structure(facts, Checkpoint.HALLUCINATION)["state"] == "declared"
     assert "宣告，未由結構保證" in _row(md, "12 幻覺")
+
+
+class _Citations(CitationGate):
+    async def cited(self, state: ChatState) -> CitedAnswer:
+        return CitedAnswer(citations=(), sources=())
+
+    async def deliver(self, state: ChatState, report: CitationReport) -> dict:
+        return {}
+
+    async def withhold(self, state: ChatState, report: CitationReport) -> dict:
+        return {}
+
+
+def test_graph_with_citation_gate_is_wired(tmp_path: Path) -> None:
+    gate = _Citations(on_missing=CitationAction.BLOCK)
+    md, _, facts = generate(_project(tmp_path, lambda: _graph({"n": plain, "check": gate})))
+    found = _structure(facts, Checkpoint.HALLUCINATION)
+    assert (found["state"], found["provider"], found["nodes"]) == ("wired", "agent-kit", ["check"])
+    assert "✅ 有接上" in _row(md, "12 幻覺")
+    assert "hallucination" not in facts["undeclared"]["checkpoints"]
+
+
+def test_graph_without_citation_gate_is_missing_and_still_undeclared(tmp_path: Path) -> None:
+    """改判「沒接上」不能讓 `--require-declared` 少擋一項。"""
+    md, _, facts = generate(_project(tmp_path, lambda: _graph({"n": plain})))
+    assert _structure(facts, Checkpoint.HALLUCINATION)["state"] == "missing"
+    assert "❌ 沒接上" in _row(md, "12 幻覺")
+    assert any("幻覺" in e for e in undeclared_errors(facts))
+
+
+def test_citation_gate_in_a_nested_subgraph_is_found(tmp_path: Path) -> None:
+    """文件的節點表只展開一層，更裡面的查核節點也要算。"""
+    inner = _graph({"check": _Citations(on_missing=CitationAction.BLOCK)})
+    _, _, facts = generate(_project(tmp_path, lambda: _graph({"outer": _graph({"mid": inner})})))
+    assert _structure(facts, Checkpoint.HALLUCINATION)["state"] == "wired"
 
 
 # ── IntentRouter 的接點 ──────────────────────────────────────────────

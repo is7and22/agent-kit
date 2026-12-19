@@ -133,6 +133,13 @@ pre-commit run --all-files
 
 ## 相容性變更
 
+### 下一版：引用查核（`dev.chat.citation`）
+
+新增 `CitationGate` 節點，交出回答前查核每條依據在不在這次執行取到的來源裡，見 `chat/README.md`「引用查核」。沒掛的 agent 執行時行為不變。
+
+- 紀錄的 `evidence` 每項多一個選填鍵 `check`（`{found, reason?, action?}`），只有掛了查核的 agent 會寫。存法不變（jsonb），不必跑 `setup()`。讀取端遇到沒有 `check` 的項目，意思是沒有查核過
+- graphdoc 的幻覺檢查點：沒掛查核、也沒宣告的 agent，從「未宣告」改成「沒接上」，文件要重產一次，`--check` 才會綠。`--require-declared` 擋的範圍不變
+
 ### 下一版：graphdoc 的檢查點分成「有沒有做」與「做對沒有」
 
 有沒有做改從程式結構推，推不出才看宣告；做對沒有由測試與評估的結果印證，另產一份印證檔。做法見 `graphdoc/README.md`「檢查點：有沒有做、做對沒有」。

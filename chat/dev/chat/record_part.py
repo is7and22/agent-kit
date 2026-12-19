@@ -36,11 +36,12 @@
 | `clarify` | 不寫（`NULL`） |
 | `detail` | 不寫（`NULL`） |
 
-`evidence` 是這一輪回答依據的清單，每項 `{source, label, url?, excerpt?, version?, readAt?}`：`source`
+`evidence` 是這一輪回答依據的清單，每項 `{source, label, url?, excerpt?, version?, readAt?, check?}`：`source`
 是 agent 自訂、可穩定比對的識別（例 `row:123`），`label` 給人看，`url`、`excerpt` 可選。`version` 是讀到
 的那一版 `{kind, value}`，`kind` 是 `commit`（40 字 hex 的 git sha）、`updated_at`（來源自己的更新時間，
 ISO 8601 帶時區）或 `content_hash`（`sha256:` 加 64 字 hex）；`readAt` 是讀到的時間（ISO 8601 帶時區）。
-兩者可選，照交的原樣存。有 git 的來源，`url` 由 agent 寫成指向那個 commit 的連結，核心不組。`clarify` 是這一輪在追問時
+兩者可選，照交的原樣存。`check` 是引用查核的結果 `{found, reason?, action?}`，由
+`dev.chat.citation.CitationGate` 寫。有 git 的來源，`url` 由 agent 寫成指向那個 commit 的連結，核心不組。`clarify` 是這一輪在追問時
 的 `{asked, candidates}`（問了什麼、候選清單，候選可空），沒有追問就不交。`detail` 是 agent 自己的結構化
 結果，一個 JSON object：格式由 agent 自訂，kit 只驗存得進去，不解讀內容。交了不只一次時整份以最後一次
 為準，不逐鍵合併。
@@ -192,7 +193,8 @@ def _tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-_EVIDENCE_KEYS = frozenset({"source", "label", "url", "excerpt", "version", "readAt"})
+_EVIDENCE_KEYS = frozenset({"source", "label", "url", "excerpt", "version", "readAt", "check"})
+_CHECK_KEYS = frozenset({"found", "reason", "action"})
 _VERSION_KEYS = frozenset({"kind", "value"})
 _COMMIT = re.compile(r"[0-9a-fA-F]{40}")
 _CONTENT_HASH = re.compile(r"sha256:[0-9a-fA-F]{64}")
@@ -210,7 +212,7 @@ def _evidence(evidence: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ..
         extra = set(item) - _EVIDENCE_KEYS
         if extra:
             raise ValueError(
-                f"{where}有認不得的鍵 {sorted(map(str, extra))}，只收 source、label、url、excerpt、version、readAt"
+                f"{where}有認不得的鍵 {sorted(map(str, extra))}，只收 source、label、url、excerpt、version、readAt、check"
             )
         for key in ("source", "label"):
             value = item.get(key)
@@ -224,9 +226,27 @@ def _evidence(evidence: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], ..
             cleaned["version"] = _version(cleaned["version"], where)
         if "readAt" in cleaned:
             _aware_time(cleaned["readAt"], f"{where}的 readAt")
+        if "check" in cleaned:
+            cleaned["check"] = _check(cleaned["check"], where)
         _no_nul(cleaned, where)
         out.append(cleaned)
     return tuple(out)
+
+
+def _check(check: Any, where: str) -> dict[str, Any]:
+    if not isinstance(check, Mapping):
+        raise TypeError(f"{where}的 check 要是 dict：{type(check).__name__}")
+    extra = set(check) - _CHECK_KEYS
+    if extra:
+        raise ValueError(f"{where}的 check 有認不得的鍵 {sorted(map(str, extra))}，只收 found、reason、action")
+    if not isinstance(check.get("found"), bool):
+        raise TypeError(f"{where}的 check 缺 found（要是 bool）：{check.get('found')!r}")
+    for key in ("reason", "action"):
+        if check.get(key) is not None and not isinstance(check[key], str):
+            raise TypeError(f"{where}的 check.{key} 要是字串：{type(check[key]).__name__}")
+    if not check["found"] and not check.get("reason"):
+        raise ValueError(f"{where}的 check 是找不到，要寫 reason")
+    return {k: v for k, v in check.items() if v is not None}
 
 
 def _version(version: Any, where: str) -> dict[str, str]:

@@ -3,7 +3,7 @@
 | 狀態 | 意思 |
 |---|---|
 | `wired` | 從程式看得出有接上，拿掉宣告判定不變 |
-| `missing` | 該接的地方沒接：結構規則有節點沒實作，或 kit 的接點沒注入東西 |
+| `missing` | 該接的地方沒接：結構規則有節點沒實作，kit 的接點沒注入東西，或圖上沒有用到該用的 kit 節點 |
 | `partial` | 宣告只做了一半 |
 | `declared` | 只有宣告，未由結構保證 |
 | `not_applicable` | 宣告刻意不做 |
@@ -17,15 +17,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from types import MappingProxyType
 from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from dev.chat.citation import CitationGate
 from dev.chat.intent_router import IntentRouter
 from dev.contracts.checkpoint import CHECKPOINT_IDS, Checkpoint
 from dev.contracts.doc_config import GeneratorConfig
 from dev.contracts.node_base import EntityExtractor
-from dev.graphdoc.graphread import GraphNode
+from dev.graphdoc.graphread import GraphNode, read_graph
 from dev.graphdoc.project import RuleNode, StructureRule
 from dev.graphdoc.usage import Usage
 
@@ -33,6 +35,10 @@ KIT = "agent-kit"
 PROJECT = "project"
 
 Finding = dict[str, Any]
+
+#: kit 有現成能力、圖上卻沒有用到的檢查點。什麼都沒宣告時判 `missing`，同時仍算未宣告：
+#: `--require-declared` 照樣要項目說明是刻意不做還是還沒做
+_ABSENT = MappingProxyType({Checkpoint.HALLUCINATION.value: "圖上沒有引用查核節點（CitationGate）"})
 
 
 def _finding(state: str, basis: str | None, provider: str | None, detail: str) -> Finding:
@@ -69,6 +75,8 @@ def _from_node(cp: str, fn: Any, facts: Mapping[str, Any], usage: Usage) -> Find
         return _finding("wired", "wiring", KIT, "節點拿到 grant() 發放的長期記憶")
     if cp == Checkpoint.ENTITY_EXTRACTION.value and isinstance(fn, EntityExtractor):
         return _finding("wired", "interface", KIT, "節點繼承 EntityExtractor")
+    if cp == Checkpoint.HALLUCINATION.value and isinstance(fn, CitationGate):
+        return _finding("wired", "interface", KIT, "節點繼承 CitationGate")
     # kit 的確認閘門一定引用 interrupt，有沒有東西要確認看不出來，所以只算項目的節點
     if cp == Checkpoint.HUMAN_IN_THE_LOOP.value and usage.interrupts and facts["owner"] != "kit":
         return _finding("wired", "detected", PROJECT, "節點的程式引用 interrupt()")
@@ -154,6 +162,11 @@ def _from_graph(agent: Any, compiled: Any) -> dict[str, Finding]:
             "wired", "wiring", PROJECT, "圖編進了注入的 checkpointer（產生文件時是建圖 hook 給的）")
     if getattr(compiled, "store", None) is not None:  # 動態取值：同上
         found[Checkpoint.LONG_TERM_MEMORY.value] = _finding("wired", "wiring", PROJECT, "圖編進了注入的 store")
+    # 節點表只展開一層子圖，查核節點可能在更裡面
+    gates = [n.id for n in read_graph(compiled, xray=True)[0] if isinstance(n.fn, CitationGate)]
+    if gates:
+        found[Checkpoint.HALLUCINATION.value] = _finding(
+            "wired", "interface", KIT, f"引用查核節點（CitationGate）：{'、'.join(gates)}")
     if isinstance(agent, IntentRouter) and agent.has_callbacks:
         found[Checkpoint.OBSERVABILITY.value] = _finding(
             "wired", "wiring", KIT, "IntentRouter 注入了 callbacks，每一輪都帶進 graph config")
@@ -186,6 +199,8 @@ def _item(cp: str, config: GeneratorConfig, facts: Sequence[Mapping[str, Any]], 
         said = _finding("declared", None, None, off.where if off else of("declared")[0]["detail"])
     elif of("missing"):
         said = of("missing")[0]
+    elif cp in _ABSENT:
+        said = _finding("missing", "interface", KIT, _ABSENT[cp])
     else:
         said = _finding("undeclared", None, None, "")
     where = ([n["node"] for r in rules if r["checkpoint"] == cp for n in r["nodes"] if not n["ok"]] if broken
@@ -211,7 +226,8 @@ def add_structure(checkpoints: dict[str, Any], agent: Any, compiled: Any, config
     checkpoints["rules"] = rows
     checkpoints["conflicts"] = [c.checkpoint for c in config.not_applicable_checkpoints
                                 if state[c.checkpoint] == "wired"]
-    checkpoints["undeclared"] = [cp for cp in checkpoints["undeclared"] if state[cp] == "undeclared"]
+    absent = {i["checkpoint"] for i in items if i["structure"]["detail"] == _ABSENT.get(i["checkpoint"])}
+    checkpoints["undeclared"] = [cp for cp in checkpoints["undeclared"] if state[cp] == "undeclared" or cp in absent]
 
 
 def rule_errors(facts: Mapping[str, Any]) -> list[str]:

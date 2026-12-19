@@ -20,6 +20,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from dev.chat.agui import build_copilot_router
+from dev.chat.citation import Citation, CitationAction, CitationGate, CitationReport, CitedAnswer, Source
 from dev.chat.core import RecordingConfig
 from dev.chat.declare import text_reply_node
 from dev.chat.intent_router import IntentRouter
@@ -66,8 +67,8 @@ def _verify(request: Request) -> dict[str, Any]:
     return {"tenant_id": "tenant-a", "user_id": user, "user_token": "fake-token", "role": "member"}
 
 
-def _app(store: PostgresRecordStore, *, cite: bool) -> FastAPI:
-    agent = IntentRouter(flows={"main": _flow(cite=cite)}, default_flow="main", checkpointer=MemorySaver())
+def _app(store: PostgresRecordStore, flow: Any) -> FastAPI:
+    agent = IntentRouter(flows={"main": flow}, default_flow="main", checkpointer=MemorySaver())
     app = FastAPI()
     app.include_router(
         build_copilot_router(
@@ -110,9 +111,9 @@ async def store() -> AsyncIterator[PostgresRecordStore]:
             await admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
-async def _ask_and_read(store: PostgresRecordStore, *, cite: bool) -> dict[str, Any]:
+async def _ask_and_read(store: PostgresRecordStore, flow: Any) -> dict[str, Any]:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=_app(store, cite=cite)), base_url="http://testserver"
+        transport=httpx.ASGITransport(app=_app(store, flow)), base_url="http://testserver"
     ) as client:
         resp = await client.post(
             f"/agui/agent/{AGENT_ID}/run",
@@ -132,12 +133,42 @@ async def _ask_and_read(store: PostgresRecordStore, *, cite: bool) -> dict[str, 
 
 async def test_two_nodes_evidence_reach_table_in_sequence_and_admin_detail(store: PostgresRecordStore) -> None:
     """驗收 1、3：兩部分依據都在、照交出順序，追問原樣；管理端單筆讀得到，列表不帶。"""
-    body = await _ask_and_read(store, cite=True)
+    body = await _ask_and_read(store, _flow(cite=True))
     assert body["evidence"] == [{**e, "changedSince": None} for e in (*FIRST, *SECOND)]
     assert body["clarify"] == ASKED
 
 
 async def test_turn_without_evidence_reads_back_null(store: PostgresRecordStore) -> None:
     """驗收 3：agent 沒交，單筆照實回 null。"""
-    body = await _ask_and_read(store, cite=False)
+    body = await _ask_and_read(store, _flow(cite=False))
     assert body["evidence"] is None and body["clarify"] is None
+
+
+class _MarkingGate(CitationGate):
+    async def cited(self, state: ChatState) -> CitedAnswer:
+        return CitedAnswer(
+            citations=[
+                Citation("row:1", "第一筆", excerpt="數量是 5 件"),
+                Citation("row:1", "第一筆", excerpt="數量是 50 件\x00"),
+            ],
+            sources=[Source("row:1", "假品項的數量是５件。")],
+        )
+
+    async def deliver(self, state: ChatState, report: CitationReport) -> dict[str, Any]:
+        return {"messages": [AIMessage(content="這是回答")]}
+
+    async def withhold(self, state: ChatState, report: CitationReport) -> dict[str, Any]:
+        raise AssertionError("標記不該走到這裡")
+
+
+async def test_citation_check_reaches_table_and_admin_detail(store: PostgresRecordStore) -> None:
+    """引用查核的結果寫進真的資料庫，管理端單筆讀得到。"""
+    builder = StateGraph(ChatState)
+    builder.add_node("check", _MarkingGate(on_missing=CitationAction.MARK))
+    builder.add_edge(START, "check")
+    builder.add_edge("check", END)
+    body = await _ask_and_read(store, builder.compile())
+    assert [e["check"] for e in body["evidence"]] == [
+        {"found": True},
+        {"found": False, "reason": "來源裡沒有這段內容", "action": "mark"},
+    ]

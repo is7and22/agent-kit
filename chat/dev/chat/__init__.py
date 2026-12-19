@@ -34,6 +34,7 @@ intent／flow 名稱都不屬於這裡，只能由組裝處以參數傳進來。
   每一輪的節點耗時與模型用量
 - `span_fields`：節點、模型呼叫、檢索 span 的判斷欄位（排隊、結果、第一個字、關聯編號），經項目注入的 sink 寫上 span
 - `record_part`：agent 交給紀錄的那一部分（遮蔽後的問題、回答、工具呼叫明細、角色、自訂明細、記不記）
+- `citation`：交出回答前的引用查核節點（依據要在這次執行取到的來源裡找得到）
 - `attachments`：使用者訊息帶的附檔，節點用 `current_attachments()` 取
 - `declare`：節點宣告（`@implements`、`@domain_tool`、`@text_reply_node`、`@llm_reply_node`）
 """
