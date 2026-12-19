@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-model-guard
+dispatched_at: 2026-12-19T14:49:36
 ---
 # 模型呼叫的包覆層：送出前遮罩個資、回來後檢查輸出
 
@@ -54,3 +56,4 @@ authorized: 「Wiki 裡面定義的常用檢驗. 可以提供的應該都要有�
 2. 遮罩器丟錯：模型沒有被呼叫。會紅：退回送原文
 3. graphdoc：帶與不帶這層的兩張虛構圖，護欄結構欄分別是有接上、沒接上
 4. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；README 更新；併 main 並 push，傳 [完成] 後停
+- 14:49 session-window：派出 backend-ak-model-guard
