@@ -29,6 +29,7 @@
 | `inference` | 推論呼叫的優先序與時限（`call_policy`、`with_call_policy`）、超載／逾時／設定錯／模型錯誤四類 |
 | `submit` | 派背景工作的 port（`TaskSubmitter`） |
 | `tool_access` | 節點要哪些 tool、組裝時只發宣告的那些（`@requires_tools`、`grant_tools`） |
+| `model_guard` | 模型呼叫護欄的介面：遮罩器（`Masker`）、輸出檢查（`OutputCheck`）、錯誤類與「有沒有帶」的標記 |
 | `guardrail` | 護欄政策：rail、指法、標準出處，與三條組裝期斷言（`GuardrailPolicies`） |
 | `standard_ref` | 標準出處（`StandardRef`、`LOCAL`） |
 | `slot` | 表單欄位宣告（`SlotSpec`） |

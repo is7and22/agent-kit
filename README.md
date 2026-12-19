@@ -18,7 +18,7 @@ LangGraph agent 的共用層：對話端點（AG-UI）、interrupt 與 resume、
 | `manifest/` | `dev.manifest` | agent 宣告（manifest）：格式規範、隨套件發布的 JSON Schema、從已編譯圖＋標籤檔產生、版本雜湊、依版本存檔與 `GET /agent/{id}/manifest` 端點 |
 | `graphdoc/` | `dev.graphdoc` | 由宣告產生 agent 說明文件的命令列工具，`--check` 比對文件與程式有沒有分岔 |
 | `prompts/` | `dev.prompts` | 提示詞成檔、指紋、trace metadata、鎖檔，與推主幹前檢查的命令列 `dev-prompts`（含給項目用的 pre-push hook） |
-| `infra/` | `dev.infra` | JWT 驗證、checkpointer、LLM 建構、MCP client、log 接線，以及照環境變數組好這幾樣的自動配置層 |
+| `infra/` | `dev.infra` | JWT 驗證、checkpointer、LLM 建構與模型呼叫的護欄（個資遮罩、輸出檢查）、MCP client、log 接線，以及照環境變數組好這幾樣的自動配置層 |
 | `record/` | `dev.record` | 對話紀錄與訊號：每一輪的回答、使用者回饋、系統訊號、評估案例，只增不改；Postgres 實作是選用安裝 `[postgres]` |
 | `trace/` | `dev.trace` | 開發用：問 agent 一句之後，從 OpenObserve 印一份固定格式的摘要（節點、模型呼叫與 token、工具、錯誤、耗時），命令列 `dev-trace`。唯讀、不呼叫 LLM |
 
@@ -132,6 +132,12 @@ pre-commit run --all-files
 改了提示詞要推主幹時二選一：`dev-prompts eval <名稱>` 跑評估，或 `dev-prompts accept <名稱>` 直接更新成新版（記為「未評估」）。直接更新由人決定：執行 session 在 `DEV_PROMPTS_ACCEPT=deny` 下跑，要帶 `--approved-by` 才放行。細節見 `prompts/README.md`。
 
 ## 相容性變更
+
+### 下一版：模型呼叫的護欄（個資遮罩、輸出檢查）
+
+新增 `dev.infra.llm_guard.ModelGuard`，`LlmRoles` 多選填的 `guard`，`autoconfigure` 多選填的 `llm_guard`。都不給時模型的行為不變。見 `infra/README.md`「模型呼叫的護欄」。
+
+graphdoc 的護欄檢查點會看節點的模型物件有沒有帶這一層。以前顯示「未宣告」、而節點裡看得到模型物件的，現在顯示「沒接上」。文件要重產一次，`--require-declared` 擋的範圍不變。有宣告或有注入 `turn_interceptors` 的結論不變；例外是只有部分模型物件帶護欄層，一律是「沒接上」。
 
 ### 下一版：引用查核（`dev.chat.citation`）
 

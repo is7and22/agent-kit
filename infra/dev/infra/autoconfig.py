@@ -41,6 +41,7 @@ from loguru import logger
 from dev.contracts.submit import TaskSubmitter
 from dev.infra.checkpointer import DEFAULT_WARN_BYTES, open_postgres_checkpointer
 from dev.infra.llm_fake import FakeToolCallingModel
+from dev.infra.llm_guard import ModelGuard
 from dev.infra.llm_spec import LlmProvider, LlmSpec, build_llm
 from dev.infra.log import configure_logging
 from dev.infra.security import JwtVerifier
@@ -530,6 +531,7 @@ async def autoconfigure(
     mcp_identity: IdentitySource | None = None,
     submitter: TaskSubmitter | None = None,
     submit_handlers: Mapping[str, Callable[..., Any]] | None = None,
+    llm_guard: ModelGuard | None = None,
 ) -> AsyncIterator[Infra]:
     """組好五樣交回引用端；離開時關掉自己開的資源（checkpointer 的連線池）。
 
@@ -540,12 +542,16 @@ async def autoconfigure(
     MCP 呼叫前取這一輪使用者身分的 callable（例：讀呼叫端自己的 ContextVar），交給
     從環境變數組的每個伺服器；不給就不帶身分。
 
+    LLM：`llm_guard` 把從環境變數組的模型包上護欄（個資遮罩、輸出檢查）。
+
     submitter：傳 `submitter` 就原樣交回；否則看 `SUBMIT_BACKEND`。`inprocess` 用
     `submit_handlers`（工作名稱 → 函式）在行程內同步執行；`celery` 照 `CELERY_BROKER_URL`
     造 Celery app，app 名用 log 的名稱。沒設 `SUBMIT_BACKEND` 時 `Infra.submitter` 是 `None`。
     """
     if mcp_identity is not None and (mcp is not None or mcp_servers is not None):
         raise ValueError("mcp_identity 只給從環境變數組的伺服器；引用端給的 mcp、mcp_servers 自己帶 identity")
+    if llm_guard is not None and llm is not None:
+        raise ValueError("llm_guard 只包從環境變數組的模型；引用端給的 llm 先用 llm_guard.wrap(llm) 包好再傳")
     objects: dict[Part, Any] = {"llm": llm, "mcp": mcp, "checkpointer": checkpointer, "jwt": jwt, "log": log}
     given = [p for p, obj in objects.items() if obj is not None]
     if mcp_servers is not None and "mcp" not in given:
@@ -559,6 +565,8 @@ async def autoconfigure(
         objects["log"] = configure_logging(vals["log"]["name"], level=vals["log"]["level"], bridge=vals["log"]["bridge"])
     if "llm" in vals:
         objects["llm"] = _build_llm(vals["llm"])
+        if llm_guard is not None:
+            objects["llm"] = llm_guard.wrap(objects["llm"])
     if "mcp" in vals:
         mcp_servers = _build_mcp_servers(vals["mcp"], mcp_identity)
     if objects["mcp"] is None and mcp_servers is not None and MCP_DEFAULT_SERVER in mcp_servers:

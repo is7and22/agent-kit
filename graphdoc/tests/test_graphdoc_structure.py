@@ -8,6 +8,8 @@ from typing import Any, Protocol, runtime_checkable
 
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain.agents import create_agent
+from langchain.agents.middleware import SummarizationMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
@@ -26,6 +28,10 @@ from dev.contracts.tool_access import grant_tools, requires_tools
 from dev.graphdoc import GraphDocProject, RuleNode, StructureRule, cli
 from dev.graphdoc.check import generate, undeclared_errors
 from dev.graphdoc.structure import rule_errors
+from dev.infra.llm_factory import LlmRoles
+from dev.infra.llm_fake import FakeToolCallingModel
+from dev.infra.llm_guard import FakeMasker, ModelGuard
+from dev.infra.llm_spec import LlmProvider, LlmSpec
 from graphdoc_sample.agent import SampleTool, lookup_item
 
 
@@ -363,3 +369,77 @@ def test_every_node_marker_on_call_is_readable_from_the_object() -> None:
 async def test_node_objects_run_in_the_graph() -> None:
     out = await _graph({"n": _Collect()}).ainvoke({"messages": []})
     assert out["form_slots"] == {"item": "假品項"}
+
+
+# ── 模型物件有沒有帶護欄層 ───────────────────────────────────────────
+
+
+def _asks(llm: Any) -> Any:
+    @node_io(summary="問模型", label="問模型", reads=("messages",))
+    async def ask(state: ChatState) -> dict:
+        return {"messages": [await llm.ainvoke(state["messages"])]}
+
+    return ask
+
+
+_GUARD = ModelGuard(FakeMasker({"測試甲": "PERSON"}))
+_BARE = FakeToolCallingModel()
+
+
+def test_guarded_model_is_wired(tmp_path: Path) -> None:
+    llm = _GUARD.wrap(_BARE)
+    nodes = {"a": _asks(llm), "b": _asks(llm.bind(stop=["x"])), "other": plain}
+    _, _, facts = generate(_project(tmp_path, lambda: _graph(nodes)))
+    found = _structure(facts, Checkpoint.GUARDRAILS)
+    assert (found["state"], found["basis"], found["nodes"]) == ("wired", "wiring", ["a", "b"])
+    assert "guardrails" not in facts["undeclared"]["checkpoints"]
+
+
+def test_bare_model_is_missing_and_still_counts_as_undeclared(tmp_path: Path) -> None:
+    md, _, facts = generate(_project(tmp_path, lambda: _graph({"a": _asks(_BARE), "other": plain})))
+    found = _structure(facts, Checkpoint.GUARDRAILS)
+    assert (found["state"], found["nodes"]) == ("missing", ["a"])
+    assert "❌ 沒接上" in _row(md, "8 護欄")
+    assert "guardrails" in facts["undeclared"]["checkpoints"]   # 原本會擋的照樣擋
+
+
+def test_one_bare_model_among_guarded_ones_is_missing(tmp_path: Path) -> None:
+    nodes = {"a": _asks(_GUARD.wrap(_BARE)), "new": _asks(_BARE)}
+    _, _, facts = generate(_project(tmp_path, lambda: _graph(nodes)))
+    found = _structure(facts, Checkpoint.GUARDRAILS)
+    assert (found["state"], found["nodes"]) == ("missing", ["new"])
+
+
+_SPEC = LlmSpec(LlmProvider.OPENAI_COMPATIBLE, "m", "test-key", "https://llm.example.org/v1")
+
+
+def _asks_role(roles: LlmRoles) -> Any:
+    @node_io(summary="問角色", label="問角色", reads=("messages",))
+    async def ask(state: ChatState) -> dict:
+        return {"messages": [await roles.get("agent").ainvoke(state["messages"])]}
+
+    return ask
+
+
+@pytest.mark.parametrize("bad", [
+    lambda: _asks(_BARE.with_fallbacks([_BARE])),
+    lambda: _asks(_GUARD.wrap(_BARE).with_fallbacks([_BARE])),
+    lambda: _asks(_BARE.with_structured_output({"title": "x", "type": "object", "properties": {}}, include_raw=True)),
+    lambda: create_agent(_GUARD.wrap(_BARE), middleware=[SummarizationMiddleware(model=_BARE)]),
+    lambda: _asks_role(LlmRoles({"agent": _SPEC})),
+    lambda: _asks(ModelGuard(output_checks=[lambda m: None]).wrap(_BARE)),   # 有檢查、沒遮罩
+], ids=["fallbacks", "bare-fallback", "include-raw", "middleware", "roles", "check-only"])
+def test_bare_model_hidden_inside_something_is_not_green(tmp_path: Path, bad: Callable[[], Any]) -> None:
+    nodes = {"a": _asks(_GUARD.wrap(_BARE)), "bad": bad()}
+    _, _, facts = generate(_project(tmp_path, lambda: _graph(nodes)))
+    found = _structure(facts, Checkpoint.GUARDRAILS)
+    assert found["state"] == "missing"
+    assert found["nodes"] and all(n.startswith("bad") for n in found["nodes"])
+
+
+def test_guarded_roles_and_partial_output_checks_are_wired(tmp_path: Path) -> None:
+    both = ModelGuard(FakeMasker({"測試甲": "PERSON"}), output_checks=[lambda m: None])
+    nodes = {"a": _asks_role(LlmRoles({"agent": _SPEC}, guard=_GUARD)), "b": _asks(both.wrap(_BARE))}
+    _, _, facts = generate(_project(tmp_path, lambda: _graph(nodes)))
+    found = _structure(facts, Checkpoint.GUARDRAILS)
+    assert found["state"] == "wired" and "輸出檢查" not in found["detail"]   # 只說每個都有的

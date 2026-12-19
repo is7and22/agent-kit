@@ -7,6 +7,7 @@
     from dev.infra.checkpointer import open_postgres_checkpointer
     from dev.infra.llm_spec import LlmProvider, LlmSpec, build_llm
     from dev.infra.llm_factory import LlmGateway, LlmRoles, via_gateway
+    from dev.infra.llm_guard import COMMON_PATTERNS, FakeMasker, ModelGuard, RegexMasker
     from dev.infra.llm_fake import FakeToolCallingModel
     from dev.infra.llm_errors import LlmFailure, classify_failure
     from dev.infra.mcp_protocol import McpCallFailed, McpIdentity, McpProtocolClient

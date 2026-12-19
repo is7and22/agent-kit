@@ -7,7 +7,7 @@
 |---|---|
 | `Prompt`、`RenderedPrompt`，或內容等於登記提示詞的字串 | 用了那份提示詞，也就是用了模型 |
 | `PromptLibrary`，而函式裡寫了它底下某支提示詞的名稱 | 同上 |
-| LangChain 的模型物件 | 用了模型（看不出是哪份提示詞） |
+| LangChain 的模型物件 | 用了模型（看不出是哪份提示詞），以及它有沒有帶護欄層 |
 | `ToolNode` | 用了工具 |
 | `langgraph.types.interrupt` | 會停下來等人（引用了，不保證每條路都會呼叫到） |
 | `grant()` 發放的能力物件 | 拿到了能力 |
@@ -28,7 +28,7 @@ from typing import Any
 
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage
-from langchain_core.runnables import RunnableBinding, RunnableSequence
+from langchain_core.runnables import Runnable, RunnableBinding, RunnableParallel, RunnableSequence, RunnableWithFallbacks
 from langchain_core.tools import BaseTool
 from langgraph.prebuilt import ToolNode
 from langgraph.pregel import Pregel
@@ -36,6 +36,7 @@ from langgraph.types import interrupt
 
 from dev.contracts.capability import is_granted
 from dev.contracts.external_call import ExternalDataFlow
+from dev.contracts.model_guard import GUARD_ATTR, guard_parts
 from dev.prompts import Prompt, PromptLibrary, RenderedPrompt
 
 _GLOBAL_OPS = frozenset({"LOAD_GLOBAL", "LOAD_NAME"})
@@ -49,6 +50,7 @@ class Usage:
     tools: bool = False
     interrupts: bool = False
     granted: bool = False
+    guards: list[tuple[str, ...]] = field(default_factory=list)   # 每個看到的模型物件掛了哪幾樣護欄，沒帶是 ()
     prompts: set[str] = field(default_factory=set)
     flows: list[ExternalDataFlow] = field(default_factory=list)
 
@@ -133,6 +135,11 @@ class _Reader:
             for value in _cells(fn):
                 if not isinstance(value, ToolNode):   # 模型節點也收著它，只為了把工具綁給模型，不執行
                     self.value(value, _NO_NAMES)
+            # 框架物件的方法（例：摘要用的 middleware）看它手上有沒有模型
+            held = [owner, *getattr(owner, "__dict__", {}).values()]  # 動態取值：有 __slots__ 的物件沒有
+            for value in held:
+                if isinstance(value, Runnable) and not isinstance(value, (ToolNode, BaseTool, Pregel)):
+                    self.value(value, _NO_NAMES)
             return
         self._flows(fn.__globals__.get(_FLOWS_ATTR))
         names = _names(fn.__code__)
@@ -161,6 +168,7 @@ class _Reader:
             self.value(value.content, names)
         elif isinstance(value, BaseLanguageModel):
             self.usage.model = True
+            self.usage.guards.append(guard_parts(value))
         elif isinstance(value, ToolNode):
             self.usage.tools = True
         elif isinstance(value, (BaseTool, type)) or value is None:
@@ -180,6 +188,10 @@ class _Reader:
             parts = [value.bound]
         elif isinstance(value, RunnableSequence):
             parts = list(value.steps)
+        elif isinstance(value, RunnableParallel):
+            parts = list(value.steps__.values())
+        elif isinstance(value, RunnableWithFallbacks):
+            parts = [value.runnable, *value.fallbacks]
         elif isinstance(value, Pregel):
             parts = [n.bound for n in value.nodes.values()]
         elif isinstance(value, Mapping):
@@ -199,6 +211,9 @@ class _Reader:
 
     def _instance(self, value: Any, names: _Names) -> None:
         self._flows(inspect.getattr_static(value, _FLOWS_ATTR, None))
+        roles_guard = inspect.getattr_static(value, GUARD_ATTR, None)   # `LlmRoles`：模型呼叫時才取
+        if isinstance(roles_guard, tuple):
+            self.usage.guards.append(roles_guard)
         for attr in (*names.attrs, "__call__"):
             found = inspect.getattr_static(value, attr, None)   # 不觸發 property 與 __getattr__
             if isinstance(found, (staticmethod, classmethod)):

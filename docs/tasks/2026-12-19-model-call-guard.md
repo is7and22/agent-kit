@@ -57,3 +57,15 @@ authorized: 「Wiki 裡面定義的常用檢驗. 可以提供的應該都要有�
 3. graphdoc：帶與不帶這層的兩張虛構圖，護欄結構欄分別是有接上、沒接上
 4. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；README 更新；併 main 並 push，傳 [完成] 後停
 - 14:49 session-window：派出 backend-ak-model-guard
+
+## 進度
+
+- 15:05 backend-ak-model-guard：完成 `dev.infra.llm_guard.ModelGuard`，包在模型物件上；`LlmRoles(guard=...)`、`autoconfigure(llm_guard=...)` 注入，不給時行為不變。graphdoc 的護欄檢查點看得到有沒有帶
+- 15:05 backend-ak-model-guard：暫定：介面放新檔 `contracts/dev/contracts/model_guard.py`，單子的範圍沒列（graphdoc 依邊界設定不能 import `dev.infra`）
+- 15:05 backend-ak-model-guard：暫定：代號由每個 `ModelGuard` 的隨機金鑰算出，同值同代號，不必跨節點傳對照表（對照表含原文，不落地）。多個角色要共用同一個 `ModelGuard`
+- 15:05 backend-ak-model-guard：暫定：掛了輸出檢查時串流收齊、檢查過才交出去，沒有逐字出現的效果（先送出去的字收不回來）。只掛遮罩時照常逐字
+- 15:05 backend-ak-model-guard：暫定：graphdoc 看到只有部分模型物件帶遮罩時判沒接上，並列出沒帶的節點；模型都沒帶、也沒有其他宣告時，`--require-declared` 照舊擋下
+- 15:05 backend-ak-model-guard：暫定：`autoconfigure` 同時給 `llm` 與 `llm_guard` 丟 `ValueError`（自己給的模型先 `wrap`）
+- 15:05 backend-ak-model-guard：已知限制寫在 `infra/README.md`：追蹤與快取記到原文、圖片與檔案不遮、工具宣告與 `stop` 等呼叫參數不遮、內建規則認不出人名與地址；graphdoc 看不到函式裡才建的模型
+- 15:05 diff 審查：唯讀子代理，載 `python-expert`（有載到）。必修 4 項都已修並補測試：一長串號碼被當成 base64 放行、數字型別的參數沒遮、graphdoc 看不到備援模型／middleware／`LlmRoles` 裡沒帶護欄的模型、只有輸出檢查也被說成有遮罩。可修 9 項：8 項改程式，其他呼叫參數不遮一項寫進 README。修正後沒有再開第二輪審查，以新增的測試與全套測試確認
+- 15:05 backend-ak-model-guard：驗收 1、2 在 `infra/tests/test_infra_llm_guard.py`，驗收 3 在 `graphdoc/tests/test_graphdoc_structure.py`

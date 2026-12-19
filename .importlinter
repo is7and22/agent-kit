@@ -258,6 +258,7 @@ source_modules =
     dev.infra.llm_errors
     dev.infra.llm_factory
     dev.infra.llm_fake
+    dev.infra.llm_guard
     dev.infra.llm_policy
     dev.infra.llm_spec
     dev.infra.log

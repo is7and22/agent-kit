@@ -22,6 +22,8 @@ from dataclasses import dataclass, replace
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from dev.contracts.model_guard import GUARD_ATTR
+from dev.infra.llm_guard import ModelGuard
 from dev.infra.llm_spec import LlmProvider, LlmSpec, build_llm
 
 
@@ -62,12 +64,17 @@ class LlmRoles:
 
     spec 在建構時就交進來，所以缺金鑰這類錯誤在建 `LlmSpec` 時就失敗，不必等到
     第一次呼叫。快取是這個物件自己的，不是模組級全域：同一個行程可以有兩組。
+
+    給了 `guard` 就每個角色的模型物件都帶護欄（個資遮罩、輸出檢查），見 `dev.infra.llm_guard`。
     """
 
-    def __init__(self, specs: Mapping[str, LlmSpec]) -> None:
+    def __init__(self, specs: Mapping[str, LlmSpec], *, guard: ModelGuard | None = None) -> None:
         if not specs:
             raise ValueError("LlmRoles 至少要一個角色")
         self._specs = dict(specs)
+        self._guard = guard
+        # 節點拿著整組角色、呼叫時才取模型時，graphdoc 看這個屬性
+        setattr(self, GUARD_ATTR, guard.parts if guard is not None else ())  # 動態設值：屬性名由 contracts 定
         self._built: dict[str, BaseChatModel] = {}
         self._lock = threading.Lock()
 
@@ -86,5 +93,7 @@ class LlmRoles:
             llm = self._built.get(role)
             if llm is None:
                 llm = build_llm(spec)
+                if self._guard is not None:
+                    llm = self._guard.wrap(llm)
                 self._built[role] = llm
             return llm

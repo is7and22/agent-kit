@@ -3,7 +3,7 @@
 | 狀態 | 意思 |
 |---|---|
 | `wired` | 從程式看得出有接上，拿掉宣告判定不變 |
-| `missing` | 該接的地方沒接：結構規則有節點沒實作，kit 的接點沒注入東西，或圖上沒有用到該用的 kit 節點 |
+| `missing` | 該接的地方沒接：結構規則有節點沒實作、kit 的接點沒注入東西、節點的模型物件沒帶護欄層，或圖上沒有用到該用的 kit 節點 |
 | `partial` | 宣告只做了一半 |
 | `declared` | 只有宣告，未由結構保證 |
 | `not_applicable` | 宣告刻意不做 |
@@ -26,6 +26,7 @@ from dev.chat.citation import CitationGate
 from dev.chat.intent_router import IntentRouter
 from dev.contracts.checkpoint import CHECKPOINT_IDS, Checkpoint
 from dev.contracts.doc_config import GeneratorConfig
+from dev.contracts.model_guard import MASKING
 from dev.contracts.node_base import EntityExtractor
 from dev.graphdoc.graphread import GraphNode, read_graph
 from dev.graphdoc.project import RuleNode, StructureRule
@@ -80,7 +81,29 @@ def _from_node(cp: str, fn: Any, facts: Mapping[str, Any], usage: Usage) -> Find
     # kit 的確認閘門一定引用 interrupt，有沒有東西要確認看不出來，所以只算項目的節點
     if cp == Checkpoint.HUMAN_IN_THE_LOOP.value and usage.interrupts and facts["owner"] != "kit":
         return _finding("wired", "detected", PROJECT, "節點的程式引用 interrupt()")
+    if cp == Checkpoint.GUARDRAILS.value and (parts := _shared_parts([usage])):
+        return _finding("wired", "wiring", KIT, f"節點的模型物件帶了護欄層（{'、'.join(parts)}）")
     return None
+
+
+def _shared_parts(usages: Iterable[Usage]) -> list[str]:
+    """這些節點看得到的每個模型物件都掛了的那幾樣。"""
+    guards = [set(g) for u in usages for g in u.guards]
+    return sorted(set.intersection(*guards)) if guards else []
+
+
+def _model_guard_gap(usages: Mapping[str, Usage]) -> tuple[Finding, list[str]] | None:
+    """有的模型物件帶了護欄層（或遮罩）、有的沒帶：沒帶的那幾個就是繞過去的路，不能因為別的節點帶了
+    而算有接上。輸出檢查只掛在部分模型上是正常用法，不算。"""
+    every = [g for u in usages.values() for g in u.guards]
+    if not any(every):
+        return None
+    masked = any(MASKING in g for g in every)
+    bare = [i for i, u in usages.items() if any(not g or (masked and MASKING not in g) for g in u.guards)]
+    if not bare:
+        return None
+    what = MASKING if masked else "護欄層"
+    return _finding("missing", "wiring", KIT, f"有的模型物件帶了{what}，這些節點有沒帶的：{'、'.join(bare)}"), bare
 
 
 def _blind_spot(f: Mapping[str, Any], effects: Mapping[str, str | None]) -> str | None:
@@ -147,6 +170,8 @@ def _fill_cells(nodes: Sequence[GraphNode], facts: Sequence[dict[str, Any]], usa
                 if cp == Checkpoint.GUARDRAILS.value and f["guardrails"]:
                     said = f"節點自己宣告是 {'、'.join(f['guardrails'])} 的執行點"
                 found.append(_finding("declared", None, None, said))
+            if cp == Checkpoint.GUARDRAILS.value and not all(usages.get(node.id, Usage()).guards):
+                found.append(_finding("missing", "wiring", KIT, "節點的模型物件沒有帶護欄層"))
             cell["structure"] = found[0] if found else _finding("none", None, None, "")
 
 
@@ -174,8 +199,8 @@ def _from_graph(agent: Any, compiled: Any) -> dict[str, Finding]:
 
 
 def _item(cp: str, config: GeneratorConfig, facts: Sequence[Mapping[str, Any]], graph: Mapping[str, Finding],
-          rules: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """一個檢查點的結論。先看沒守住的規則，再看自認只做一半，再看結構，最後才是其他宣告。"""
+          rules: Sequence[Mapping[str, Any]], gap: tuple[Finding, list[str]] | None) -> dict[str, Any]:
+    """一個檢查點的結論。先看沒守住的規則與護欄層的缺口（`gap`），再看自認只做一半，再看結構，最後才是其他宣告。"""
     cells = [(f["id"], f["cells"][cp]["structure"]) for f in facts]
     ruled = [_rule_finding(r) for r in rules if r["checkpoint"] == cp]
     off = next((c for c in config.non_node_checkpoints if c.checkpoint == cp), None)
@@ -185,7 +210,7 @@ def _item(cp: str, config: GeneratorConfig, facts: Sequence[Mapping[str, Any]], 
     def of(state: str) -> list[Finding]:
         return [c for _, c in cells if c["state"] == state]
 
-    broken = [r for r in ruled if r["state"] == "missing"]
+    broken = [r for r in ruled if r["state"] == "missing"] + ([gap[0]] if gap else [])
     wired = [r for r in ruled if r["state"] == "wired"] + ([graph[cp]] if cp in graph else []) + of("wired")
     if broken:
         said = {**broken[0], "detail": "；".join(b["detail"] for b in broken)}
@@ -203,7 +228,8 @@ def _item(cp: str, config: GeneratorConfig, facts: Sequence[Mapping[str, Any]], 
         said = _finding("missing", "interface", KIT, _ABSENT[cp])
     else:
         said = _finding("undeclared", None, None, "")
-    where = ([n["node"] for r in rules if r["checkpoint"] == cp for n in r["nodes"] if not n["ok"]] if broken
+    bad = [n["node"] for r in rules if r["checkpoint"] == cp for n in r["nodes"] if not n["ok"]]
+    where = (list(dict.fromkeys([*bad, *(gap[1] if gap else [])])) if broken
              else [i for i, c in cells if c["state"] == said["state"]])
     blocked = next((c for c in config.unverifiable_checkpoints if c.checkpoint == cp), None)
     return {
@@ -220,14 +246,21 @@ def add_structure(checkpoints: dict[str, Any], agent: Any, compiled: Any, config
     從 `undeclared` 拿掉。其餘既有欄位不動。`rows` 是 `rule_results` 的結果。"""
     _fill_cells(nodes, facts, usages, _seams(agent), rows)
     graph = _from_graph(agent, compiled)
-    items = [_item(cp, config, facts, graph, rows) for cp in CHECKPOINT_IDS]
+    gap = _model_guard_gap(usages)
+    if parts := _shared_parts(usages.values()):
+        graph[Checkpoint.GUARDRAILS.value] = _finding(
+            "wired", "wiring", KIT, f"看得到的模型物件都帶了護欄層（{'、'.join(parts)}）")
+    items = [_item(cp, config, facts, graph, rows, gap if cp == Checkpoint.GUARDRAILS.value else None)
+             for cp in CHECKPOINT_IDS]
     state = {i["checkpoint"]: i["structure"]["state"] for i in items}
     checkpoints["items"] = items
     checkpoints["rules"] = rows
     checkpoints["conflicts"] = [c.checkpoint for c in config.not_applicable_checkpoints
                                 if state[c.checkpoint] == "wired"]
-    absent = {i["checkpoint"] for i in items if i["structure"]["detail"] == _ABSENT.get(i["checkpoint"])}
-    checkpoints["undeclared"] = [cp for cp in checkpoints["undeclared"] if state[cp] == "undeclared" or cp in absent]
+    # 模型沒帶護欄層或沒掛引用查核、也沒有任何宣告時是 `missing`，照舊算未宣告，`--require-declared` 才不會因此少擋
+    ruled = {r["checkpoint"] for r in rows}
+    checkpoints["undeclared"] = [cp for cp in checkpoints["undeclared"]
+                                 if state[cp] == "undeclared" or (state[cp] == "missing" and cp not in ruled)]
 
 
 def rule_errors(facts: Mapping[str, Any]) -> list[str]:

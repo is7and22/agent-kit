@@ -12,6 +12,7 @@ agent 端接外部資源的轉接：JWT 驗證、Postgres checkpointer、LLM 建
 | `dev.infra.checkpointer` | 連線字串、選用的 `schema`、`warn_bytes` | `open_postgres_checkpointer()`：有連線池與探活、寫入過大會記 warning 的 `AsyncPostgresSaver`（`SizeWarningPostgresSaver`） |
 | `dev.infra.llm_spec` | `LlmSpec`（provider、模型、金鑰） | `build_llm()`：純函式，每次造新的 |
 | `dev.infra.llm_factory` | 各角色的 `LlmSpec`、閘道位址 | `LlmRoles`（依角色快取）、`via_gateway()` |
+| `dev.infra.llm_guard` | 遮罩器、輸出檢查 | `ModelGuard`：送出前遮個資、回來後檢查並還原，包在模型物件上，見「模型呼叫的護欄」 |
 | `dev.infra.llm_fake` | 無 | `FakeToolCallingModel`：不碰網路，回呼叫第一個綁定工具的 tool call |
 | `dev.infra.llm_errors` | openai 的例外 | `to_inference_error()`：換成設定錯、超載、逾時、一般模型錯誤四類；`classify_failure()`：對到 `LlmFailure`（限流、連不上），認不得回 `None` |
 | `dev.infra.llm_policy` | 無（`build_llm()` 自動套上） | `PolicyChatOpenAI`：讀優先序與時限宣告、429/503 與閘道設定錯不重試、錯誤換成 kit 的錯誤類 |
@@ -92,6 +93,7 @@ Google GenAI 是選用安裝：`dev-infra[google]`。MCP 協定客戶端也是�
 
 - 引用端傳了物件（`autoconfigure(llm=my_llm)`），那一樣不讀環境變數，原樣交回；MCP 傳 `mcp` 或 `mcp_servers` 任一個都算
 - 要帶使用者身分時傳 `autoconfigure(mcp_identity=...)`，從環境變數組的每個 MCP 伺服器都用它；同時傳 `mcp` 或 `mcp_servers` 會 `ValueError`（那些自己帶 `identity`）
+- 要讓從環境變數組的模型帶護欄時傳 `autoconfigure(llm_guard=...)`；同時傳 `llm` 會 `ValueError`（那個先自己 `wrap`）
 - 各樣可單獨關：`autoconfigure(disable={"mcp"})` 或 `MCP_ENABLED=0`。關掉的那樣是 `None`，也不報缺值
 - 缺值與不合法的值一次列全，丟 `InfraConfigError`，服務起不來
 - 組好後經 loguru 印一次生效設定表：每一樣的來源（環境變數／引用端物件／關閉）與值；API key、JWT secret 只印 `***`，連線字串的密碼遮掉
@@ -216,6 +218,39 @@ with call_policy(priority="critical"):                                          
 用 `IntentRouter` 的話，整張圖這一層給建構參數：`IntentRouter(..., inference_priority="standard", turn_timeout_s=60)`，每一輪開始時起算。
 
 **時限怎麼生效**：每次送出（含 SDK 的重試）前看剩多少時間，已過就不送、直接丟 `InferenceTimeout`；沒過就把這次請求的連線、讀、寫逾時都壓到剩餘時間以內。非同步呼叫（`ainvoke`、`astream`）另外用 `asyncio.timeout` 限總時間，到時取消進行中的請求並關掉那條連線，閘道靠連線關閉通知 GPU 停。同步呼叫（`invoke`、`stream`）只有逐段逾時，串流時每段都沒超過、總時間仍可能超過；要嚴格上限就用非同步呼叫。
+
+## 模型呼叫的護欄
+
+`ModelGuard` 包在模型物件上：送出前把個資換成代號，模型回來後跑輸出檢查，再把代號換回原值。節點照常呼叫模型，不必記得做這件事。不給 `guard` 時行為跟以前一樣。
+
+```python
+from dev.infra.llm_guard import COMMON_PATTERNS, ModelGuard, RegexMasker
+
+guard = ModelGuard(masker=RegexMasker({**COMMON_PATTERNS, "PERSON": "測試甲|測試乙"}))
+roles = LlmRoles({"agent": spec}, guard=guard)      # 每個角色都帶
+llm = guard.wrap(my_llm)                            # 自己建的模型物件，測試替身也一樣
+```
+
+`ainvoke`、`astream`、`batch`、`astream_events`、`bind_tools`、`with_structured_output` 與各自的同步版本都經過它。包好之後才能綁工具，綁過的不能再包。
+
+| 遮什麼 | 不遮什麼 |
+|---|---|
+| 每則訊息的文字，包含 system 與工具結果 | 圖片、聲音、檔案的 base64 內容 |
+| 工具呼叫的參數，包含歷史訊息裡的 | 工具宣告與結構化輸出的 schema（程式寫的，不要把個資放進去） |
+| 發話者的 `name` | 其他呼叫參數，例 `stop`、`prediction`、`metadata` |
+| 工具參數與 JSON 內容裡的數字 | 追蹤與 LLM 快取：它們在護欄外層，記到的是原文 |
+
+- **代號**長得像 `[PERSON_1A2B3C4D]`。同一個 `ModelGuard` 裡，同一個值永遠是同一個代號（前提是遮罩器每次都標成同一類），所以多個角色要共用同一個。對照表每次呼叫新建，呼叫完就丟
+- **遮罩器**實作 `dev.contracts.model_guard.Masker`：`mask(text)` 回 `Masked(遮好的文字, {代號: 原值})`，代號的寫法自己定，kit 會換成上面那種。`COMMON_PATTERNS` 只認得 email、手機、身分證號這類看格式就知道的；人名與地址要自己加規則，或接辨識服務。測試用 `FakeMasker({"測試甲": "PERSON"})`
+- **JSON 內容**（整段是物件或陣列）解開後逐個值遮，遮罩器看不到欄位名。數字遮到時模型看到的是字串
+- **LLM 快取**的鍵含這個 `ModelGuard`，不與沒帶護欄的模型共用；服務重啟後舊的快取不會命中
+- **遮罩器失敗**（丟例外、回傳的東西不對）時丟 `MaskingFailed`，模型不會被呼叫。原本的例外接在 `__cause__`，遮罩器不要把原文寫進例外訊息
+- 遮罩器是同步的，對每段文字各叫一次；非同步呼叫時在執行緒裡跑。接外部服務時自己設逾時
+- 結構化輸出的欄位若限制格式或長度，代號可能不符合，OpenAI 的 `json_schema` 會在還原前就驗證失敗。這類欄位把限制放到還原之後再驗
+
+**輸出檢查**：`ModelGuard(output_checks=[check])`，`check(message)` 沒問題回 `None`，有問題回 `OutputIssue(規則名)`。預設是拒絕，節點收到 `OutputRejected`；`reject=False` 是放行並把規則名記在 `response_metadata["output_issues"]`。檢查看到的是還原前的回應。kit 不附任何規則。掛了輸出檢查後，串流會收齊、檢查過才交出去，使用者看不到逐字出現的效果。
+
+`dev-graphdoc` 看節點手上的模型物件有沒有帶這一層，判護欄「有沒有做」。產生文件的建圖 hook 用假模型時也要 `guard.wrap(...)`，否則顯示沒接上。
 
 ## 派背景工作
 
