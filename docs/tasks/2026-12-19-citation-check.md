@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-citation-check
+dispatched_at: 2026-12-19T14:49:42
 ---
 # 引用查核：回答引用的依據要真的存在於來源
 
@@ -52,3 +54,4 @@ agent 的回答會附依據（引用的段落、資料列、文件片段）。ki
 2. 處置設成擋下時回答不交出；設成標記時交出且紀錄有標記
 3. graphdoc：有掛與沒掛的兩張虛構圖，幻覺結構欄分別是有接上、沒接上
 4. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；README 更新；併 main 並 push，傳 [完成] 後停
+- 14:49 session-window：派出 backend-ak-citation-check
