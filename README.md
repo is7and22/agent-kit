@@ -133,6 +133,17 @@ pre-commit run --all-files
 
 ## 相容性變更
 
+### 下一版：印證的過期改看 agent 的輸入指紋
+
+以前多一個 commit，印證就全部過期。現在 graphdoc 的 facts JSON 多 `inputs` 與 `inputs_fingerprint`（agent 的程式、提示詞、設定檔、用到的 kit 內容），印證檔多 `inputs_fingerprint`，兩者不同才算過期。既有欄位不變，markdown 不變。見 `graphdoc/README.md`「輸入指紋」。
+
+升級步驟：
+
+1. 重產文件，`--check` 才會綠。之後 agent 的程式改了任何一行都要重產，以前只有宣告或圖變了才要
+2. 會影響 agent 而產生器看不到的檔（執行時讀的資料檔、`uv.lock`）列進 `graphdoc.toml` 的 `extra_inputs`
+3. facts JSON 進版控，跑 `graphdoc-evidence` 的 CI 要有完整的 git 歷史（`fetch-depth: 0`）
+4. 文件頁改比兩個 `inputs_fingerprint`。任何一邊沒有這個欄位時照舊比 commit
+
 ### 下一版：模型呼叫的護欄（個資遮罩、輸出檢查）
 
 新增 `dev.infra.llm_guard.ModelGuard`，`LlmRoles` 多選填的 `guard`，`autoconfigure` 多選填的 `llm_guard`。都不給時模型的行為不變。見 `infra/README.md`「模型呼叫的護欄」。

@@ -313,6 +313,6 @@ layers =
     evidence
     diagrams | flowchart | overview
     facts
-    nodes | tools | invariants | kinds | stages | context | structure
+    nodes | tools | invariants | kinds | stages | context | structure | inputs
     graphread | project | flowread | labels | usage
     text

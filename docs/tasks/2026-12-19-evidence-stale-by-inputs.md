@@ -51,3 +51,26 @@ authorized: 「要」（2026-12-19，使用者對協調 mini-16 (3)；回「過�
 2. 兩台路徑不同的 checkout 產出相同指紋
 3. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；README 更新；併 main 並 push，傳 [完成] 後停
 - 15:36 session-window：派出 backend-ak-evidence-fingerprint
+
+## 進度
+
+- 15:43 backend-ak-evidence-fingerprint：程式、測試、README 完成。facts JSON 多 `inputs`（每一項輸入的雜湊）與 `inputs_fingerprint`；印證檔最上層與每筆結果多 `inputs_fingerprint`，`stale` 改比指紋。結果當時的指紋由 `graphdoc-evidence` 用 git 讀那個 commit 的 facts 檔，測試與評估端不用改
+- 15:43 backend-ak-evidence-fingerprint：驗收 1、2：`graphdoc/tests/test_graphdoc_inputs.py`。虛構 agent 放在真的 git repo，改 markdown、沒用到的模組不過期；節點程式、建圖程式、共用套件、動態載入的節點、提示詞檔、`graphdoc.toml`、標籤檔、額外路徑（檔與目錄）、kit 子套件各改一次都過期。兩個路徑不同的 checkout 指紋相同
+- 15:43 backend-ak-evidence-fingerprint：驗收 3：Python 3.11.18 與 3.14.10 整套各 1426 通過、76 跳過（本機沒設 Postgres 位址等）；mypy、import-linter 綠
+- 15:43 backend-ak-evidence-fingerprint：graphdoc 的 golden 與 docflow 的三份 facts 已重產
+
+### 暫定決策
+
+- 15:43 backend-ak-evidence-fingerprint：暫定：kit 記用到的子套件的內容雜湊，不記版本號（各子套件的版本號固定是 0.1.0，換 tag 也不變，記版本號會漏）
+- 15:43 backend-ak-evidence-fingerprint：暫定：額外路徑的鍵叫 `extra_inputs`，收檔或目錄，不存在就報錯
+- 15:43 backend-ak-evidence-fingerprint：暫定：第三方套件版本、執行時讀的資料檔、沒登記的提示詞不自動算，README 寫明要列進 `extra_inputs`（單子沒列這幾類）
+- 15:43 backend-ak-evidence-fingerprint：暫定：查不到當時的指紋（淺層 clone、facts 沒進版控、舊版 facts）時比 commit；跑的時候有改動沒提交的一律過期
+
+### 影響
+
+- 消費端的 `--check` 變嚴：agent 的程式改任何一行（含註解）都要重產 facts，以前只有宣告或圖變了才要。指紋要跟得上程式就得如此
+- 本 repo 改 `contracts`、`docflow`、`eval`、`prompts` 後要重產 docflow 的 facts，不然測試紅
+
+### diff 審查：
+
+風險低，依分級不開審查子代理。`python-expert` 的清單自查過，沒有新的 `except Exception`，動態取值都註明理由。

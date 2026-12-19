@@ -47,6 +47,7 @@ non_node_checkpoints = [{ checkpoint = "evaluation", where = "部署前跑 eval 
 not_applicable_checkpoints = [
     { checkpoint = "planning", reason = "下一步由路由函式決定，不讓 LLM 規劃" },
 ]
+extra_inputs = ["../data/rules.json", "../uv.lock"]                  # 選填，見「輸入指紋」
 ```
 
 ```sh
@@ -242,6 +243,8 @@ PROJECT = GraphDocProject(
        --junit junit.xml --eval evals/results/latest.json --out build
    ```
 
+facts JSON 要進版控：指令從結果檔寫的 commit 讀當時的 facts，才知道那次測試驗的是哪個版本的 agent。
+
 `--junit`、`--eval` 都可以給多次。同一筆案例出現多次只取最近一次，同一個 commit 有過也有沒過時算沒過。目前的 commit 讀 git HEAD，也可以用 `--commit` 給；測試在沒有 git 的容器裡跑時，pytest 加 `--graphdoc-commit <sha>`。指令只產生檔案，不因為失敗或沒有印證而回非 0。
 
 `<slug>.evidence.json` 的 `items` 每個檢查點一筆：
@@ -250,8 +253,8 @@ PROJECT = GraphDocProject(
 |---|---|
 | `structure` | 設計文件那一欄的 `state` |
 | `status` | `verified` 已印證、`failed` 失敗、`unverified` 沒有印證、`unverifiable` 無法印證 |
-| `stale` | 算進來的結果有任何一個不是在最上層的 `commit` 跑的就是 `true`。結果沒寫 commit、或跑的時候有改動沒提交也算 |
-| `latest` | 最近一次的結果（`failed` 時是最近一次沒過的）：`method`、`source`、`case`、`passed`、`commit`、`date`、`stale`。沒有是 `null` |
+| `stale` | 算進來的結果有任何一個過期就是 `true`。過期是指跑的時候的輸入指紋跟最上層的 `inputs_fingerprint` 不同，見「輸入指紋」 |
+| `latest` | 最近一次的結果（`failed` 時是最近一次沒過的）：`method`、`source`、`case`、`passed`、`commit`、`inputs_fingerprint`（跑的時候的，查不到是 `null`）、`date`、`stale`。沒有是 `null` |
 | `results` | 每筆案例最近一次的結果 |
 | `unverifiable` | `status` 是 `unverifiable` 時的理由：`category`、`reason` |
 
@@ -267,7 +270,37 @@ PROJECT = GraphDocProject(
 
 - 評估報告沒有指名 agent 的欄位，一個 repo 有多個 agent 時只餵該 agent 的報告
 - 未加進 git 的檔只有 `.py`、`.toml`、`.prompt` 算有改動，報告這類產物不算
-- 印證檔由指令產生，不要手寫。也不建議進版控：提交它本身就換了 commit，馬上過期。放 CI 產物，或由文件頁在讀取時拿 `commit` 跟目前部署的版本比
+- 印證檔由指令產生，不要手寫
+
+### 輸入指紋
+
+facts JSON 的 `inputs_fingerprint` 是一個字串，由可能影響 agent 行為的內容算出來。印證有沒有過期看它，不看中間多了幾個 commit：只改 README 不會過期。`inputs` 列出算了哪些、各自的雜湊，過期時比兩版就知道是哪一項變了。
+
+| `inputs` 的鍵 | 收什麼 |
+|---|---|
+| `modules` | 建圖 hook、每個節點、工具、登記的提示詞與 slot 所在的模組，加上它們一路 import 到的項目模組，函式裡的 import 也算 |
+| `files` | `graphdoc.toml`、登記的提示詞檔、標籤檔、`extra_inputs` 列的檔 |
+| `kit` | 用到的 `dev.*` 子套件，整個子套件的內容一起算（版本號固定不動，換 tag 看不出來）。`dev.graphdoc` 只產生文件，不算 |
+
+下面這些產生器看不到，改了不會過期，會影響 agent 就列進 `extra_inputs`（檔或目錄，相對於 `graphdoc.toml`；不存在就報錯）：
+
+- 程式執行時讀的資料檔，以及沒登記的提示詞檔
+- 用字串組出模組名載入的模組。圖上的節點與工具例外，它們所在的模組一定會算
+- 第三方套件的版本：列鎖檔，例如 `uv.lock`
+- 環境變數
+
+文件頁判斷一個檢查點過期：
+
+1. 印證檔與目前 facts 都有 `inputs_fingerprint`：兩個字串不同，或該筆 `stale` 是 `true`，就是過期
+2. 任何一邊沒有（舊版產的）：照舊拿印證檔的 `commit` 跟目前部署的版本比
+
+`graphdoc-evidence` 判斷每筆結果：
+
+- 結果的 commit 就是目前的 commit：沒過期
+- 其他 commit：用 git 讀那個 commit 裡同一個 facts 檔的指紋來比。讀不到就當過期，例如 facts 沒進版控、那一版還沒有指紋、CI 用淺層 clone 沒有那個 commit（把 `fetch-depth` 設成 0）
+- 沒寫 commit、或跑的時候有改動沒提交：過期
+
+指紋可信的前提是 facts 跟程式同步，CI 要跑 `--check`。agent 的程式改了任何一行（含註解）facts 就會變，要重產才會綠。
 
 ## 流程圖
 

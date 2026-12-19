@@ -2,8 +2,7 @@
 
 帶標籤的 golden 是 `golden/sample_agent_labeled.*`，改了產生器或範例要重產：
 
-    PYTHONPATH=graphdoc/tests uv run python -m dev.graphdoc \\
-        --project graphdoc_sample.project:LABELED --out graphdoc/tests/golden
+    PYTHONPATH=graphdoc/tests uv run python -m graphdoc_sample.regen
 """
 from __future__ import annotations
 
@@ -104,7 +103,7 @@ _ADDED_SECTIONS = ("## 一句話", "## 脈絡", "## 階段", "## 各階段的節
 #: 檢查點分成結構與印證兩欄後改寫的段落：兩邊都拿掉再比
 _REWRITTEN_SECTION = "## 三、節點 × 檢查點"
 _ADDED_CHECKPOINT_FACTS = ("items", "rules", "conflicts")
-_ADDED_FACTS = ("context", "pattern", "stages", "kind_conflicts")
+_ADDED_FACTS = ("context", "pattern", "stages", "kind_conflicts", "inputs", "inputs_fingerprint")
 _ADDED_NODE_FACTS = ("kind", "kind_source", "prompts")
 
 

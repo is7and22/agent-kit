@@ -532,6 +532,26 @@
     "retries": []
   },
   "guardrails": null,
+  "inputs": {
+    "files": {
+      "graphdoc.toml": "d0888dbaabe37f0a",
+      "node_labels.toml": "bc332091c460c05d"
+    },
+    "kit": {
+      "dev.chat": "0000000000000000",
+      "dev.contracts": "0000000000000000",
+      "dev.infra": "0000000000000000",
+      "dev.manifest": "0000000000000000",
+      "dev.prompts": "0000000000000000",
+      "dev.record": "0000000000000000"
+    },
+    "modules": {
+      "graphdoc_sample": "e3b0c44298fc1c14",
+      "graphdoc_sample.agent": "288a2f0a43cdceeb",
+      "graphdoc_sample.project": "1035f396304d3124"
+    }
+  },
+  "inputs_fingerprint": "99e6350ab0463f99",
   "intents": {
     "confidence_threshold": 0.5,
     "default_flow": "chat",

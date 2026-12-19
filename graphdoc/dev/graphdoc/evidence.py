@@ -7,7 +7,9 @@
 | `unverifiable` | 沒有結果，設定檔宣告驗不到並寫了理由類別 |
 | `unverified` | 沒有結果 |
 
-`stale`：算進來的結果裡，有任何一個不是在目前這個 commit 跑的。結果檔沒寫 commit 也算，
+`stale`：算進來的結果裡，有任何一個跑的時候，agent 的輸入指紋（`dev.graphdoc.inputs`）跟目前的 facts
+不同。結果檔只寫 commit，那時的指紋從那個 commit 裡的 facts 檔讀。讀不到（facts 沒進版控、是舊版產的、
+淺層 clone 沒有那個 commit）就退回比 commit。結果檔沒寫 commit、或跑的時候有改動沒提交也算過期，
 不知道驗的是哪一版就不能當成現在的印證。
 
 同一筆案例在多份結果檔出現時只取最近一次；同一個 commit 有過也有沒過時算沒過。評估案例連案例集
@@ -19,7 +21,7 @@ import json
 import re
 import subprocess
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -83,6 +85,19 @@ def same_commit(a: str | None, b: str) -> bool:
     return bool(_SHORT_SHA.fullmatch(a) and _SHORT_SHA.fullmatch(b)) and (a.startswith(b) or b.startswith(a))
 
 
+def fingerprint_at(facts_path: Path, commit: str) -> str | None:
+    """那個 commit 裡的 facts 檔記的輸入指紋。讀不到、或那一版還沒有這個欄位時回 None。"""
+    if not _SHORT_SHA.fullmatch(commit):   # `-dirty` 的也在這裡擋下：不知道當時改了什麼
+        return None
+    try:
+        shown = subprocess.run(["git", "show", f"{commit}:./{facts_path.name}"], cwd=facts_path.parent,
+                               check=True, capture_output=True).stdout
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return None
+    found = json.loads(shown).get("inputs_fingerprint")
+    return found if isinstance(found, str) else None
+
+
 def _date(raw: object, where: str) -> datetime:
     if not isinstance(raw, str):
         raise ValueError(f"{where} 沒有執行時間")
@@ -139,13 +154,19 @@ def _latest(results: Iterable[Result]) -> list[Result]:
     return sorted(picked, key=lambda r: r.date, reverse=True)
 
 
-def _row(r: Result, commit: str) -> dict[str, Any]:
+def _row(r: Result, commit: str, now: str | None, then: str | None) -> dict[str, Any]:
+    """`now`、`then` 是目前與跑的時候的輸入指紋，不知道是 None。"""
+    stale = not same_commit(r.commit, commit) if now is None or then is None else now != then
     return {"method": r.method, "source": r.source, "case": r.case, "passed": r.passed, "commit": r.commit,
-            "date": r.date.isoformat(timespec="seconds"), "stale": not same_commit(r.commit, commit)}
+            "date": r.date.isoformat(timespec="seconds"), "inputs_fingerprint": then, "stale": stale}
 
 
-def evidence_facts(facts: Mapping[str, Any], results: Sequence[Result], commit: str) -> dict[str, Any]:
-    """設計文件的 facts ＋ 執行結果 → 印證檔的內容。"""
+def evidence_facts(facts: Mapping[str, Any], results: Sequence[Result], commit: str,
+                   fingerprint_of: Callable[[str], str | None] = lambda commit: None) -> dict[str, Any]:
+    """設計文件的 facts ＋ 執行結果 → 印證檔的內容。`fingerprint_of(commit)` 查那個 commit 的輸入指紋，
+    不給就只比 commit。"""
+    now = facts.get("inputs_fingerprint")   # 舊版產的 facts 沒有
+    known = {c: now if same_commit(c, commit) else fingerprint_of(c) for c in {r.commit for r in results} if c}
     items = facts["checkpoints"].get("items")
     if items is None:
         raise ValueError(f"{facts['slug']} 的 facts 沒有 checkpoints.items：先用這一版的 graphdoc 重產設計文件")
@@ -153,7 +174,7 @@ def evidence_facts(facts: Mapping[str, Any], results: Sequence[Result], commit: 
     for item in items:
         mine = _latest(r for r in results
                        if r.checkpoint == item["checkpoint"] and r.agent in (None, facts["slug"]))
-        counted = [_row(r, commit) for r in mine]
+        counted = [_row(r, commit, now, known.get(r.commit or "")) for r in mine]
         failed = [r for r in counted if not r["passed"]]
         if counted:
             status = "failed" if failed else "verified"
@@ -168,4 +189,5 @@ def evidence_facts(facts: Mapping[str, Any], results: Sequence[Result], commit: 
             "latest": next(iter(failed or counted), None),
             "results": counted,
         })
-    return {"schema": 1, "slug": facts["slug"], "title": facts["title"], "commit": commit, "items": rows}
+    return {"schema": 1, "slug": facts["slug"], "title": facts["title"], "commit": commit,
+            "inputs_fingerprint": now, "items": rows}

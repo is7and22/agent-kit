@@ -45,6 +45,7 @@ def _short(commit: str | None) -> str:
 def render_evidence(evidence: dict[str, Any]) -> str:
     items = evidence["items"]
     hollow = [i for i in items if i["structure"] == "wired" and i["status"] == "unverified"]
+    now = f"`{evidence['inputs_fingerprint']}`" if evidence["inputs_fingerprint"] else "facts 沒有，只比 commit"
     rows: list[tuple[object, ...]] = []
     for i in sorted(items, key=_rank):
         last = i["latest"]
@@ -52,7 +53,7 @@ def render_evidence(evidence: dict[str, Any]) -> str:
         rows.append((checkpoint_name(i["checkpoint"]), STRUCTURE_LABELS[i["structure"]], _status(i), methods,
                      _short(last["commit"]) if last else NONE, last["date"] if last else NONE))
     out = [HEADER, "", f"# {evidence['title']}：檢查點印證", "",
-           f"比對的 commit：{_short(evidence['commit'])}。設計與結構的依據在 `{evidence['slug']}.md`。", "",
+           f"比對的 commit：{_short(evidence['commit'])}，agent 輸入指紋：{now}。設計與結構的依據在 `{evidence['slug']}.md`。", "",
            f"{len(items)} 個檢查點：兩欄都綠 {sum(map(_green, items))}、有接上但沒有印證 {len(hollow)}、"
            f"印證失敗 {sum(i['status'] == 'failed' for i in items)}、過期 {sum(i['stale'] for i in items)}。", "",
            "## 檢查點", "",

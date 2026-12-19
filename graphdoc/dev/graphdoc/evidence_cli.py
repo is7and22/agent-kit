@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from dev.graphdoc.evidence import evidence_facts, git_commit, read_eval, read_junit
+from dev.graphdoc.evidence import evidence_facts, fingerprint_at, git_commit, read_eval, read_junit
 from dev.graphdoc.evidence_render import render_evidence
 from dev.graphdoc.text import dump_json
 
@@ -30,7 +31,8 @@ def run(argv: Sequence[str] | None = None) -> int:
     if commit is None:
         parser.error("不在 git 裡，讀不到目前的 commit：用 --commit 給")
     results = [r for p in args.junit for r in read_junit(p)] + [r for p in args.eval for r in read_eval(p)]
-    evidence = evidence_facts(json.loads(args.facts.read_text(encoding="utf-8")), results, commit)
+    evidence = evidence_facts(json.loads(args.facts.read_text(encoding="utf-8")), results, commit,
+                              functools.partial(fingerprint_at, args.facts))
     args.out.mkdir(parents=True, exist_ok=True)
     stem = args.out / evidence["slug"]
     stem.with_name(f"{stem.name}.evidence.json").write_text(dump_json(evidence), encoding="utf-8")

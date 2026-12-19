@@ -52,7 +52,8 @@ def test_passed_failed_and_missing(tmp_path: Path) -> None:
     assert (items["tool_calling"]["status"], items["tool_calling"]["stale"]) == ("verified", False)
     assert items["tool_calling"]["latest"] == {
         "method": "black_box", "source": "r.xml", "case": "t::ok", "passed": True, "commit": NOW,
-        "date": "2026-01-02T03:04:05+00:00", "stale": False}
+        "date": "2026-01-02T03:04:05+00:00", "stale": False,
+        "inputs_fingerprint": json.loads(FACTS.read_text(encoding="utf-8"))["inputs_fingerprint"]}
     assert items["guardrails"]["status"] == "failed"
     assert items["state_management"]["status"] == "unverified"   # 結構是綠的，沒有結果就不是已印證
     assert "| 4 狀態管理 | ✅ 有接上 | ⚠️ 沒有印證 |" in md

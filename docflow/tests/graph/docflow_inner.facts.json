@@ -396,6 +396,23 @@
     "retries": []
   },
   "guardrails": null,
+  "inputs": {
+    "files": {
+      "inner.graphdoc.toml": "d8d9f123c58b6f46",
+      "inner.node_labels.toml": "9a122c2de992d51a"
+    },
+    "kit": {
+      "dev.contracts": "c6c25d6456005609",
+      "dev.docflow": "1ba02c17bfc10d9b",
+      "dev.eval": "5a509ca2e7c9a8ba",
+      "dev.prompts": "40c574752364e971"
+    },
+    "modules": {
+      "docflow_docs": "4e4a54aded9c7ee4",
+      "docflow_fixtures": "a470319e6594d879"
+    }
+  },
+  "inputs_fingerprint": "a49395b79cfcd250",
   "intents": null,
   "invariants": [],
   "kind_conflicts": [],

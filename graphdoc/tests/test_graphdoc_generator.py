@@ -2,8 +2,7 @@
 
 範例 agent 在 `graphdoc_sample/`；golden file 在 `golden/`。改了產生器或範例要重產：
 
-    PYTHONPATH=graphdoc/tests uv run python -m dev.graphdoc \\
-        --project graphdoc_sample.project:PROJECT --out graphdoc/tests/golden
+    PYTHONPATH=graphdoc/tests uv run python -m graphdoc_sample.regen
 """
 from __future__ import annotations
 

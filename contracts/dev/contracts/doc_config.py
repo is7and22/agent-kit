@@ -25,6 +25,8 @@ prompt 有兩種登記法，可以混用：`[[prompts]]` 指到模組裡的字�
 `unverifiable_checkpoints` 是另一件事：黑箱測試、程式檢查、評估都驗不到的檢查點，要寫理由類別
 （`UNVERIFIABLE_CATEGORIES`）與理由。可以跟上面三種並存：那三種說有沒有做，這一種說能不能印證。
 
+`extra_inputs` 選填：產生器從圖與 import 推不出、但會影響 agent 行為的檔或目錄（相對於設定檔），算進輸入指紋。
+
 ## 由粗到細的流程說明
 
 `context`（一句話、輸入、輸出、外部服務）、`pattern`（代理模式）、`stage_notes`（每階段一句話）、
@@ -152,6 +154,7 @@ _TOP_KEYS = frozenset({
     "non_node_checkpoints", "not_applicable_checkpoints", "partial_checkpoints",
     "unverifiable_checkpoints", "node_labels",
     "context", "pattern", "stage_notes", "node_kinds", "failure_nodes",
+    "extra_inputs",
 })
 
 
@@ -184,6 +187,8 @@ class GeneratorConfig:
     failure_nodes: tuple[str, ...] = ()
     #: 測試與評估都驗不到的檢查點
     unverifiable_checkpoints: tuple[UnverifiableCheckpoint, ...] = ()
+    #: 另外算進輸入指紋的檔或目錄（相對於設定檔）
+    extra_inputs: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.title.strip():
@@ -270,6 +275,7 @@ class GeneratorConfig:
             stage_notes=_text_table(data, "stage_notes"),
             node_kinds=_text_table(data, "node_kinds"),
             failure_nodes=_texts(data, "failure_nodes", "設定檔"),
+            extra_inputs=_texts(data, "extra_inputs", "設定檔"),
         )
 
 

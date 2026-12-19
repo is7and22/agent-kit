@@ -298,6 +298,8 @@ PYTHONPATH=docflow/tests uv run python -m docflow_docs
 
 先由 `labels_toml(graph)` 產標籤檔（節點的中文名加 `docflow.<部分>`），再跑 graphdoc 產文件，最後把流程圖貼進本檔上面兩段。文件在 `tests/graph/`，測試跑 graphdoc `--check`，並核對標籤檔、本檔的圖跟程式一致。
 
+facts 記了用到的 kit 子套件的內容雜湊，改了 `contracts`、`docflow`、`eval`、`prompts` 任何一個也要重產。
+
 ## 實測：拆成 12 個節點的代價
 
 `python -m dev.docflow.bench_nodes`。同一個 1200 件的假集合，模型換成每次固定延遲 20 ms 的假模型，checkpointer 用 Postgres 17，每組跑 3 次取中位數：

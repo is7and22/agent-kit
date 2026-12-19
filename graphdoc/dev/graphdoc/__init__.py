@@ -15,7 +15,7 @@
 | 產出 | `render` |
 | 圖與概觀 | `diagrams`、`flowchart`、`overview` |
 | 收集 | `facts` |
-| 各段事實 | `nodes`、`tools`、`invariants`、`kinds`、`stages`、`context`、`structure` |
+| 各段事實 | `nodes`、`tools`、`invariants`、`kinds`、`stages`、`context`、`structure`、`inputs` |
 | 讀取 | `graphread`、`project`、`flowread`、`labels`、`usage` |
 | 底層 | `text` |
 """

@@ -28,6 +28,7 @@ from dev.graphdoc.graphread import (
     raw_mermaid,
     read_graph,
 )
+from dev.graphdoc.inputs import agent_inputs, inputs_fingerprint
 from dev.graphdoc.invariants import (
     InvariantContext,
     builtin_checks,
@@ -236,7 +237,9 @@ def collect(project: GraphDocProject) -> dict[str, Any]:
         )
     graph_nodes, edges = read_graph(compiled)
     nodes = [node_facts(n, project.guardrail_policies) for n in graph_nodes]
-    tools = tool_facts(project.tools(), bound_tool_objects(compiled), nodes)
+    catalog, bound = project.tools(), bound_tool_objects(compiled)
+    tools = tool_facts(catalog, bound, nodes)
+    inputs = agent_inputs(project, config, read_graph(compiled, xray=True)[0], [*catalog, *bound.values()])
     specs = load_invariants(base_dir / config.invariants) if config.invariants else ()
     registry = builtin_checks().merged(project.invariant_checks)
     ctx = InvariantContext(agent, tuple(graph_nodes), tuple(edges), tuple(tools))
@@ -277,6 +280,8 @@ def collect(project: GraphDocProject) -> dict[str, Any]:
         "pattern": config.pattern,
         "stages": stage_facts(flowchart, nodes, config, group_names, isinstance(agent, FlowGraphs)),
         "kind_conflicts": kind_conflicts,
+        "inputs": inputs,
+        "inputs_fingerprint": inputs_fingerprint(inputs),
         "intents": _intents(agent),
         "flows": flow_names_of(agent) if has_flows else [],
         "extensions": {s.key: s.collect(agent) for s in project.sections},
