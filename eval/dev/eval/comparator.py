@@ -208,6 +208,14 @@ class CaseComparison:
     pending_policy_results: list[PendingPolicyResult] = field(default_factory=list)
 
 
+def count_assertions(expected_output: dict) -> int:
+    """會影響 `passed` 的斷言有幾條。0 條的案例一定通過，不能當成驗過。
+    `pending_policy_assert` 不計入 `passed`，所以不算。"""
+    per_turn = sum(len(turn.get(key, [])) for turn in expected_output.get("per_turn", [])
+                   for key in ("assert", "events", "events_absent"))
+    return per_turn + len(expected_output.get("final_assert", [])) + len(expected_output.get("never", []))
+
+
 def compare_case(case_id: str, expected_output: dict, observations: list[dict]) -> CaseComparison:
     """`observations`：`EvalAdapter.run_case()` 回傳的每輪記錄，形狀
     `{"turn_index": int, "state": {field: {...}}, "events": [{"event": str, ...}]}`。

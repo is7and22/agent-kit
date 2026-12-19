@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from dev.eval.comparator import count_assertions
 from dev.eval.harness import run_all
 
 
@@ -125,3 +126,13 @@ async def test_report_carries_commit_and_claimed_checkpoints(tmp_path):
     assert report["commit"] == "abc1234"
     assert [r["checkpoints"] for r in report["results"]] == [["hallucination"], []]
     assert (await run_all(cases_path, adapter))["commit"] is None
+
+
+@pytest.mark.parametrize(("expected", "count"), [
+    ({}, 0),
+    ({"pending_policy_assert": {"policy": "p", "asserts": ["a=1"]}}, 0),
+    ({"per_turn": [{"turn": 0, "assert": ["a=1"], "events": ["e"], "events_absent": ["f"]}],
+      "final_assert": ["b=2"], "never": ["g"]}, 5),
+])
+def test_count_assertions_counts_only_what_can_fail(expected, count):
+    assert count_assertions(expected) == count

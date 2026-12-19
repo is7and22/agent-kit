@@ -39,7 +39,7 @@ from dev.graphdoc.labels import flowchart_facts, load_labels, stage_labels
 from dev.graphdoc.nodes import declared_checkpoints, node_facts, reply_markers, undeclared_nodes
 from dev.graphdoc.project import GraphDocProject, import_ref, load_config, load_invariants
 from dev.graphdoc.stages import stage_facts
-from dev.graphdoc.structure import add_structure
+from dev.graphdoc.structure import add_structure, rule_results
 from dev.graphdoc.text import NONE, fingerprint
 from dev.prompts import LockEntry, parse_lock, parse_prompt
 from dev.graphdoc.tools import tool_facts, undeclared_tools
@@ -204,10 +204,24 @@ def _prompt_texts(config: GeneratorConfig, base_dir: Path) -> dict[str, str]:
     return texts
 
 
-def _usages(project: GraphDocProject, config: GeneratorConfig, compiled: Any) -> dict[str, Usage]:
+def _usages(project: GraphDocProject, config: GeneratorConfig, compiled: Any,
+            xray: int | bool = 1) -> dict[str, Usage]:
     texts = _prompt_texts(config, project.config_path.parent)
     packages = frozenset({"dev", package_of(project.build_agent)})
-    return {i: read_usage(r, texts, packages) for i, r in node_runnables(compiled).items()}
+    return {i: read_usage(r, texts, packages) for i, r in node_runnables(compiled, xray).items()}
+
+
+def _rule_rows(project: GraphDocProject, config: GeneratorConfig, compiled: Any,
+               tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """結構規則逐節點的結果。規則說的是「每個節點」，所以子圖每一層都展開，跟文件的節點表不同。"""
+    if not project.structure_rules:
+        return []
+    every, _ = read_graph(compiled, xray=True)
+    nodes = [node_facts(n, project.guardrail_policies) for n in every]
+    shown = {n["id"] for n in nodes}
+    add_kinds(nodes, _usages(project, config, compiled, xray=True),
+              {i: k for i, k in config.node_kinds.items() if i in shown}, reply_markers(every))
+    return rule_results(project.structure_rules, every, nodes, tools)
 
 
 def collect(project: GraphDocProject) -> dict[str, Any]:
@@ -229,7 +243,8 @@ def collect(project: GraphDocProject) -> dict[str, Any]:
     checkpoints = _checkpoints(config, nodes)
     usages = _usages(project, config, compiled)
     kind_conflicts = add_kinds(nodes, usages, config.node_kinds, reply_markers(graph_nodes))
-    add_structure(checkpoints, agent, compiled, config, project.structure_rules, graph_nodes, nodes, tools, usages)
+    add_structure(checkpoints, agent, compiled, config, _rule_rows(project, config, compiled, tools),
+                  graph_nodes, nodes, usages)
     flowchart = _flowchart(config, base_dir, compiled)
     group_names, reported = stage_labels(base_dir / config.node_labels) if config.node_labels else ({}, {})
     has_flows = isinstance(agent, (GraphIntrospectable, FlowGraphs))

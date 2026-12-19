@@ -4,7 +4,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
@@ -13,6 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import interrupt
 
+from dev.chat.declare.text_reply import collect_text_reply_nodes, text_reply_node
 from dev.chat.flow_builders import build_static_reply_subgraph
 from dev.chat.intent_router import IntentRouter
 from dev.chat.state import ChatState
@@ -62,8 +63,13 @@ class HollowRedact(Redacts):
         return {}
 
 
+@node_io(summary="不讀對話", label="其他", reads=("intent",))
 async def plain(state: ChatState) -> dict:
     return {}
+
+
+async def undeclared(state: ChatState) -> dict:
+    return {"intent": str(state["messages"])}
 
 
 def _reads_messages(node: RuleNode) -> bool:
@@ -100,6 +106,21 @@ def test_one_node_without_the_interface_is_red(tmp_path: Path) -> None:
     assert len(rule_errors(facts)) == 1 and "new 沒有實作" in rule_errors(facts)[0]
 
 
+def test_rule_reaches_nodes_in_nested_subgraphs(tmp_path: Path) -> None:
+    """文件只展開一層子圖，規則要看到每一層。"""
+    mid = _graph({"inner": _graph({"bad": _plain_reader()})})
+    _, _, facts = generate(_project(tmp_path, lambda: _graph({"a": HollowRedact(), "mid": mid}), rules=(RULE,)))
+    found = _structure(facts, Checkpoint.GUARDRAILS)
+    assert (found["state"], found["nodes"]) == ("missing", ["mid:inner:bad"])
+
+
+def test_undeclared_node_cannot_slip_past_the_rule(tmp_path: Path) -> None:
+    """條件靠宣告判斷適不適用；沒宣告就看不出來，不能當成不適用。"""
+    _, _, facts = generate(_project(tmp_path, lambda: _graph({"a": HollowRedact(), "new": undeclared}), rules=(RULE,)))
+    assert _structure(facts, Checkpoint.GUARDRAILS)["nodes"] == ["new"]
+    assert "看不出適不適用" in rule_errors(facts)[0]
+
+
 def test_rule_that_selects_nothing_is_red(tmp_path: Path) -> None:
     _, _, facts = generate(_project(tmp_path, lambda: _graph({"other": plain}), rules=(RULE,)))
     assert _structure(facts, Checkpoint.GUARDRAILS)["state"] == "missing"
@@ -125,6 +146,15 @@ def test_rule_rejects_protocol_without_runtime_check() -> None:
 
     with pytest.raises(TypeError):
         StructureRule(Checkpoint.GUARDRAILS, Plain, "全部", lambda n: True)
+
+
+def test_rule_rejects_interface_every_function_satisfies() -> None:
+    @runtime_checkable
+    class JustCall(Protocol):
+        async def __call__(self, state: Any) -> Any: ...
+
+    with pytest.raises(ValueError, match="普通函式"):
+        StructureRule(Checkpoint.GUARDRAILS, JustCall, "全部", lambda n: True)
 
 
 # ── 拿掉宣告，判定不變 ────────────────────────────────────────────────
@@ -277,6 +307,21 @@ async def test_entity_extractor_rejects_fields_it_did_not_name() -> None:
         await Sloppy()({})
     with pytest.raises(TypeError):
         type("NoBody", (EntityExtractor,), {"extracts": ("form_slots",)})()   # 沒寫 extract 建不出來
+
+
+def test_every_node_marker_on_call_is_readable_from_the_object() -> None:
+    class Says(NodeBase):
+        @text_reply_node
+        async def __call__(self, state: Any) -> dict:
+            return {}
+
+    class Silent(Says):
+        async def __call__(self, state: Any) -> dict:
+            return {}
+
+    assert collect_text_reply_nodes(_graph({"n": Says()})) == {"n"}
+    assert collect_text_reply_nodes(_graph({"n": Silent()})) == set()   # 覆寫了就要重新宣告
+    assert not hasattr(Says(), "__wrapped__")
 
 
 async def test_node_objects_run_in_the_graph() -> None:

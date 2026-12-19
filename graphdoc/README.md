@@ -1,6 +1,8 @@
 # dev-graphdoc
 
-agent 說明文件產生器。只讀宣告與圖，產出一份給人讀的 markdown 與一份給機器讀的 facts JSON；`--check` 重產後與版控中的兩份逐位元比對，文件與程式分岔就紅。
+agent 說明文件產生器。讀圖、執行期物件與宣告，產出一份給人讀的 markdown 與一份給機器讀的 facts JSON；`--check` 重產後與版控中的兩份逐位元比對，文件與程式分岔就紅。
+
+另有一支指令 `graphdoc-evidence`，讀測試與評估的結果檔，產出檢查點的印證檔，見「檢查點：有沒有做、做對沒有」。
 
 沒宣告的地方寫「未宣告」。文件開頭由粗到細的四段另外會從圖與執行期物件推，推的與宣告對不上時列出來。kit 不認得任何項目：項目特有的段落與不變量檢查由項目註冊進來。
 
@@ -13,6 +15,7 @@ agent 說明文件產生器。只讀宣告與圖，產出一份給人讀的 mark
 | LLM 角色（`LlmRoles` 或形狀相同的物件） | `GraphDocProject.llm_roles` |
 | 護欄政策登記表 | `GraphDocProject.guardrail_policies` |
 | 項目的不變量檢查、擴充段落 | `GraphDocProject.invariant_checks`、`sections` |
+| 項目的結構規則 | `GraphDocProject.structure_rules` |
 
 產生器本身不取任何外部資源，也不 import `dev.infra`。
 
@@ -53,9 +56,9 @@ graphdoc --project my_agent.docs:PROJECT --out docs/graph --check --require-decl
 
 ## 產出的段落
 
-最前面四段由粗到細，見下一節：一句話、脈絡、階段、各階段的節點。後面依序是：
+最前面四段由粗到細，見下一節：一句話、脈絡、階段、各階段的節點。接著是檢查點。後面是工程細節，依序是：
 
-人工宣告來源、System Prompt 指紋（不印原文；登記了 `prompt_lock` 時，提示詞檔多印評估狀態，`未評估` 與鎖檔對不上照實寫出）、節點 × 檢查點矩陣（含無法判定的原因、非節點層級的檢查點、沒有宣告的檢查點）、不變量（已知違反、報告、需求覆蓋率）、Slot、Tool 語意與契約、錯誤處理（tool 的錯誤宣告與 graph 外層）、LLM 角色、護欄政策、元件圖、Intent 設定與 Flow 清單、擴充段落、流程圖、原始 LangGraph 圖。
+人工宣告來源、System Prompt 指紋（不印原文；登記了 `prompt_lock` 時，提示詞檔多印評估狀態，`未評估` 與鎖檔對不上照實寫出）、節點 × 檢查點矩陣（含每一格的依據）、不變量（已知違反、報告、需求覆蓋率）、Slot、Tool 語意與契約、錯誤處理（tool 的錯誤宣告與 graph 外層）、LLM 角色、護欄政策、元件圖、Intent 設定與 Flow 清單、擴充段落、流程圖、原始 LangGraph 圖。
 
 ## 由粗到細的四段
 
@@ -129,6 +132,142 @@ load = "rule"
 
 facts JSON 對應的欄位：`context`、`pattern`、`stages`、`kind_conflicts`，以及每個節點的 `kind`、`kind_source`（`inferred`、`declared` 或 `null`）、`prompts`。
 
+## 檢查點：有沒有做、做對沒有
+
+這是兩件事，分兩欄，也分兩份檔：
+
+| 欄 | 從哪來 | 在哪份檔 |
+|---|---|---|
+| 有沒有做（結構） | 程式結構推，推不出才看宣告 | `<slug>.md`、`<slug>.facts.json` |
+| 做對沒有（印證） | 測試與評估的執行結果 | `<slug>.evidence.md`、`<slug>.evidence.json`（同時列出結構那一欄） |
+
+「有接上」不等於做對：節點實作了介面而內容是空的，結構照樣是綠的，印證那一欄會是「沒有印證」。
+
+### 有沒有做
+
+facts JSON 的 `checkpoints.items` 固定 13 筆，每個檢查點一筆：
+
+```json
+{"checkpoint": "tool_calling",
+ "structure": {"state": "wired", "basis": "wiring", "provider": "agent-kit", "detail": "…", "nodes": ["request:collect"]},
+ "unverifiable": null}
+```
+
+| `state` | 顯示 | 意思 |
+|---|---|---|
+| `wired` | ✅ 有接上 | 從程式看得出來，拿掉宣告判定不變 |
+| `missing` | ❌ 沒接上 | 結構規則有節點沒實作，或 `IntentRouter` 的接點沒注入東西 |
+| `partial` | ⚠️ 只做了一半（宣告） | `partial_checkpoints` |
+| `declared` | ⚠️ 宣告，未由結構保證 | 只有 `@implements` 或 `non_node_checkpoints` |
+| `not_applicable` | 刻意不做（宣告） | `not_applicable_checkpoints` |
+| `undeclared` | ⚠️ 未宣告 | 推不出，也沒宣告 |
+
+同時符合好幾種時依序取第一個：沒守住的結構規則、`partial`、`wired`、`not_applicable`、`declared`、接點沒注入的 `missing`、`undeclared`。宣告刻意不做而程式裡有接上的，以程式為準，另列在 `checkpoints.conflicts`。
+
+`basis` 是憑什麼判的，由強到弱：`interface`（型別）、`wiring`（注入與接線）、`detected`（程式引用了，不保證走得到）。`provider` 是那個能力由誰提供：`agent-kit`（本 repo）或 `project`。
+
+kit 推得出的：
+
+| 檢查點 | 用了什麼就算有接上 |
+|---|---|
+| 工具呼叫 | `ToolNode`，或 `grant_tools` 發放的工具 |
+| 實體抽取 | 節點繼承 `dev.contracts.node_base.EntityExtractor` |
+| 長期記憶 | `grant()` 發放的能力物件，或編進圖的 `store`。只貼 `@requires_capability` 不算 |
+| 狀態管理 | 圖是 `StateGraph` 編的 |
+| 短期記憶 | 圖編進了 checkpointer（看的是建圖 hook 給的那個） |
+| 人機協作 | 項目的節點引用 `langgraph.types.interrupt`（`detected`） |
+| 意圖識別、信心分數 | `IntentRouter` 注入了 `intent_classifier`（信心分數另要門檻大於 0） |
+| 護欄 | `IntentRouter` 注入了 `turn_interceptors`。`enforces` 是節點自己貼的，算宣告 |
+| 可觀測性 | `IntentRouter` 建構時注入了 `callbacks`。只在每次請求帶入的看不到 |
+
+規劃、評估、幻覺推不出來，要靠結構規則或宣告。
+
+### 結構規則：符合條件的節點都要實作某介面
+
+項目自己的要求登記成規則，例如「會寫入的節點都要繼承 `ConfirmedWrite`」：
+
+```python
+from abc import abstractmethod
+
+from dev.contracts import Checkpoint
+from dev.contracts.node_base import NodeBase
+from dev.graphdoc import GraphDocProject, StructureRule
+
+
+class ConfirmedWrite(NodeBase):
+    @abstractmethod
+    def confirmed(self, state: State) -> bool: ...
+
+
+PROJECT = GraphDocProject(
+    ...,
+    structure_rules=(
+        StructureRule(Checkpoint.GUARDRAILS, ConfirmedWrite, "拿到寫入型工具的節點",
+                      applies=lambda n: "write" in n.effects),
+    ),
+)
+```
+
+- 條件收到的 `RuleNode` 有 `flow`、`kind`、`tools`、`effects`、`reads`、`writes`，沒有節點名：名單寫死的話，新增的節點不會被涵蓋，也不會有訊息
+- 選到的節點少一個沒實作就是 `missing`，一個都沒選到也是。帶 `--check` 或 `--require-declared` 時結束碼 1
+- 子圖裡每一層的節點都看。在節點函式裡自己呼叫的子圖看不到
+- 沒有 `@node_io` 的節點、工具沒宣告副作用的節點，條件看不到資料，沒實作就算沒守住
+- kit 與 middleware 的節點不算。`ToolNode` 算項目的節點，條件選到它就是紅的，因為它無法實作項目的介面
+- 節點要以物件掛上圖（`builder.add_node("submit", Submit())`）。`@node_io` 這類宣告貼在 `__call__` 上；子類別覆寫 `__call__` 就要重新宣告
+- 每條規則逐節點的結果在 facts JSON 的 `checkpoints.rules`
+
+### 做對沒有
+
+測試與評估案例用檢查點 id 指名它驗哪一個，跑完由指令讀結果檔。
+
+1. 在最上層的 `conftest.py` 打開外掛，標測試：
+
+   ```python
+   pytest_plugins = ["dev.graphdoc.pytest_plugin"]
+   ```
+
+   ```python
+   @pytest.mark.checkpoint("tool_calling")                       # 黑箱測試（預設）
+   @pytest.mark.checkpoint("guardrails", method="code_check")    # 程式檢查
+   @pytest.mark.checkpoint("guardrails", agent="sample_agent")   # 一個 repo 有多個 agent 時要寫 slug
+   ```
+
+2. 評估案例寫 `metadata.checkpoints`，跑的時候給 commit，見 `dev-eval` 的 README
+3. 產生印證檔：
+
+   ```sh
+   pytest --junitxml=junit.xml
+   graphdoc-evidence --facts docs/graph/sample_agent.facts.json \
+       --junit junit.xml --eval evals/results/latest.json --out build
+   ```
+
+`--junit`、`--eval` 都可以給多次。同一筆案例出現多次只取最近一次，同一個 commit 有過也有沒過時算沒過。目前的 commit 讀 git HEAD，也可以用 `--commit` 給；測試在沒有 git 的容器裡跑時，pytest 加 `--graphdoc-commit <sha>`。指令只產生檔案，不因為失敗或沒有印證而回非 0。
+
+`<slug>.evidence.json` 的 `items` 每個檢查點一筆：
+
+| 鍵 | 內容 |
+|---|---|
+| `structure` | 設計文件那一欄的 `state` |
+| `status` | `verified` 已印證、`failed` 失敗、`unverified` 沒有印證、`unverifiable` 無法印證 |
+| `stale` | 算進來的結果有任何一個不是在最上層的 `commit` 跑的就是 `true`。結果沒寫 commit、或跑的時候有改動沒提交也算 |
+| `latest` | 最近一次的結果（`failed` 時是最近一次沒過的）：`method`、`source`、`case`、`passed`、`commit`、`date`、`stale`。沒有是 `null` |
+| `results` | 每筆案例最近一次的結果 |
+| `unverifiable` | `status` 是 `unverifiable` 時的理由：`category`、`reason` |
+
+- 任何一筆案例沒過就是 `failed`。跳過的測試、`capability_probe` 的評估案例、沒有斷言的評估案例不算結果
+- 要顯示成綠的條件是三個都成立：`structure` 是 `wired`、`status` 是 `verified`、`stale` 是 `false`
+- 黑箱測試、程式檢查、評估都驗不到的，在 `graphdoc.toml` 寫理由。類別有 `usage_restriction`（用途限制）、`physical_deletion`（物理刪除）、`other`。有執行結果時以結果為準
+
+  ```toml
+  unverifiable_checkpoints = [
+      { checkpoint = "long_term_memory", category = "physical_deletion", reason = "刪除後從外面查不到殘留" },
+  ]
+  ```
+
+- 評估報告沒有指名 agent 的欄位，一個 repo 有多個 agent 時只餵該 agent 的報告
+- 未加進 git 的檔只有 `.py`、`.toml`、`.prompt` 算有改動，報告這類產物不算
+- 印證檔由指令產生，不要手寫。也不建議進版控：提交它本身就換了 commit，馬上過期。放 CI 產物，或由文件頁在讀取時拿 `commit` 跟目前部署的版本比
+
 ## 流程圖
 
 給人讀的那張圖。節點顯示標籤檔宣告的名稱，條件邊畫成菱形：一組條件邊一個菱形，菱形裡是標籤檔宣告的判斷（沒宣告寫路由函式名），分支線上是 `@route_labels` 的說明（沒宣告就寫路由鍵，鍵等於目標名時省略）。開始與結束畫成圓角，不帶 LangGraph 的預設樣式。版面交給 Mermaid 自動排。原始 LangGraph 圖照舊留在附錄，除錯用。
@@ -173,8 +312,8 @@ markdown 的流程圖段下多一張「節點與區」表。
 
 | 狀態 | 意思 | `--require-declared` |
 |---|---|---|
-| 未宣告 | 沒寫宣告：項目自有節點缺 `@node_io`／`mark_node`、tool 缺 `@domain_tool(effect=)`、檢查點沒有任何落點 | 擋 |
-| 無法判定 | 宣告了，靜態看不出有沒有兌現（例：`interrupt()`、只宣告護欄而沒有 `enforces` 指到政策） | 不擋 |
+| 未宣告 | 沒寫宣告：項目自有節點缺 `@node_io`／`mark_node`、tool 缺 `@domain_tool(effect=)`、檢查點從程式推不出也沒有任何落點 | 擋 |
+| 無法判定 | 宣告了，靜態看不出有沒有兌現（例：只宣告護欄而沒有 `enforces` 指到政策）。文件上顯示「宣告，未由結構保證」 | 不擋 |
 
 kit 自己的框架節點（`IntentRouter` 的入口節點、ReAct 迴圈的 `model` 節點與所有 LangChain middleware 節點，項目自己寫的 middleware 也算）不算在項目頭上；ReAct 子圖的 `ToolNode` 綁的是項目的 tool，歸項目，它本身就算工具呼叫的宣告。巢狀子圖（`add_node("x", compiled)`）在已編譯圖上 `mark_node` 就算宣告。
 

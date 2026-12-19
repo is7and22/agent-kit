@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from dev.graphdoc import evidence_cli
-from dev.graphdoc.evidence import read_eval, read_junit, same_commit
+from dev.graphdoc.evidence import git_commit, read_eval, read_junit, same_commit
 
 FACTS = Path(__file__).parent / "golden" / "sample_agent.facts.json"
 OLD, NOW = "a" * 40, "b" * 40
@@ -29,8 +29,9 @@ def _junit(path: Path, *cases: str, at: str = "2026-01-02T03:04:05+00:00") -> Pa
     return path
 
 
-def _eval(path: Path, *rows: dict[str, Any], commit: str = NOW) -> Path:
-    path.write_text(json.dumps({"run_at": "2026-01-02T00:00:00+00:00", "commit": commit, "results": list(rows)}),
+def _eval(path: Path, *rows: dict[str, Any], commit: str = NOW, at: str = "2026-01-02T00:00:00+00:00") -> Path:
+    path.write_text(json.dumps({"run_at": at, "commit": commit, "cases_file": f"{path.stem}.cases.json",
+                                "results": [{"assertions": 1, **r} for r in rows]}),
                     encoding="utf-8")
     return path
 
@@ -75,6 +76,39 @@ def test_latest_run_of_the_same_case_wins(tmp_path: Path) -> None:
     new = _junit(tmp_path / "new.xml", _case("x", "tool_calling;black_box;"))
     item = _run(tmp_path, "--junit", str(new), "--junit", str(old))[0]["tool_calling"]
     assert (item["status"], item["stale"], len(item["results"])) == ("verified", False, 1)
+
+
+def test_same_code_passing_and_failing_is_a_failure(tmp_path: Path) -> None:
+    bad = _junit(tmp_path / "a.xml", _case("x", "tool_calling;black_box;", "<failure/>"), at="2026-01-01T00:00:00+00:00")
+    good = _junit(tmp_path / "b.xml", _case("x", "tool_calling;black_box;"))
+    assert _run(tmp_path, "--junit", str(bad), "--junit", str(good))[0]["tool_calling"]["status"] == "failed"
+
+
+def test_same_case_id_in_two_eval_sets_are_two_cases(tmp_path: Path) -> None:
+    row = {"id": "R-1", "checkpoints": ["hallucination"]}
+    bad = _eval(tmp_path / "a.json", {**row, "passed": False}, commit=OLD)
+    good = _eval(tmp_path / "b.json", {**row, "passed": True}, at="2026-01-03T00:00:00+00:00")
+    item = _run(tmp_path, "--eval", str(bad), "--eval", str(good))[0]["hallucination"]
+    assert item["status"] == "failed" and len(item["results"]) == 2
+
+
+def test_eval_case_without_assertions_proves_nothing(tmp_path: Path) -> None:
+    path = _eval(tmp_path / "e.json", {"id": "c", "passed": True, "checkpoints": ["hallucination"], "assertions": 0})
+    assert _run(tmp_path, "--eval", str(path))[0]["hallucination"]["status"] == "unverified"
+
+
+def test_commit_is_dirty_with_new_source_but_not_with_reports(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null",
+                        *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init")
+    git("commit", "--allow-empty", "-m", "x")
+    (tmp_path / "junit.xml").write_text("", encoding="utf-8")
+    clean = git_commit(tmp_path)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "new.py").write_text("", encoding="utf-8")
+    assert clean and git_commit(tmp_path) == f"{clean}-dirty" and not clean.endswith("-dirty")
 
 
 def test_one_failing_case_outweighs_passing_ones(tmp_path: Path) -> None:

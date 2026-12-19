@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from dev.eval.cases import load_cases
-from dev.eval.comparator import compare_case
+from dev.eval.comparator import compare_case, count_assertions
 from dev.eval.events import check_extra_events, validate_event_names
 from dev.eval.ports import EvalAdapter
 
@@ -96,6 +96,7 @@ async def run_cases(
             "measurement_kind": case["metadata"].get("measurement_kind"),
             "checkpoints": list(case["metadata"].get("checkpoints") or ()),
             "passed": comparison.passed,
+            "assertions": count_assertions(case["expected_output"]),
             "first_divergence_turn": comparison.first_divergence_turn,
             "depth_reached": observations[-1].get("depth_reached") if observations else None,
             "divergences": [

@@ -8,6 +8,9 @@ v0.5.0 起另有：節點要哪些 tool（`tool_access`）、護欄政策（`gua
 另有推論呼叫的優先序與時限宣告、超載／逾時／設定錯／模型錯誤四類（`inference`），以及派背景
 工作的 port（`submit`）；讀它們的轉接在 `dev-infra`，用法見 `dev-infra` 的 README。
 
+`node_base` 放節點的基底類別：節點寫成物件、繼承 `NodeBase` 或 `EntityExtractor`，沒寫完抽象方法就建不出來，
+`dev-graphdoc` 因此不必讀宣告就知道有沒有接上。
+
 只放宣告，不放執行機制；不依賴其他 `dev-*` 子套件（葉節點）。
 
 ## 注入什麼

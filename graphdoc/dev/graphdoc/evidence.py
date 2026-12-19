@@ -10,7 +10,8 @@
 `stale`：算進來的結果裡，有任何一個不是在目前這個 commit 跑的。結果檔沒寫 commit 也算，
 不知道驗的是哪一版就不能當成現在的印證。
 
-同一個案例在多份結果檔出現時只取最近一次。跳過的測試不算結果。
+同一筆案例在多份結果檔出現時只取最近一次；同一個 commit 有過也有沒過時算沒過。評估案例連案例集
+檔名一起認，兩份案例集可以有同名的案例。跳過的測試、沒有任何斷言的評估案例不算結果。
 """
 from __future__ import annotations
 
@@ -31,12 +32,13 @@ METHODS = ("black_box", "code_check", "eval")
 CHECKPOINT_PROPERTY = "graphdoc.checkpoint"
 COMMIT_PROPERTY = "graphdoc.commit"
 DIRTY = "-dirty"
+_SOURCES = (":(top)*.py", ":(top)*.toml", ":(top)*.prompt")
 _SHORT_SHA = re.compile(r"[0-9a-f]{7,}")
 
 
 @dataclass(frozen=True)
 class Result:
-    """一個案例對一個檢查點的一次結果。`agent` 是 None 代表沒指名，算給每個 agent。"""
+    """一筆案例對一個檢查點的一次結果。`agent` 是 None 代表沒指名，算給每個 agent。"""
 
     checkpoint: str
     method: str
@@ -46,6 +48,7 @@ class Result:
     commit: str | None
     date: datetime
     agent: str | None = None
+    suite: str = ""   # 評估的案例集檔名
 
 
 def check_claim(checkpoint: str, method: str, where: str) -> None:
@@ -56,13 +59,17 @@ def check_claim(checkpoint: str, method: str, where: str) -> None:
 
 
 def git_commit(cwd: Path | None = None) -> str | None:
-    """目前的 commit；有改動沒提交時加 `-dirty`，不會跟任何 commit 相等。不在 git 裡回 None。"""
+    """目前的 commit；有改動沒提交時加 `-dirty`，不會跟任何 commit 相等。不在 git 裡回 None。
+
+    還沒加進 git 的檔只看 `_SOURCES`：測試報告這類產物也是未追蹤的檔，算進來就永遠是 dirty。"""
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
     try:
         sha = git("rev-parse", "HEAD")
-        return sha + (DIRTY if git("status", "--porcelain", "--untracked-files=no") else "")
+        changed = git("status", "--porcelain", "--untracked-files=no")
+        added = git("status", "--porcelain", "--untracked-files=all", "--", *_SOURCES)
+        return sha + (DIRTY if changed or added else "")
     except (FileNotFoundError, subprocess.CalledProcessError):
         return None
 
@@ -103,29 +110,33 @@ def read_junit(path: Path) -> list[Result]:
 
 
 def read_eval(path: Path) -> list[Result]:
-    """`dev.eval` 的評估報告。能力量測（`capability_probe`）單次抽樣不定生死，不算印證。"""
+    """`dev.eval` 的評估報告。能力量測（`capability_probe`）單次抽樣不定生死，不算印證；
+    一條斷言都沒有的、只有暫定政策斷言的也不算，它們一定是通過。"""
     report = json.loads(path.read_text(encoding="utf-8"))
     results = []
     for row in report["results"]:
         claimed = row.get("checkpoints") or []
-        if not claimed or row.get("measurement_kind") == "capability_probe":
+        if not claimed or row.get("measurement_kind") == "capability_probe" or not row["assertions"]:
             continue
         when = _date(report.get("run_at"), path.name)
         for checkpoint in claimed:
             check_claim(checkpoint, "eval", f"{path.name} 的案例 {row['id']}")
             results.append(Result(checkpoint, "eval", path.name, row["id"], bool(row["passed"]),
-                                  report.get("commit"), when))
+                                  report.get("commit"), when, suite=report.get("cases_file") or ""))
     return results
 
 
 def _latest(results: Iterable[Result]) -> list[Result]:
-    """每個案例最近一次的結果，新的在前。同一份檔裡同一個案例出現兩筆時，沒過的算數。"""
-    newest: dict[tuple[str, str], Result] = {}
+    """每筆案例最近一次的結果，新的在前。跟最近一次同一個 commit 而沒過的優先：
+    同樣的程式有過有沒過，是不穩定，或是兩個套件撞名，都不能當成通過。"""
+    runs: dict[tuple[str, str, str], list[Result]] = {}
     for r in results:
-        old = newest.get((r.method, r.case))
-        if old is None or (r.date, not r.passed) > (old.date, not old.passed):
-            newest[(r.method, r.case)] = r
-    return sorted(sorted(newest.values(), key=lambda r: (r.method, r.case)), key=lambda r: r.date, reverse=True)
+        runs.setdefault((r.method, r.suite, r.case), []).append(r)
+    picked = []
+    for _, same in sorted(runs.items()):
+        last = max(same, key=lambda r: r.date)
+        picked.append(max((r for r in same if r.commit == last.commit), key=lambda r: (not r.passed, r.date)))
+    return sorted(picked, key=lambda r: r.date, reverse=True)
 
 
 def _row(r: Result, commit: str) -> dict[str, Any]:

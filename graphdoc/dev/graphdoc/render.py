@@ -71,7 +71,7 @@ def _matrix(f: dict[str, Any]) -> list[str]:
 _BASIS = MappingProxyType({"interface": "型別", "wiring": "接線", "detected": "偵測，不保證走得到"})
 _PROVIDERS = MappingProxyType({"agent-kit": "agent-kit", "project": "項目"})
 #: 要處理的排前面，刻意不做的其次，有接上的最後
-_ORDER = ("missing", "declared", "partial", "undeclared", "not_applicable", "wired")
+_PRIORITY = ("missing", "declared", "partial", "undeclared", "not_applicable", "wired")
 
 
 def _why(structure: dict[str, Any]) -> str:
@@ -83,7 +83,7 @@ def _checkpoints(f: dict[str, Any]) -> list[str]:
     cps = f["checkpoints"]
     standards = {c["checkpoint"]: c["standard"] for c in cps["non_node"]}
     rows = []
-    for i in sorted(cps["items"], key=lambda i: _ORDER.index(i["structure"]["state"])):
+    for i in sorted(cps["items"], key=lambda i: _PRIORITY.index(i["structure"]["state"])):
         s, blocked = i["structure"], i["unverifiable"]
         proof = (f"⚠️ 無法印證（{UNVERIFIABLE_LABELS[blocked['category']]}：{blocked['reason']}）"
                  if blocked else "⚠️ 看印證檔")

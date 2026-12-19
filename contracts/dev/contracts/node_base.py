@@ -9,25 +9,27 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
-#: 貼在 `__call__` 上的節點宣告（`@node_io`、`@implements`…）的屬性名前綴
-_MARKER_PREFIXES = ("__node_", "__checkpoint", "__enforces_")
+#: 這兩個是語言與 functools 自己放的，不是節點宣告
+_NOT_MARKERS = frozenset({"__wrapped__", "__isabstractmethod__"})
 
 
 class NodeBase(ABC):
     """節點物件的基底。項目要自己的介面時繼承它，再加上自己的抽象方法。
 
-    `@node_io` 要讀 `state` 參數的型別，貼在 `__call__` 上；讀宣告的程式看的是節點物件，
-    所以子類別定義 `__call__` 時把上面的宣告抄到類別上。
+    節點宣告（`@node_io`、`@text_reply_node`…）貼在 `__call__` 上，讀宣告的程式看的是節點物件，
+    所以物件上找不到的 `__x__` 屬性改到自己這個類別的 `__call__` 上找。子類別覆寫 `__call__` 就要
+    重新宣告，不沿用父類別的。
     """
 
-    def __init_subclass__(cls, **kwargs: object) -> None:
-        super().__init_subclass__(**kwargs)
-        call = cls.__dict__.get("__call__")
-        for name, value in vars(call).items() if call is not None else ():
-            if name.startswith(_MARKER_PREFIXES):
-                setattr(cls, name, value)   # 動態設值：宣告的屬性名由各裝飾器決定
+    if not TYPE_CHECKING:   # 型別檢查器看到 __getattr__ 就不再抓拼錯的屬性名
+        def __getattr__(self, name: str) -> object:
+            if name.startswith("__") and name.endswith("__") and name not in _NOT_MARKERS:
+                marks = vars(type(self).__call__)
+                if name in marks:
+                    return marks[name]
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     # state 的型別由項目的圖決定，kit 不知道
     @abstractmethod

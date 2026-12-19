@@ -133,6 +133,20 @@ pre-commit run --all-files
 
 ## 相容性變更
 
+### 下一版：graphdoc 的檢查點分成「有沒有做」與「做對沒有」
+
+有沒有做改從程式結構推，推不出才看宣告；做對沒有由測試與評估的結果印證，另產一份印證檔。做法見 `graphdoc/README.md`「檢查點：有沒有做、做對沒有」。
+
+facts JSON 的 `checkpoints` 多 `items`、`rules`、`conflicts`，節點 `cells` 的每一格多 `structure`。舊欄位（`non_node`、`not_applicable`、`partial`、`cells` 的 `state` 與 `reason`）內容不變，讀取端升完之前都保留。`undeclared` 只會變少：從程式推得出的檢查點不再算未宣告，所以 `--require-declared` 不會因此多擋。`dev.eval` 的報告多 `commit`，每筆結果多 `checkpoints`、`assertions`。
+
+升級步驟：
+
+1. 重產文件。markdown 的檢查點移到階段之後，`--check` 在重產之前是紅的
+2. 看新的檢查點表。用 `IntentRouter` 而沒注入 `intent_classifier`、`turn_interceptors` 的，意圖識別、信心分數、護欄會從「宣告」變成「沒接上」；有注入而文件顯示沒接上，是建圖 hook 沒把它傳進去，在 hook 補上替身
+3. `enforces`、`@requires_capability`、`@implements` 單獨出現時顯示「宣告，未由結構保證」。要變成有接上，改用 kit 的能力（`grant`、`EntityExtractor`），或登記 `structure_rules`
+4. 讀取端改讀 `checkpoints.items`，有印證檔時合併顯示。`structure` 是 `wired` 不能單獨顯示成通過
+5. 測試加 `@pytest.mark.checkpoint`、評估案例加 `metadata.checkpoints`，CI 加一步 `graphdoc-evidence`
+
 ### 下一版：graphdoc 文件開頭多四段
 
 文件最前面多「一句話」「脈絡」「階段」「各階段的節點」，facts JSON 多 `context`、`pattern`、`stages`、`kind_conflicts`，節點多 `kind`、`kind_source`、`prompts`。既有段落與欄位不變。產出文件要重產一次，`--check` 才會綠。`graphdoc.toml` 多五個選填的宣告，不寫也產得出來，見 `graphdoc/README.md`「由粗到細的四段」。

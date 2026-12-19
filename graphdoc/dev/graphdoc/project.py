@@ -67,7 +67,8 @@ class StructureRule:
     """全稱規則：符合 `applies` 的每個項目節點都要是 `interface` 的實例，少一個就是沒接上。
 
     `condition` 是條件的說明，印在文件上。節點要以物件掛上圖（`add_node("x", Node())`）。
-    一個節點都沒選到也算沒守住：空的「全部都有」不能當成綠。
+    一個節點都沒選到也算沒守住：空的「全部都有」不能當成綠。子圖裡每一層的節點都算。
+    沒有 `@node_io`、或工具沒宣告副作用的節點，條件看不到它的資料，沒實作就算沒守住。
     """
 
     checkpoint: Checkpoint
@@ -78,7 +79,10 @@ class StructureRule:
     def __post_init__(self) -> None:
         if not self.condition.strip():
             raise ValueError("StructureRule 的 condition 必填")
-        isinstance(None, self.interface)   # 沒標 @runtime_checkable 的 Protocol 在這裡就丟 TypeError
+        # 沒標 @runtime_checkable 的 Protocol 在這裡就丟 TypeError
+        if isinstance(_no_tools, self.interface):
+            raise ValueError(f"{self.interface.__qualname__} 連普通函式都符合，規則永遠是綠的："
+                             "介面要有 __call__ 以外的方法，或改用 NodeBase 的子類別")
 
 
 def _no_tools() -> Sequence[Any]:

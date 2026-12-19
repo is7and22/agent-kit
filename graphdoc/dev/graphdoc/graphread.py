@@ -96,8 +96,9 @@ def _retry_map(compiled: Any, prefix: str = "", seen: set[int] | None = None) ->
     return found
 
 
-def read_graph(compiled: Any) -> tuple[list[GraphNode], list[GraphEdge]]:
-    graph = compiled.get_graph(xray=1)
+def read_graph(compiled: Any, xray: int | bool = 1) -> tuple[list[GraphNode], list[GraphEdge]]:
+    """文件用 `xray=1`，子圖只展開一層。要看到每一層的節點時給 `True`。"""
+    graph = compiled.get_graph(xray=xray)
     retries = _retry_map(compiled)
     nodes: list[GraphNode] = []
     for node_id, node in graph.nodes.items():
@@ -111,9 +112,9 @@ def read_graph(compiled: Any) -> tuple[list[GraphNode], list[GraphEdge]]:
     return nodes, edges
 
 
-def node_runnables(compiled: Any) -> dict[str, Any]:
+def node_runnables(compiled: Any, xray: int | bool = 1) -> dict[str, Any]:
     """`{節點 id: 圖上掛的 Runnable}`。`GraphNode.fn` 只有函式，巢狀子圖與工具節點要看原物件。"""
-    return {i: n.data for i, n in compiled.get_graph(xray=1).nodes.items()}
+    return {i: n.data for i, n in compiled.get_graph(xray=xray).nodes.items()}
 
 
 def bound_tool_objects(compiled: Any) -> dict[str, Any]:

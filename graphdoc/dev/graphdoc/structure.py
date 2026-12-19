@@ -75,9 +75,18 @@ def _from_node(cp: str, fn: Any, facts: Mapping[str, Any], usage: Usage) -> Find
     return None
 
 
-def _rule_results(rules: Sequence[StructureRule], nodes: Sequence[GraphNode], facts: Sequence[Mapping[str, Any]],
-                  tools: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    effects = {t["name"]: t["effect"] for t in tools if t["effect"]}
+def _blind_spot(f: Mapping[str, Any], effects: Mapping[str, str | None]) -> str | None:
+    """條件看得到的資料不齊時，缺的是什麼。條件說不適用可能只是因為沒宣告。"""
+    if not f["declared"]:
+        return "沒有 @node_io"
+    unknown = [t for t in f["tools"] if not effects.get(t)]
+    return f"工具 {'、'.join(unknown)} 沒有宣告副作用" if unknown else None
+
+
+def rule_results(rules: Sequence[StructureRule], nodes: Sequence[GraphNode], facts: Sequence[Mapping[str, Any]],
+                 tools: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """`nodes` 要給子圖全部展開的節點。資料不齊而條件說不適用的節點，沒實作就算沒守住。"""
+    effects = {t["name"]: t["effect"] for t in tools}
     rows = []
     for rule in rules:
         hit = []
@@ -85,10 +94,13 @@ def _rule_results(rules: Sequence[StructureRule], nodes: Sequence[GraphNode], fa
             if f["owner"] == "kit":
                 continue
             seen = RuleNode(f["flow"], f["kind"], tuple(f["tools"]),
-                            frozenset(effects[t] for t in f["tools"] if t in effects),
+                            frozenset(e for e in map(effects.get, f["tools"]) if e),
                             tuple(f["reads"]), tuple(f["writes"]))
+            ok = isinstance(node.fn, rule.interface)
             if rule.applies(seen):
-                hit.append({"node": node.id, "ok": isinstance(node.fn, rule.interface)})
+                hit.append({"node": node.id, "ok": ok, "why": None if ok else "沒有實作"})
+            elif not ok and (missing := _blind_spot(f, effects)):
+                hit.append({"node": node.id, "ok": False, "why": f"{missing}，看不出適不適用"})
         from_kit = rule.interface.__module__.startswith("dev.")
         rows.append({"checkpoint": rule.checkpoint.value, "interface": rule.interface.__qualname__,
                      "condition": rule.condition, "provider": KIT if from_kit else PROJECT, "nodes": hit})
@@ -96,12 +108,12 @@ def _rule_results(rules: Sequence[StructureRule], nodes: Sequence[GraphNode], fa
 
 
 def _rule_finding(row: Mapping[str, Any]) -> Finding:
-    bad = [n["node"] for n in row["nodes"] if not n["ok"]]
+    bad = [f"{n['node']} {n['why']}" for n in row["nodes"] if not n["ok"]]
     text = f"規則「{row['condition']}」要實作 {row['interface']}"
     if not row["nodes"]:
         return _finding("missing", "interface", row["provider"], f"{text}：沒有選到任何節點")
     if bad:
-        return _finding("missing", "interface", row["provider"], f"{text}：{'、'.join(bad)} 沒有實作")
+        return _finding("missing", "interface", row["provider"], f"{text}：{'、'.join(bad)}")
     return _finding("wired", "interface", row["provider"], f"{text}：{len(row['nodes'])} 個節點都有")
 
 
@@ -112,7 +124,7 @@ def _fill_cells(nodes: Sequence[GraphNode], facts: Sequence[dict[str, Any]], usa
         for n in row["nodes"]:
             ruled.setdefault((n["node"], row["checkpoint"]), []).append(_finding(
                 "wired" if n["ok"] else "missing", "interface", row["provider"],
-                f"{'實作了' if n['ok'] else '沒有實作'} {row['interface']}"))
+                f"實作了 {row['interface']}" if n["ok"] else f"{n['why']}（規則要 {row['interface']}）"))
     for node, f in zip(nodes, facts, strict=True):
         for cp, cell in f["cells"].items():
             found = [x for x in ruled.get((node.id, cp), []) if x["state"] == "missing"]
@@ -176,20 +188,21 @@ def _item(cp: str, config: GeneratorConfig, facts: Sequence[Mapping[str, Any]], 
         said = of("missing")[0]
     else:
         said = _finding("undeclared", None, None, "")
+    where = ([n["node"] for r in rules if r["checkpoint"] == cp for n in r["nodes"] if not n["ok"]] if broken
+             else [i for i, c in cells if c["state"] == said["state"]])
     blocked = next((c for c in config.unverifiable_checkpoints if c.checkpoint == cp), None)
     return {
         "checkpoint": cp,
-        "structure": {**said, "nodes": [i for i, c in cells if c["state"] == said["state"]]},
+        "structure": {**said, "nodes": where},
         "unverifiable": {"category": blocked.category, "reason": blocked.reason} if blocked else None,
     }
 
 
 def add_structure(checkpoints: dict[str, Any], agent: Any, compiled: Any, config: GeneratorConfig,
-                  rules: Sequence[StructureRule], nodes: Sequence[GraphNode], facts: Sequence[dict[str, Any]],
-                  tools: Iterable[Mapping[str, Any]], usages: Mapping[str, Usage]) -> None:
+                  rows: list[dict[str, Any]], nodes: Sequence[GraphNode], facts: Sequence[dict[str, Any]],
+                  usages: Mapping[str, Usage]) -> None:
     """替每個格子補 `structure`，替 `checkpoints` 補 `items`、`rules`、`conflicts`，並把結構推得出的
-    從 `undeclared` 拿掉。其餘既有欄位不動。`facts` 要先補好 `kind`。"""
-    rows = _rule_results(rules, nodes, facts, tools)
+    從 `undeclared` 拿掉。其餘既有欄位不動。`rows` 是 `rule_results` 的結果。"""
     _fill_cells(nodes, facts, usages, _seams(agent), rows)
     graph = _from_graph(agent, compiled)
     items = [_item(cp, config, facts, graph, rows) for cp in CHECKPOINT_IDS]

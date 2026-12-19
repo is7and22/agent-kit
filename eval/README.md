@@ -86,6 +86,10 @@ report = asyncio.run(
 `extra_events` 在跑第一筆案例前先檢查：名稱與 `KNOWN_EVENTS` 重複（共用事件直接用，
 不重登記）、名稱不是非空字串、說明空白，都會直接 raise。
 
+### 指名案例驗哪個檢查點
+
+案例的 `metadata.checkpoints` 寫設計檢查點的 id（例：`["hallucination"]`），`run_all`、`run_cases` 用 `commit=` 給這次跑的版本。兩個都原樣寫進報告（每筆結果的 `checkpoints`、報告最上層的 `commit`），`dev-graphdoc` 的 `graphdoc-evidence` 讀它們產出印證檔。沒給 `commit` 時印證一律算過期。
+
 ## 對話紀錄裡的已收案例
 
 對話紀錄（`dev-record`）裡被人轉成評估案例、狀態為「已收」的，可以直接拿來跑：
