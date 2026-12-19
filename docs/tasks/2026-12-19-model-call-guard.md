@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-model-guard
 dispatched_at: 2026-12-19T14:49:36
+closed_at: 2026-12-19T15:07:01
+closed_sha: de14981
 ---
 # 模型呼叫的包覆層：送出前遮罩個資、回來後檢查輸出
 
@@ -69,3 +71,4 @@ authorized: 「Wiki 裡面定義的常用檢驗. 可以提供的應該都要有�
 - 15:05 backend-ak-model-guard：已知限制寫在 `infra/README.md`：追蹤與快取記到原文、圖片與檔案不遮、工具宣告與 `stop` 等呼叫參數不遮、內建規則認不出人名與地址；graphdoc 看不到函式裡才建的模型
 - 15:05 diff 審查：唯讀子代理，載 `python-expert`（有載到）。必修 4 項都已修並補測試：一長串號碼被當成 base64 放行、數字型別的參數沒遮、graphdoc 看不到備援模型／middleware／`LlmRoles` 裡沒帶護欄的模型、只有輸出檢查也被說成有遮罩。可修 9 項：8 項改程式，其他呼叫參數不遮一項寫進 README。修正後沒有再開第二輪審查，以新增的測試與全套測試確認
 - 15:05 backend-ak-model-guard：驗收 1、2 在 `infra/tests/test_infra_llm_guard.py`，驗收 3 在 `graphdoc/tests/test_graphdoc_structure.py`
+- 15:07 session-window：結案 backend-ak-model-guard @ de14981
