@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-citation-check
 dispatched_at: 2026-12-19T14:49:42
+closed_at: 2026-12-19T14:59:42
+closed_sha: 148602a
 ---
 # 引用查核：回答引用的依據要真的存在於來源
 
@@ -76,3 +78,4 @@ agent 的回答會附依據（引用的段落、資料列、文件片段）。ki
 - 必修，已修：`on_missing` 是 `None`（設定漏了）時找不到的依據照樣交出；改成建構時就丟錯
 - 可修，已修：落單的 surrogate 讓整筆紀錄寫不進去；`url` 含 NUL、欄位是 `None` 時整輪失敗；模組範例漏 `@text_reply_node`；`on_uncited` 設 `MARK` 的說明；開放出口測試補驗對話歷史；graphdoc README 寫明要掛節點物件
 - 不修：逐字比對的固有限制（「可以退貨」在「不可以退貨」裡找得到），README 已提醒摘錄要完整一句，可換查核器；大小寫與零寬字元不同判找不到，單子只要求空白與全半形
+- 14:59 session-window：結案 backend-ak-citation-check @ 148602a
