@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-evidence-fingerprint
+dispatched_at: 2026-12-19T15:36:41
 ---
 # 印證的過期改看 agent 的輸入指紋，不看整個 commit
 
@@ -48,3 +50,4 @@ authorized: 「要」（2026-12-19，使用者對協調 mini-16 (3)；回「過�
 1. 虛構 agent：只改一份與它無關的 markdown，指紋不變、不過期；改節點程式、提示詞檔、`graphdoc.toml` 各一次，都過期。會紅：漏任一類輸入
 2. 兩台路徑不同的 checkout 產出相同指紋
 3. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；README 更新；併 main 並 push，傳 [完成] 後停
+- 15:36 session-window：派出 backend-ak-evidence-fingerprint
