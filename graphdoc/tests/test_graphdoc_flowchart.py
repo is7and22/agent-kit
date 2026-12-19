@@ -100,18 +100,21 @@ def test_require_declared_counts_labels_only_when_configured() -> None:
 
 
 #: v0.6.0 之後加的段落與欄位。逐一列名，不用萬用比對：以後再加東西，這條要紅，由人決定
-_ADDED_SECTIONS = ("## 一句話", "## 脈絡", "## 階段", "## 各階段的節點")
+_ADDED_SECTIONS = ("## 一句話", "## 脈絡", "## 階段", "## 各階段的節點", "## 檢查點")
+#: 檢查點分成結構與印證兩欄後改寫的段落：兩邊都拿掉再比
+_REWRITTEN_SECTION = "## 三、節點 × 檢查點"
+_ADDED_CHECKPOINT_FACTS = ("items", "rules", "conflicts")
 _ADDED_FACTS = ("context", "pattern", "stages", "kind_conflicts")
 _ADDED_NODE_FACTS = ("kind", "kind_source", "prompts")
 
 
 def _without_added_sections(md: str) -> str:
-    """拿掉 `_ADDED_SECTIONS` 各段（到下一個二級標題為止）。"""
+    """拿掉 `_ADDED_SECTIONS` 與 `_REWRITTEN_SECTION` 各段（到下一個二級標題為止）。"""
     kept: list[str] = []
     skipping = False
     for line in md.splitlines(keepends=True):
         if line.startswith("## "):
-            skipping = line.rstrip("\n") in _ADDED_SECTIONS
+            skipping = line.rstrip("\n") in (*_ADDED_SECTIONS, _REWRITTEN_SECTION)
         if not skipping:
             kept.append(line)
     return "".join(kept)
@@ -123,8 +126,9 @@ def test_config_without_node_labels_matches_v060_outside_new_section() -> None:
     legacy = GOLDEN / "v0.6.0"
     section = _section(md)
     headings = [line for line in md.splitlines() if line.startswith("## ")]
-    assert tuple(headings[:5]) == (*_ADDED_SECTIONS, "## 一、人工宣告來源")   # 由粗到細，既有段落在後
-    assert _without_added_sections(md).replace(section, "") == (legacy / "sample_agent.md").read_text(encoding="utf-8")
+    assert tuple(headings[:6]) == (*_ADDED_SECTIONS, "## 一、人工宣告來源")   # 由粗到細，既有段落在後
+    assert _without_added_sections(md).replace(section, "") == _without_added_sections(
+        (legacy / "sample_agent.md").read_text(encoding="utf-8"))
     facts = json.loads(json_text)
     assert facts.pop("flowchart")["labels_file"] is None
     for key in _ADDED_FACTS:
@@ -132,6 +136,10 @@ def test_config_without_node_labels_matches_v060_outside_new_section() -> None:
     for node in facts["nodes"]:
         for key in _ADDED_NODE_FACTS:
             node.pop(key)
+        for cell in node["cells"].values():
+            cell.pop("structure")
+    for key in _ADDED_CHECKPOINT_FACTS:
+        facts["checkpoints"].pop(key)
     assert facts == json.loads((legacy / "sample_agent.facts.json").read_text(encoding="utf-8"))
 
 

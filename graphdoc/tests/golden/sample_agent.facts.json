@@ -1,5 +1,164 @@
 {
   "checkpoints": {
+    "conflicts": [],
+    "items": [
+      {
+        "checkpoint": "intent_recognition",
+        "structure": {
+          "basis": "wiring",
+          "detail": "IntentRouter 沒有注入 intent_classifier，不分類",
+          "nodes": [
+            "classify_intent"
+          ],
+          "provider": "agent-kit",
+          "state": "missing"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "entity_extraction",
+        "structure": {
+          "basis": null,
+          "detail": "只有節點上的宣告",
+          "nodes": [
+            "request:collect"
+          ],
+          "provider": null,
+          "state": "declared"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "tool_calling",
+        "structure": {
+          "basis": "wiring",
+          "detail": "節點拿到工具（ToolNode 或 grant_tools）",
+          "nodes": [
+            "request:collect",
+            "request:submit"
+          ],
+          "provider": "agent-kit",
+          "state": "wired"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "state_management",
+        "structure": {
+          "basis": "wiring",
+          "detail": "StateGraph 的 state 是 ChatState",
+          "nodes": [],
+          "provider": "project",
+          "state": "wired"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "short_term_memory",
+        "structure": {
+          "basis": "wiring",
+          "detail": "圖編進了注入的 checkpointer（產生文件時是建圖 hook 給的）",
+          "nodes": [],
+          "provider": "project",
+          "state": "wired"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "long_term_memory",
+        "structure": {
+          "basis": null,
+          "detail": "範例不跨對話保存",
+          "nodes": [],
+          "provider": null,
+          "state": "not_applicable"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "planning",
+        "structure": {
+          "basis": null,
+          "detail": "下一步由路由函式決定",
+          "nodes": [],
+          "provider": null,
+          "state": "not_applicable"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "human_in_the_loop",
+        "structure": {
+          "basis": null,
+          "detail": "interrupt() 是執行期呼叫，圖上看不出",
+          "nodes": [
+            "request:confirm"
+          ],
+          "provider": null,
+          "state": "declared"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "guardrails",
+        "structure": {
+          "basis": null,
+          "detail": "節點自己宣告是 confirm-before-write 的執行點",
+          "nodes": [
+            "request:confirm"
+          ],
+          "provider": null,
+          "state": "declared"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "confidence_score",
+        "structure": {
+          "basis": "wiring",
+          "detail": "IntentRouter 沒有注入 intent_classifier，不分類",
+          "nodes": [
+            "classify_intent"
+          ],
+          "provider": "agent-kit",
+          "state": "missing"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "observability",
+        "structure": {
+          "basis": null,
+          "detail": "IntentRouter 組 config 時帶入呼叫端注入的 callbacks",
+          "nodes": [],
+          "provider": null,
+          "state": "declared"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "evaluation",
+        "structure": {
+          "basis": null,
+          "detail": "範例的 eval 案例",
+          "nodes": [],
+          "provider": null,
+          "state": "declared"
+        },
+        "unverifiable": null
+      },
+      {
+        "checkpoint": "hallucination",
+        "structure": {
+          "basis": null,
+          "detail": "範例只回固定文字",
+          "nodes": [],
+          "provider": null,
+          "state": "not_applicable"
+        },
+        "unverifiable": null
+      }
+    ],
     "non_node": [
       {
         "checkpoint": "state_management",
@@ -37,6 +196,7 @@
       }
     ],
     "partial": [],
+    "rules": [],
     "undeclared": []
   },
   "components": [
@@ -458,55 +618,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "宣告了護欄，但沒有 enforces 指到任何政策",
-          "state": "無法判定"
+          "state": "無法判定",
+          "structure": {
+            "basis": "wiring",
+            "detail": "IntentRouter 沒有注入 turn_interceptors，攔截節點什麼都不攔",
+            "provider": "agent-kit",
+            "state": "missing"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         }
       },
       "checkpoints": [
@@ -533,55 +771,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         }
       },
       "checkpoints": [],
@@ -606,55 +922,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "宣告"
+          "state": "宣告",
+          "structure": {
+            "basis": "wiring",
+            "detail": "IntentRouter 沒有注入 intent_classifier，不分類",
+            "provider": "agent-kit",
+            "state": "missing"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "宣告"
+          "state": "宣告",
+          "structure": {
+            "basis": "wiring",
+            "detail": "IntentRouter 沒有注入 intent_classifier，不分類",
+            "provider": "agent-kit",
+            "state": "missing"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         }
       },
       "checkpoints": [
@@ -682,55 +1076,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         }
       },
       "checkpoints": [],
@@ -755,55 +1227,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "宣告"
+          "state": "宣告",
+          "structure": {
+            "basis": null,
+            "detail": "只有節點上的宣告",
+            "provider": null,
+            "state": "declared"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "宣告，接線一致"
+          "state": "宣告，接線一致",
+          "structure": {
+            "basis": "wiring",
+            "detail": "節點拿到工具（ToolNode 或 grant_tools）",
+            "provider": "agent-kit",
+            "state": "wired"
+          }
         }
       },
       "checkpoints": [
@@ -837,55 +1387,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         }
       },
       "checkpoints": [],
@@ -912,55 +1540,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "",
-          "state": "宣告，接線一致"
+          "state": "宣告，接線一致",
+          "structure": {
+            "basis": null,
+            "detail": "節點自己宣告是 confirm-before-write 的執行點",
+            "provider": null,
+            "state": "declared"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "interrupt() 是執行期呼叫，圖上看不出",
-          "state": "無法判定"
+          "state": "無法判定",
+          "structure": {
+            "basis": null,
+            "detail": "interrupt() 是執行期呼叫，圖上看不出",
+            "provider": null,
+            "state": "declared"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         }
       },
       "checkpoints": [
@@ -992,55 +1698,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "宣告，接線一致"
+          "state": "宣告，接線一致",
+          "structure": {
+            "basis": "wiring",
+            "detail": "節點拿到工具（ToolNode 或 grant_tools）",
+            "provider": "agent-kit",
+            "state": "wired"
+          }
         }
       },
       "checkpoints": [
@@ -1073,55 +1857,133 @@
       "cells": {
         "confidence_score": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "entity_extraction": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "evaluation": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "guardrails": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "hallucination": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "human_in_the_loop": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "intent_recognition": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "long_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "observability": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "planning": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "short_term_memory": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "state_management": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         },
         "tool_calling": {
           "reason": "",
-          "state": "—"
+          "state": "—",
+          "structure": {
+            "basis": null,
+            "detail": "",
+            "provider": null,
+            "state": "none"
+          }
         }
       },
       "checkpoints": [],

@@ -22,6 +22,9 @@ prompt 有兩種登記法，可以混用：`[[prompts]]` 指到模組裡的字�
 
 沒有理由的「不適用」跟「忘了宣告」在文件上長得一樣，而兩者該採取的行動相反。
 
+`unverifiable_checkpoints` 是另一件事：黑箱測試、程式檢查、評估都驗不到的檢查點，要寫理由類別
+（`UNVERIFIABLE_CATEGORIES`）與理由。可以跟上面三種並存：那三種說有沒有做，這一種說能不能印證。
+
 ## 由粗到細的流程說明
 
 `context`（一句話、輸入、輸出、外部服務）、`pattern`（代理模式）、`stage_notes`（每階段一句話）、
@@ -88,6 +91,17 @@ class PartialCheckpoint:
     pending: str
 
 
+#: 無法印證的理由類別：用途限制、物理刪除、其他
+UNVERIFIABLE_CATEGORIES = ("usage_restriction", "physical_deletion", "other")
+
+
+@dataclass(frozen=True)
+class UnverifiableCheckpoint:
+    checkpoint: str
+    category: str
+    reason: str
+
+
 #: 代理模式的值域：Anthropic〈Building effective agents〉的分類
 AGENT_PATTERNS = (
     "prompt-chaining", "routing", "parallelization",
@@ -136,7 +150,7 @@ _TOP_KEYS = frozenset({
     "title", "prompts", "prompt_files", "prompt_lock", "slots",
     "requirement_doc", "requirement_pattern", "invariants",
     "non_node_checkpoints", "not_applicable_checkpoints", "partial_checkpoints",
-    "node_labels",
+    "unverifiable_checkpoints", "node_labels",
     "context", "pattern", "stage_notes", "node_kinds", "failure_nodes",
 })
 
@@ -168,6 +182,8 @@ class GeneratorConfig:
     node_kinds: Mapping[str, str] = field(default_factory=dict)
     #: 失敗節點的 id；沒宣告時產生器依節點名推
     failure_nodes: tuple[str, ...] = ()
+    #: 測試與評估都驗不到的檢查點
+    unverifiable_checkpoints: tuple[UnverifiableCheckpoint, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.title.strip():
@@ -191,6 +207,16 @@ class GeneratorConfig:
                 if cp in seen:
                     raise ValueError(f"檢查點 {cp!r} 同時出現在 {seen[cp]} 與 {key}")
                 seen[cp] = key
+        listed: set[str] = set()
+        for row in self.unverifiable_checkpoints:
+            if row.checkpoint not in CHECKPOINT_IDS:
+                raise ValueError(f"unverifiable_checkpoints 的 {row.checkpoint!r} 不是檢查點 id；合法值：{list(CHECKPOINT_IDS)}")
+            if row.category not in UNVERIFIABLE_CATEGORIES:
+                raise ValueError(f"unverifiable_checkpoints 的 category {row.category!r} 不是合法值："
+                                 f"{list(UNVERIFIABLE_CATEGORIES)}")
+            if row.checkpoint in listed:
+                raise ValueError(f"unverifiable_checkpoints 重複登記 {row.checkpoint!r}")
+            listed.add(row.checkpoint)
         flows = [s.flow for s in self.slots]
         dup = sorted({f for f in flows if flows.count(f) > 1})
         if dup:
@@ -235,6 +261,10 @@ class GeneratorConfig:
                 PartialCheckpoint(_text(d, "checkpoint", "partial_checkpoints"),
                                   _text(d, "pending", "partial_checkpoints"))
                 for d in _rows(data, "partial_checkpoints")),
+            unverifiable_checkpoints=tuple(
+                UnverifiableCheckpoint(*(_text(d, k, "unverifiable_checkpoints")
+                                         for k in ("checkpoint", "category", "reason")))
+                for d in _rows(data, "unverifiable_checkpoints")),
             context=_context(data),
             pattern=_optional(data, "pattern"),
             stage_notes=_text_table(data, "stage_notes"),

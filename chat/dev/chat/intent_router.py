@@ -408,6 +408,21 @@ class IntentRouter:
         return self._fallback_classifier is not None
 
     @property
+    def has_intent_classifier(self) -> bool:
+        """有沒有注入主分類器。沒有就不分類，一律走 `active_flow` 或 `default_flow`。"""
+        return self._classifier is not None
+
+    @property
+    def has_turn_interceptors(self) -> bool:
+        """有沒有注入前置攔截器。沒有時 `intercept_turn` 節點照樣在圖上，但什麼都不攔。"""
+        return bool(self._turn_interceptors)
+
+    @property
+    def has_callbacks(self) -> bool:
+        """建構時有沒有注入追蹤 callbacks。只在每次請求帶入的看不到。"""
+        return bool(self._callbacks)
+
+    @property
     def text_reply_nodes(self) -> frozenset[str]:
         """各 flow 用 `@text_reply_node` 宣告的樣板回覆節點名（跨 flow 取聯集）。
 

@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 graphdoc = "dev.graphdoc.cli:main"
+graphdoc-evidence = "dev.graphdoc.evidence_cli:main"
 
 [tool.uv.sources]
 dev-manifest = { workspace = true }

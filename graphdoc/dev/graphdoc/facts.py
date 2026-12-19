@@ -39,6 +39,7 @@ from dev.graphdoc.labels import flowchart_facts, load_labels, stage_labels
 from dev.graphdoc.nodes import declared_checkpoints, node_facts, reply_markers, undeclared_nodes
 from dev.graphdoc.project import GraphDocProject, import_ref, load_config, load_invariants
 from dev.graphdoc.stages import stage_facts
+from dev.graphdoc.structure import add_structure
 from dev.graphdoc.text import NONE, fingerprint
 from dev.prompts import LockEntry, parse_lock, parse_prompt
 from dev.graphdoc.tools import tool_facts, undeclared_tools
@@ -228,6 +229,7 @@ def collect(project: GraphDocProject) -> dict[str, Any]:
     checkpoints = _checkpoints(config, nodes)
     usages = _usages(project, config, compiled)
     kind_conflicts = add_kinds(nodes, usages, config.node_kinds, reply_markers(graph_nodes))
+    add_structure(checkpoints, agent, compiled, config, project.structure_rules, graph_nodes, nodes, tools, usages)
     flowchart = _flowchart(config, base_dir, compiled)
     group_names, reported = stage_labels(base_dir / config.node_labels) if config.node_labels else ({}, {})
     has_flows = isinstance(agent, (GraphIntrospectable, FlowGraphs))

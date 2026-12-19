@@ -1,5 +1,8 @@
 """節點事實與節點 × 檢查點矩陣。資料只從宣告與圖來。
 
+本模組算的是格子的舊欄位 `state`、`reason`，留給還沒升級的讀取端；新的判定在 `structure`，
+掛在同一格的 `structure` 鍵。
+
 ## 格子怎麼判
 
 每個檢查點對一個節點有兩個來源：宣告（`@implements`）與接線（能讀到的話）。
@@ -116,23 +119,10 @@ def reply_markers(nodes: list[GraphNode]) -> dict[str, tuple[bool, bool]]:
             for n in nodes}
 
 
-def matrix_columns(nodes: list[dict[str, Any]]) -> list[str]:
-    """有任何節點不是 `—` 的檢查點，依 `CHECKPOINT_IDS` 順序。"""
-    return [cp for cp in CHECKPOINT_IDS if any(n["cells"][cp]["state"] != NONE for n in nodes)]
-
-
 def declared_checkpoints(nodes: list[dict[str, Any]]) -> set[str]:
     """有任何節點宣告了（含 ToolNode 這種本身就是宣告的接線）的檢查點。
     「做了沒宣告」不算：矩陣與「沒有宣告的檢查點」清單要用同一條規則。"""
     return {cp for n in nodes for cp, c in n["cells"].items() if c["state"] not in (NONE, WIRED_UNDECLARED)}
-
-
-def audit_counts(nodes: list[dict[str, Any]]) -> dict[str, int]:
-    states = [c["state"] for n in nodes for c in n["cells"].values()]
-    return {
-        "wired_undeclared": states.count(WIRED_UNDECLARED),
-        "undecidable": states.count(UNDECIDABLE),
-    }
 
 
 def undeclared_nodes(nodes: list[dict[str, Any]]) -> list[str]:

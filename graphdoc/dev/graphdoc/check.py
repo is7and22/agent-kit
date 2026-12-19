@@ -41,7 +41,7 @@ def undeclared_errors(facts: dict[str, Any]) -> list[str]:
     errors = [f"節點未宣告（缺 @node_io 或 mark_node）：{n}" for n in und["nodes"]]
     errors += [f"tool 未宣告（缺 @domain_tool(effect=)）：{t}" for t in und["tools"]]
     errors += [
-        f"檢查點未宣告（節點上沒有 @implements，設定檔也沒列為非節點、不適用或部分）："
+        f"檢查點未宣告（從程式推不出，節點上沒有 @implements，設定檔也沒列為非節點、不適用或部分）："
         f"{CHECKPOINT_LABELS[c][0]} {CHECKPOINT_LABELS[c][1]}"
         for c in und["checkpoints"]
     ]

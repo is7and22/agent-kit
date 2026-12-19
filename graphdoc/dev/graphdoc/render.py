@@ -1,23 +1,27 @@
 """facts → markdown。只讀 facts，不碰 agent：文件與 facts JSON 因此不會各說各話。"""
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any
 
-from dev.contracts.checkpoint import CHECKPOINT_LABELS
+from dev.contracts.checkpoint import CHECKPOINT_IDS
 from dev.graphdoc.diagrams import component_mermaid
 from dev.graphdoc.flowchart import flowchart_section
 from dev.graphdoc.overview import overview_sections
 from dev.graphdoc.project import GraphDocProject
-from dev.graphdoc.nodes import audit_counts, matrix_columns
-from dev.graphdoc.text import NONE, UNDECIDABLE, UNDECLARED, cell, code_list, table
+from dev.graphdoc.text import (
+    NONE,
+    STRUCTURE_LABELS,
+    UNDECLARED,
+    UNVERIFIABLE_LABELS,
+    cell,
+    checkpoint_name,
+    code_list,
+    table,
+)
 from dev.graphdoc.tools import effect_label
 
 HEADER = "<!-- 由 dev.graphdoc 產生，請勿手動編輯；改宣告後重跑產生器 -->"
-
-
-def _cp(cp: str) -> str:
-    number, name = CHECKPOINT_LABELS[cp]
-    return f"{number} {name}"
 
 
 def _sources(f: dict[str, Any]) -> list[str]:
@@ -50,40 +54,53 @@ def _node_cell(node: dict[str, Any], key: str) -> object:
 
 def _matrix(f: dict[str, Any]) -> list[str]:
     nodes = f["nodes"]
-    cols = matrix_columns(nodes)
+    cols = [cp for cp in CHECKPOINT_IDS if any(n["cells"][cp]["structure"]["state"] != "none" for n in nodes)]
     rows = [
         (f"`{n['id']}`", n["owner"], _node_cell(n, "summary"), _node_cell(n, "reads"),
-         _node_cell(n, "writes"), code_list(n["tools"]), *(n["cells"][cp]["state"] for cp in cols))
+         _node_cell(n, "writes"), code_list(n["tools"]),
+         *(STRUCTURE_LABELS[n["cells"][cp]["structure"]["state"]] for cp in cols))
         for n in nodes
     ]
-    out = ["## 三、節點 × 檢查點", "", "### 3.1 矩陣", "",
-           *table(["節點", "歸屬", "說明", "讀", "寫", "工具", *(_cp(c) for c in cols)], rows), ""]
-    counts = audit_counts(nodes)
-    out.append(f"稽核計數：做了沒宣告 {counts['wired_undeclared']}、無法判定 {counts['undecidable']}。"
-               "這兩個數字不擋 `--check`；未宣告的節點由 `--require-declared` 擋。")
-    reasons = [(f"`{n['id']}`", _cp(cp), n["cells"][cp]["reason"])
-               for n in nodes for cp in cols if n["cells"][cp]["state"] == UNDECIDABLE]
-    out += ["", "#### 無法判定的原因", ""]
-    out += table(["節點", "檢查點", "原因"], reasons) if reasons else ["無。"]
-    out += ["", "「無法判定」是宣告了但靜態看不出有沒有兌現；「未宣告」是沒寫。兩者不同，前者不擋 CI。"]
-    return out
+    out = ["## 三、節點 × 檢查點", "", "每一格只說有沒有做（結構）。整個 agent 的結論在前面的「檢查點」。", "",
+           *table(["節點", "歸屬", "說明", "讀", "寫", "工具", *(checkpoint_name(c) for c in cols)], rows)]
+    reasons = [(f"`{n['id']}`", checkpoint_name(cp), n["cells"][cp]["structure"]["detail"])
+               for n in nodes for cp in cols if n["cells"][cp]["structure"]["state"] != "none"]
+    return out + ["", "#### 每一格的依據", "", *(table(["節點", "檢查點", "依據"], reasons) if reasons else ["無。"])]
 
 
-def _off_node(f: dict[str, Any]) -> list[str]:
+_BASIS = MappingProxyType({"interface": "型別", "wiring": "接線", "detected": "偵測，不保證走得到"})
+_PROVIDERS = MappingProxyType({"agent-kit": "agent-kit", "project": "項目"})
+#: 要處理的排前面，刻意不做的其次，有接上的最後
+_ORDER = ("missing", "declared", "partial", "undeclared", "not_applicable", "wired")
+
+
+def _why(structure: dict[str, Any]) -> str:
+    detail = structure["detail"] or "推不出，也沒有宣告"
+    return f"{detail}（{_BASIS[structure['basis']]}）" if structure["basis"] else detail
+
+
+def _checkpoints(f: dict[str, Any]) -> list[str]:
     cps = f["checkpoints"]
-    out = ["", "### 3.2 非節點層級的檢查點", "", "#### 有做，實作不在節點上", ""]
-    out += table(["檢查點", "實作位置", "標準出處"],
-                 [(_cp(c["checkpoint"]), c["where"], c["standard"]) for c in cps["non_node"]]) \
-        if cps["non_node"] else ["無宣告。"]
-    out += ["", "#### 刻意不做", ""]
-    out += table(["檢查點", "理由"], [(_cp(c["checkpoint"]), c["reason"]) for c in cps["not_applicable"]]) \
-        if cps["not_applicable"] else ["無宣告。"]
-    out += ["", "#### 只做了一半", ""]
-    out += table(["檢查點", "缺的那一半"], [(_cp(c["checkpoint"]), c["pending"]) for c in cps["partial"]]) \
-        if cps["partial"] else ["無宣告。"]
-    out += ["", "### 3.3 沒有宣告的檢查點", "",
-            "數的是宣告，不是實作：沒有宣告不等於沒有做，是哪一種要人看過才知道。", ""]
-    out += [f"- {_cp(c)}" for c in cps["undeclared"]] or ["無。"]
+    standards = {c["checkpoint"]: c["standard"] for c in cps["non_node"]}
+    rows = []
+    for i in sorted(cps["items"], key=lambda i: _ORDER.index(i["structure"]["state"])):
+        s, blocked = i["structure"], i["unverifiable"]
+        proof = (f"⚠️ 無法印證（{UNVERIFIABLE_LABELS[blocked['category']]}：{blocked['reason']}）"
+                 if blocked else "⚠️ 看印證檔")
+        rows.append((checkpoint_name(i["checkpoint"]), STRUCTURE_LABELS[s["state"]], proof, _why(s),
+                     _PROVIDERS.get(s["provider"]), standards.get(i["checkpoint"])))
+    out = ["## 檢查點", "",
+           "「有沒有做」從程式結構推，推不出才看宣告。✅ 只代表有接上，內容是空的也一樣是 ✅。"
+           f"「做對沒有」由測試與評估的結果印證，本檔不寫結果，看 `graphdoc-evidence` 產的 `{f['slug']}.evidence.md`。", "",
+           *table(["檢查點", "有沒有做（結構）", "做對沒有（印證）", "依據", "由誰提供", "標準出處"], rows)]
+    if cps["rules"]:
+        out += ["", "結構規則（符合條件的節點都要實作）：", ""]
+        out += table(["檢查點", "條件", "要實作", "有實作", "沒實作"], [
+            (checkpoint_name(r["checkpoint"]), r["condition"], f"`{r['interface']}`",
+             code_list(n["node"] for n in r["nodes"] if n["ok"]),
+             code_list(n["node"] for n in r["nodes"] if not n["ok"])) for r in cps["rules"]])
+    if cps["conflicts"]:
+        out += ["", f"宣告刻意不做、程式裡卻有接上的（以程式為準）：{'、'.join(map(checkpoint_name, cps['conflicts']))}"]
     return out
 
 
@@ -204,8 +221,8 @@ def _intents(f: dict[str, Any]) -> list[str]:
 def render(facts: dict[str, Any], project: GraphDocProject) -> str:
     parts: list[list[str]] = [
         [HEADER, "", f"# {facts['title']}：agent 說明文件"],
-        *overview_sections(facts),
-        _sources(facts), _prompts(facts), _matrix(facts) + _off_node(facts),
+        *overview_sections(facts), _checkpoints(facts),
+        _sources(facts), _prompts(facts), _matrix(facts),
         _invariants(facts) + _coverage(facts), _slots(facts), _tools(facts), _errors(facts),
         _llm(facts), _guardrails(facts), _components(facts), _intents(facts),
     ]

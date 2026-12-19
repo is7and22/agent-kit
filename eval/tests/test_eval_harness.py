@@ -112,3 +112,16 @@ async def test_bad_extra_events_raise_before_any_case(tmp_path, extra, match):
     with pytest.raises(ValueError, match=match):
         await run_all(cases_path, adapter, extra_events=extra)
     assert adapter.calls == 0
+
+
+async def test_report_carries_commit_and_claimed_checkpoints(tmp_path):
+    """graphdoc 的印證指令讀這兩個欄位；沒給就是 None 與空 list，不猜。"""
+    claimed = _case("R-1")
+    claimed["metadata"]["checkpoints"] = ["hallucination"]
+    cases_path = _write_cases(tmp_path, [claimed, _case("R-2")])
+    adapter = _FakeAdapter({"R-1": True, "R-2": True})
+
+    report = await run_all(cases_path, adapter, commit="abc1234")
+    assert report["commit"] == "abc1234"
+    assert [r["checkpoints"] for r in report["results"]] == [["hallucination"], []]
+    assert (await run_all(cases_path, adapter))["commit"] is None

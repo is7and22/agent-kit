@@ -6,7 +6,8 @@
 | `--check` | 重產並與目錄中的兩份逐位元比對，另查不變量回歸 | 結束碼 1 |
 | `--require-declared` | 任何節點、tool、檢查點是「未宣告」 | 結束碼 1 |
 
-帶 `--check` 或 `--require-declared` 時另查節點標籤的 group：標籤檔有節點寫了，每個圖節點都要寫。
+帶 `--check` 或 `--require-declared` 時另查兩件事：標籤檔有節點寫了 group，每個圖節點都要寫；項目登記的
+結構規則都守住。
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from pathlib import Path
 from dev.graphdoc.check import check_files, generate, group_errors, undeclared_errors
 from dev.graphdoc.facts import default_paths
 from dev.graphdoc.project import load_project
+from dev.graphdoc.structure import rule_errors
 
 
 def run(argv: Sequence[str] | None = None) -> int:
@@ -42,7 +44,7 @@ def run(argv: Sequence[str] | None = None) -> int:
     if args.require_declared:
         errors += undeclared_errors(facts)
     if args.check or args.require_declared:
-        errors += group_errors(facts)
+        errors += group_errors(facts) + rule_errors(facts)
 
     for line in errors:
         print(line, file=sys.stderr)

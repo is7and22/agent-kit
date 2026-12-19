@@ -12,6 +12,7 @@
 | `llm_roles` | 項目的 hook | 回傳 `LlmRoles`（或有 `roles()`、`spec(role)` 的物件） |
 | `guardrail_policies` | 項目的登記表 | 護欄政策的 rail 與指法 |
 | `invariant_checks` | 項目的登記表 | 自己的不變量檢查，與 kit 內建的合併 |
+| `structure_rules` | 項目的結構規則 | 符合條件的節點都要實作某介面，見 `StructureRule` |
 | `sections` | 項目的擴充段落 | 額外段落，資料進 facts JSON，也進 `--check` 比對 |
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from dev.contracts.checkpoint import Checkpoint
 from dev.contracts.doc_config import GeneratorConfig
 from dev.contracts.guardrail import GuardrailPolicies
 from dev.contracts.invariant import InvariantRegistry, InvariantSpec, parse_invariants
@@ -47,6 +49,38 @@ class ExtraSection:
             raise ValueError("ExtraSection 的 key 與 title 必填")
 
 
+@dataclass(frozen=True)
+class RuleNode:
+    """結構規則的條件看得到的節點。刻意不帶節點名：條件寫死名單的話，新增的節點不會被涵蓋，
+    而且不會有任何訊息。"""
+
+    flow: str | None
+    kind: str
+    tools: tuple[str, ...]
+    effects: frozenset[str]   # 這些工具的副作用，`Effect` 的值，例：{"read", "write"}
+    reads: tuple[str, ...]
+    writes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class StructureRule:
+    """全稱規則：符合 `applies` 的每個項目節點都要是 `interface` 的實例，少一個就是沒接上。
+
+    `condition` 是條件的說明，印在文件上。節點要以物件掛上圖（`add_node("x", Node())`）。
+    一個節點都沒選到也算沒守住：空的「全部都有」不能當成綠。
+    """
+
+    checkpoint: Checkpoint
+    interface: type
+    condition: str
+    applies: Callable[[RuleNode], bool]
+
+    def __post_init__(self) -> None:
+        if not self.condition.strip():
+            raise ValueError("StructureRule 的 condition 必填")
+        isinstance(None, self.interface)   # 沒標 @runtime_checkable 的 Protocol 在這裡就丟 TypeError
+
+
 def _no_tools() -> Sequence[Any]:
     return ()
 
@@ -61,6 +95,7 @@ class GraphDocProject:
     guardrail_policies: GuardrailPolicies | None = None
     invariant_checks: InvariantRegistry = field(default_factory=InvariantRegistry)
     sections: tuple[ExtraSection, ...] = ()
+    structure_rules: tuple[StructureRule, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.slug.strip() or "/" in self.slug:

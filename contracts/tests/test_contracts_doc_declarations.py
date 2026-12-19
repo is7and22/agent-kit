@@ -190,6 +190,10 @@ def test_generator_config_from_mapping() -> None:
       "non_node_checkpoints": [{"checkpoint": "planning", "where": "x"}],
       "not_applicable_checkpoints": [{"checkpoint": "planning", "reason": "y"}]}, "同時出現"),
     ({"title": "假", "not_applicable_checkpoints": [{"checkpoint": "planning", "reason": " "}]}, "空白"),
+    ({"title": "假", "unverifiable_checkpoints": [
+        {"checkpoint": "planning", "category": "nope", "reason": "x"}]}, "category"),
+    ({"title": "假", "unverifiable_checkpoints": [
+        {"checkpoint": "planning", "category": "other", "reason": "x"}] * 2}, "重複登記"),
 ])
 def test_generator_config_rejects(data: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):

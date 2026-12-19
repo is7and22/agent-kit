@@ -305,11 +305,13 @@ containers =
     dev.graphdoc
 layers =
     __main__
-    cli
+    cli | evidence_cli | pytest_plugin
     check
     render
+    evidence_render
+    evidence
     diagrams | flowchart | overview
     facts
-    nodes | tools | invariants | kinds | stages | context
+    nodes | tools | invariants | kinds | stages | context | structure
     graphread | project | flowread | labels | usage
     text

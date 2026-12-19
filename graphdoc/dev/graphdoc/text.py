@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Sequence
+from types import MappingProxyType
+
+from dev.contracts.checkpoint import CHECKPOINT_LABELS
 
 # 指紋只有一份定義，在 dev.prompts：提示詞檔、鎖檔、trace 與本文件同一個值
 from dev.prompts import fingerprint as fingerprint
@@ -28,6 +31,25 @@ NONE = "—"
 DECLARED = "宣告"
 DECLARED_WIRED = "宣告，接線一致"
 WIRED_UNDECLARED = "做了沒宣告"
+
+#: 檢查點「有沒有做」那一欄（`structure`）的顯示。✅ 只代表有接上，不代表做對
+STRUCTURE_LABELS = MappingProxyType({
+    "wired": "✅ 有接上",
+    "missing": "❌ 沒接上",
+    "partial": "⚠️ 只做了一半（宣告）",
+    "declared": "⚠️ 宣告，未由結構保證",
+    "not_applicable": "刻意不做（宣告）",
+    "undeclared": "⚠️ 未宣告",
+    "none": NONE,
+})
+UNVERIFIABLE_LABELS = MappingProxyType({
+    "usage_restriction": "用途限制", "physical_deletion": "物理刪除", "other": "其他",
+})
+
+
+def checkpoint_name(cp: str) -> str:
+    number, name = CHECKPOINT_LABELS[cp]
+    return f"{number} {name}"
 
 
 def dump_json(data: object) -> str:

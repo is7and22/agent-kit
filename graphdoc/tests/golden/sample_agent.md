@@ -77,6 +77,26 @@ flowchart TB
 |---|---|---|---|
 | `confirm_client_tool_calls` | 確認寫入動作 | 規則 | — |
 
+## 檢查點
+
+「有沒有做」從程式結構推，推不出才看宣告。✅ 只代表有接上，內容是空的也一樣是 ✅。「做對沒有」由測試與評估的結果印證，本檔不寫結果，看 `graphdoc-evidence` 產的 `sample_agent.evidence.md`。
+
+| 檢查點 | 有沒有做（結構） | 做對沒有（印證） | 依據 | 由誰提供 | 標準出處 |
+|---|---|---|---|---|---|
+| 1 意圖識別 | ❌ 沒接上 | ⚠️ 看印證檔 | IntentRouter 沒有注入 intent_classifier，不分類（接線） | agent-kit | — |
+| 9 信心分數／轉真人 | ❌ 沒接上 | ⚠️ 看印證檔 | IntentRouter 沒有注入 intent_classifier，不分類（接線） | agent-kit | — |
+| 2 實體抽取 | ⚠️ 宣告，未由結構保證 | ⚠️ 看印證檔 | 只有節點上的宣告 | — | — |
+| 7 人機協作 | ⚠️ 宣告，未由結構保證 | ⚠️ 看印證檔 | interrupt() 是執行期呼叫，圖上看不出 | — | — |
+| 8 護欄 | ⚠️ 宣告，未由結構保證 | ⚠️ 看印證檔 | 節點自己宣告是 confirm-before-write 的執行點 | — | — |
+| 10 可觀測性 | ⚠️ 宣告，未由結構保證 | ⚠️ 看印證檔 | IntentRouter 組 config 時帶入呼叫端注入的 callbacks | — | — |
+| 11 評估 | ⚠️ 宣告，未由結構保證 | ⚠️ 看印證檔 | 範例的 eval 案例 | — | EXAMPLE-EVAL-STD |
+| 5b 長期記憶 | 刻意不做（宣告） | ⚠️ 看印證檔 | 範例不跨對話保存 | — | — |
+| 6 規劃 | 刻意不做（宣告） | ⚠️ 看印證檔 | 下一步由路由函式決定 | — | — |
+| 12 幻覺 | 刻意不做（宣告） | ⚠️ 看印證檔 | 範例只回固定文字 | — | — |
+| 3 工具呼叫 | ✅ 有接上 | ⚠️ 看印證檔 | 節點拿到工具（ToolNode 或 grant_tools）（接線） | agent-kit | — |
+| 4 狀態管理 | ✅ 有接上 | ⚠️ 看印證檔 | StateGraph 的 state 是 ChatState（接線） | 項目 | — |
+| 5 短期記憶 | ✅ 有接上 | ⚠️ 看印證檔 | 圖編進了注入的 checkpointer（產生文件時是建圖 hook 給的）（接線） | 項目 | — |
+
 ## 一、人工宣告來源
 
 | 檔案 | 宣告什麼 |
@@ -99,59 +119,32 @@ flowchart TB
 
 ## 三、節點 × 檢查點
 
-### 3.1 矩陣
+每一格只說有沒有做（結構）。整個 agent 的結論在前面的「檢查點」。
 
 | 節點 | 歸屬 | 說明 | 讀 | 寫 | 工具 | 1 意圖識別 | 2 實體抽取 | 3 工具呼叫 | 7 人機協作 | 8 護欄 | 9 信心分數／轉真人 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `intercept_turn` | kit | 攔截檢查 | — | — | — | — | — | — | — | 無法判定 | — |
+| `intercept_turn` | kit | 攔截檢查 | — | — | — | — | — | — | — | ❌ 沒接上 | — |
 | `intercept_reply` | kit | 攔截回覆 | — | — | — | — | — | — | — | — | — |
-| `classify_intent` | kit | 判斷意圖 | — | — | — | 宣告 | — | — | — | — | 宣告 |
+| `classify_intent` | kit | 判斷意圖 | — | — | — | ❌ 沒接上 | — | — | — | — | ❌ 沒接上 |
 | `confirm_client_tool_calls` | kit | 確認寫入動作 | — | — | — | — | — | — | — | — | — |
-| `request:collect` | 項目 | 從這一輪的話抽出品項 | `messages` | `form_slots`（dict） | `lookup_item` | — | 宣告 | 宣告，接線一致 | — | — | — |
+| `request:collect` | 項目 | 從這一輪的話抽出品項 | `messages` | `form_slots`（dict） | `lookup_item` | — | ⚠️ 宣告，未由結構保證 | ✅ 有接上 | — | — | — |
 | `request:ask_missing` | 項目 | 問還缺的欄位 | — | `messages`（list） | — | — | — | — | — | — | — |
-| `request:confirm` | 項目 | 送出前請使用者確認 | `form_slots` | — | — | — | — | — | 無法判定 | 宣告，接線一致 | — |
-| `request:submit` | 項目 | 確認後送出申請 | `form_slots` | `messages`（list） | `submit_item` | — | — | 宣告，接線一致 | — | — | — |
+| `request:confirm` | 項目 | 送出前請使用者確認 | `form_slots` | — | — | — | — | — | ⚠️ 宣告，未由結構保證 | ⚠️ 宣告，未由結構保證 | — |
+| `request:submit` | 項目 | 確認後送出申請 | `form_slots` | `messages`（list） | `submit_item` | — | — | ✅ 有接上 | — | — | — |
 | `chat:reply` | kit | 閒聊 | — | — | — | — | — | — | — | — | — |
 
-稽核計數：做了沒宣告 0、無法判定 2。這兩個數字不擋 `--check`；未宣告的節點由 `--require-declared` 擋。
+#### 每一格的依據
 
-#### 無法判定的原因
-
-| 節點 | 檢查點 | 原因 |
+| 節點 | 檢查點 | 依據 |
 |---|---|---|
-| `intercept_turn` | 8 護欄 | 宣告了護欄，但沒有 enforces 指到任何政策 |
+| `intercept_turn` | 8 護欄 | IntentRouter 沒有注入 turn_interceptors，攔截節點什麼都不攔 |
+| `classify_intent` | 1 意圖識別 | IntentRouter 沒有注入 intent_classifier，不分類 |
+| `classify_intent` | 9 信心分數／轉真人 | IntentRouter 沒有注入 intent_classifier，不分類 |
+| `request:collect` | 2 實體抽取 | 只有節點上的宣告 |
+| `request:collect` | 3 工具呼叫 | 節點拿到工具（ToolNode 或 grant_tools） |
 | `request:confirm` | 7 人機協作 | interrupt() 是執行期呼叫，圖上看不出 |
-
-「無法判定」是宣告了但靜態看不出有沒有兌現；「未宣告」是沒寫。兩者不同，前者不擋 CI。
-
-### 3.2 非節點層級的檢查點
-
-#### 有做，實作不在節點上
-
-| 檢查點 | 實作位置 | 標準出處 |
-|---|---|---|
-| 4 狀態管理 | dev.chat.state.ChatState | — |
-| 5 短期記憶 | IntentRouter 的 checkpointer | — |
-| 11 評估 | 範例的 eval 案例 | EXAMPLE-EVAL-STD |
-| 10 可觀測性 | IntentRouter 組 config 時帶入呼叫端注入的 callbacks | — |
-
-#### 刻意不做
-
-| 檢查點 | 理由 |
-|---|---|
-| 6 規劃 | 下一步由路由函式決定 |
-| 5b 長期記憶 | 範例不跨對話保存 |
-| 12 幻覺 | 範例只回固定文字 |
-
-#### 只做了一半
-
-無宣告。
-
-### 3.3 沒有宣告的檢查點
-
-數的是宣告，不是實作：沒有宣告不等於沒有做，是哪一種要人看過才知道。
-
-無。
+| `request:confirm` | 8 護欄 | 節點自己宣告是 confirm-before-write 的執行點 |
+| `request:submit` | 3 工具呼叫 | 節點拿到工具（ToolNode 或 grant_tools） |
 
 ## 四、不變量
 

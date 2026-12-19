@@ -18,6 +18,7 @@
 |---|---|
 | `graph` | 圖的中立描述：`NodeSpec`、`EdgeSpec`、`CallSpec`、`NodeKind` |
 | `node_io` | 節點讀寫哪些 state key（`@node_io`）、流程圖標籤 |
+| `node_base` | 節點的基底類別（`NodeBase`、`EntityExtractor`）：有沒有做由繼承保證 |
 | `node_contract` | 驗證上游輸出是否滿足下游讀取（`validate_node_contracts`） |
 | `domain_tool` | tool 的副作用類別（`Effect`），`effect` 無預設值，漏寫即 `TypeError` |
 | `checkpoint` | 12 面向設計檢查點（`@implements`） |

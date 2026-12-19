@@ -9,6 +9,8 @@
 | `PromptLibrary`，而函式裡寫了它底下某支提示詞的名稱 | 同上 |
 | LangChain 的模型物件 | 用了模型（看不出是哪份提示詞） |
 | `ToolNode` | 用了工具 |
+| `langgraph.types.interrupt` | 會停下來等人（引用了，不保證每條路都會呼叫到） |
+| `grant()` 發放的能力物件 | 拿到了能力 |
 | 物件類別或模組上的 `EXTERNAL_DATA_FLOWS` | 對外資料流（`ExternalDataFlow`） |
 
 只往 kit 與項目自己的套件裡走；LangChain 等框架的函式只看閉包裡收了什麼，不看內部。找不到證據不代表沒有用，
@@ -30,7 +32,9 @@ from langchain_core.runnables import RunnableBinding, RunnableSequence
 from langchain_core.tools import BaseTool
 from langgraph.prebuilt import ToolNode
 from langgraph.pregel import Pregel
+from langgraph.types import interrupt
 
+from dev.contracts.capability import is_granted
 from dev.contracts.external_call import ExternalDataFlow
 from dev.prompts import Prompt, PromptLibrary, RenderedPrompt
 
@@ -43,6 +47,8 @@ _FLOWS_ATTR = "EXTERNAL_DATA_FLOWS"
 class Usage:
     model: bool = False
     tools: bool = False
+    interrupts: bool = False
+    granted: bool = False
     prompts: set[str] = field(default_factory=set)
     flows: list[ExternalDataFlow] = field(default_factory=list)
 
@@ -139,7 +145,11 @@ class _Reader:
 
     def value(self, value: Any, names: _Names) -> None:
         """`names` 是引用這個值的函式用到的名字：物件只看那個函式碰得到的屬性。"""
-        if isinstance(value, str):
+        if value is interrupt:
+            self.usage.interrupts = True
+        elif is_granted(value):
+            self.usage.granted = True
+        elif isinstance(value, str):
             if value in self.prompt_texts:
                 self._prompt(self.prompt_texts[value])
         elif isinstance(value, (Prompt, RenderedPrompt)):

@@ -135,6 +135,11 @@ class _UsageRecordingProxy:
         return f"<granted {object.__getattribute__(self, '_inner')!r}>"
 
 
+def is_granted(obj: object) -> bool:
+    """這個物件是不是 `grant()` 發放出去的能力。看型別，不取用它的屬性（取用會記成用過）。"""
+    return type(obj) is _UsageRecordingProxy
+
+
 def grant_usage_report() -> dict[str, bool]:
     """`{grantee: 本行程內有沒有取用過}`。部署流程取它寫進 ledger。
 

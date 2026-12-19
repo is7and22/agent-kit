@@ -48,6 +48,7 @@ async def run_all(
     *,
     verbose: bool = False,
     extra_events: Mapping[str, str] | None = None,
+    commit: str | None = None,
 ) -> dict:
     """跑整份案例集，回傳報告的通用部分。項目專屬欄位由呼叫端自己補，見模組
     docstring。
@@ -61,7 +62,7 @@ async def run_all(
     """
     data = load_cases(cases_path)
     return await run_cases(
-        data, adapter, cases_file=cases_path.name, verbose=verbose, extra_events=extra_events
+        data, adapter, cases_file=cases_path.name, verbose=verbose, extra_events=extra_events, commit=commit
     )
 
 
@@ -72,11 +73,15 @@ async def run_cases(
     cases_file: str,
     verbose: bool = False,
     extra_events: Mapping[str, str] | None = None,
+    commit: str | None = None,
 ) -> dict:
     """跑已經讀進來的案例集（`{"version", "items"}`），其餘同 `run_all`。
 
     案例不在檔案裡時用這支，例如 `dev.eval.recorded.load_recorded_cases` 讀出來的
     已收案例。`cases_file` 是報告裡記的來源名稱。
+
+    `commit`：這次評估跑在哪個 commit，由呼叫端給，原樣寫進報告。案例的 `metadata.checkpoints`
+    （它驗哪幾個設計檢查點）也原樣帶進結果。graphdoc 的印證指令靠這兩個判斷印證了什麼、有沒有過期。
     """
     check_extra_events(extra_events)
     results = []
@@ -89,6 +94,7 @@ async def run_cases(
             "title": case["metadata"].get("title"),
             "bucket": case["metadata"].get("bucket"),
             "measurement_kind": case["metadata"].get("measurement_kind"),
+            "checkpoints": list(case["metadata"].get("checkpoints") or ()),
             "passed": comparison.passed,
             "first_divergence_turn": comparison.first_divergence_turn,
             "depth_reached": observations[-1].get("depth_reached") if observations else None,
@@ -116,6 +122,7 @@ async def run_cases(
     n_pass = sum(1 for r in regression_results if r["passed"])
     return {
         "run_at": datetime.now(UTC).isoformat(),
+        "commit": commit,
         "cases_file": cases_file,
         "cases_version": data.get("version"),
         "summary": {
