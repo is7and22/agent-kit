@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-evidence-fingerprint
 dispatched_at: 2026-12-19T15:36:41
+closed_at: 2026-12-19T15:44:35
+closed_sha: 746f702
 ---
 # 印證的過期改看 agent 的輸入指紋，不看整個 commit
 
@@ -74,3 +76,4 @@ authorized: 「要」（2026-12-19，使用者對協調 mini-16 (3)；回「過�
 ### diff 審查：
 
 風險低，依分級不開審查子代理。`python-expert` 的清單自查過，沒有新的 `except Exception`，動態取值都註明理由。
+- 15:44 session-window：結案 backend-ak-evidence-fingerprint @ 746f702
