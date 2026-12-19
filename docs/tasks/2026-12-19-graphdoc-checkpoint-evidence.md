@@ -1,10 +1,12 @@
 ---
 type: ticket
-status: dispatched
+status: closed
 repo: agent-kit
 maps_to: [賦能]
 session: backend-ak-checkpoint-evidence
 dispatched_at: 2026-12-19T14:24:34
+closed_at: 2026-12-19T14:38:03
+closed_sha: 51955a4
 ---
 # graphdoc 檢查點分兩欄：有沒有做由程式結構推，做對沒有由測試與評估結果印證
 
@@ -150,3 +152,4 @@ authorized: 「或是檢查是否agent 有遵循實作.應該透過評估，代�
 ### 測試結果
 
 - 14:37 backend-ak-checkpoint-evidence：Python 3.11.18 與 3.14 整套各 1298 通過、75 跳過；mypy、import-linter、`pre-commit run --all-files` 綠。graphdoc 的 golden 與 docflow 的三份文件已重產，`--check` 綠
+- 14:38 session-window：結案 backend-ak-checkpoint-evidence @ 51955a4
