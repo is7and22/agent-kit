@@ -74,6 +74,13 @@ async def test_any_part_of_the_same_source_counts() -> None:
         ("第一行第二行", "第一行\n  第二行"),
         ("version 1.0", "the version\n1.0 (final)"),
         ("共15件", "共 15 件"),
+        ("版本是 1.2", "版本是 1.2，3 月發布"),
+        ("數量是 15", "數量是 15，20 日到貨"),
+        ("20 日到貨", "數量是 15，20 日到貨"),
+        ("數量是 15,20 日", "數量是 15，20 日到貨"),
+        ("共 15, 20", "共 15, 20, 30 件"),
+        ("The cost is 15", "The cost is 15. 2 items left"),
+        ("１，２３４ 元", "共 1,234 元"),
     ],
 )
 async def test_whitespace_and_width_do_not_matter(excerpt: str, text: str) -> None:
@@ -87,6 +94,9 @@ async def test_whitespace_and_width_do_not_matter(excerpt: str, text: str) -> No
         ("共 1", "共 15 件"),
         ("234 元", "共 1,234 元"),
         ("共 1", "共 1.5 倍"),
+        ("共 1，", "共 1,234 元"),
+        ("２３４ 元", "共 １，２３４ 元"),
+        ("15", "1520"),
         ("12", "1 2"),
         ("102", "10²"),
         ("可以退貨", "不可退貨"),
@@ -143,9 +153,9 @@ def _flow(gate: CitationGate) -> Any:
     return builder.compile()
 
 
-async def _run(flow: Any) -> tuple[TurnResult, NewAnswer]:
+async def _run(flow: Any, checkpointer: MemorySaver | None = None) -> tuple[TurnResult, NewAnswer]:
     store = FakeStore()
-    agent = IntentRouter(flows={"main": flow}, default_flow="main", checkpointer=MemorySaver())
+    agent = IntentRouter(flows={"main": flow}, default_flow="main", checkpointer=checkpointer or MemorySaver())
     turn = TurnInput(
         agent=agent,
         thread_id=THREAD,
@@ -245,10 +255,17 @@ async def test_unknown_action_is_an_error_not_a_delivery() -> None:
     assert gate.reports == []
 
 
+@pytest.mark.parametrize("bad", [{"on_missing": None}, {"on_missing": "mark"}, {"on_uncited": "mark"}])
+def test_misconfigured_action_fails_at_construction(bad: dict[str, Any]) -> None:
+    """會紅：設定漏了變成 None，找不到的依據照樣交出。"""
+    with pytest.raises(TypeError, match="要是 CitationAction"):
+        Gate([ALTERED], **{"on_missing": CitationAction.BLOCK, **bad})
+
+
 async def test_blank_citation_from_the_model_is_recorded_as_not_found() -> None:
     """模型寫的依據可能是空的或含 NUL：記成找不到，不能讓整輪失敗。"""
     with collect_record_part() as bucket:
-        await Gate([Citation("", excerpt="a\x00b")], on_missing=CitationAction.BLOCK)({})
+        await Gate([Citation("", excerpt="a\x00b\ud800", url="https://example.test/\x00")], on_missing=CitationAction.BLOCK)({})
     (item,) = bucket.part.evidence or ()
     assert (item["source"], item["excerpt"], item["check"]["found"]) == ("（沒有寫來源）", "ab", False)
 
@@ -272,8 +289,11 @@ async def test_gate_works_as_open_exit_after_step() -> None:
         system_prompt="假的提示詞",
         after=[("check", ExitGate(on_missing=CitationAction.BLOCK))],
     )
-    result, _ = await _run(flow)
+    store = MemorySaver()
+    result, _ = await _run(flow, store)
     assert result.text == REFUSAL
+    saved = store.get({"configurable": {"thread_id": THREAD}})
+    assert saved is not None and [m.content for m in saved["channel_values"]["messages"]] == ["問", REFUSAL]
 
 
 @pytest.mark.parametrize(

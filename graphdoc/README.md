@@ -179,7 +179,7 @@ kit 推得出的：
 | 意圖識別、信心分數 | `IntentRouter` 注入了 `intent_classifier`（信心分數另要門檻大於 0） |
 | 護欄 | `IntentRouter` 注入了 `turn_interceptors`。`enforces` 是節點自己貼的，算宣告 |
 | 可觀測性 | `IntentRouter` 建構時注入了 `callbacks`。只在每次請求帶入的看不到 |
-| 幻覺 | 圖上有節點繼承 `dev.chat.citation.CitationGate`，子圖每一層都看。沒有掛、也沒有任何宣告時是 `missing`，同時仍列在 `undeclared`，`--require-declared` 照樣擋 |
+| 幻覺 | 圖上有節點繼承 `dev.chat.citation.CitationGate`，子圖每一層都看。要以節點物件掛上圖，掛 `gate.__call__` 或再包一層函式認不出來。沒有掛、也沒有任何宣告時是 `missing`，同時仍列在 `undeclared`，`--require-declared` 照樣擋 |
 
 規劃、評估推不出來，要靠結構規則或宣告。
 

@@ -55,3 +55,24 @@ agent 的回答會附依據（引用的段落、資料列、文件片段）。ki
 3. graphdoc：有掛與沒掛的兩張虛構圖，幻覺結構欄分別是有接上、沒接上
 4. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；README 更新；併 main 並 push，傳 [完成] 後停
 - 14:49 session-window：派出 backend-ak-citation-check
+
+## 進度
+
+- 14:58 backend-ak-citation-check：程式、測試、README 完成。做法：`dev.chat.citation.CitationGate` 節點放在交出回答之前，結果寫進紀錄 `evidence` 每項的 `check`（不加資料庫欄位）；graphdoc 看圖上有沒有這個節點，子圖每一層都看
+- 14:58 backend-ak-citation-check：讀取端已驗：查核結果寫進真的 Postgres，管理端單筆讀得回 `check`（`tests/test_turn_evidence_end_to_end.py`）
+
+### 暫定決策
+
+- 14:58 backend-ak-citation-check：暫定：交回重寫的那一版不進紀錄，只記一行 log 的條數（`evidence` 是累加的，進了會跟最後交出那一版的依據混在一起）
+- 14:58 backend-ak-citation-check：暫定：一條依據都沒附時預設照常交出，項目可用 `on_uncited` 改（寒暄沒有依據可附；README 寫明每個回答都該有依據的 agent 要設）
+- 14:58 backend-ak-citation-check：暫定：沒掛查核的 agent 判「沒接上」，但仍列在未宣告，`--require-declared` 擋的範圍不變（只改判定的話會少擋一項）
+- 14:58 backend-ak-citation-check：暫定：來源範圍是不是「這次執行取到的」由項目保證，kit 看不出來，README 寫明
+
+### diff 審查：
+
+唯讀子代理，載 `python-expert`。必修 2、可修 6，都已改。
+
+- 必修，已修：數字旁的全形逗號、「逗號＋空白」被當成千分位，照抄原文的依據被判找不到；補「該找得到」的案例
+- 必修，已修：`on_missing` 是 `None`（設定漏了）時找不到的依據照樣交出；改成建構時就丟錯
+- 可修，已修：落單的 surrogate 讓整筆紀錄寫不進去；`url` 含 NUL、欄位是 `None` 時整輪失敗；模組範例漏 `@text_reply_node`；`on_uncited` 設 `MARK` 的說明；開放出口測試補驗對話歷史；graphdoc README 寫明要掛節點物件
+- 不修：逐字比對的固有限制（「可以退貨」在「不可以退貨」裡找得到），README 已提醒摘錄要完整一句，可換查核器；大小寫與零寬字元不同判找不到，單子只要求空白與全半形

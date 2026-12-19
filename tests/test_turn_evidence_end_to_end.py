@@ -149,7 +149,7 @@ class _MarkingGate(CitationGate):
         return CitedAnswer(
             citations=[
                 Citation("row:1", "第一筆", excerpt="數量是 5 件"),
-                Citation("row:1", "第一筆", excerpt="數量是 50 件\x00"),
+                Citation("row:1", "第一筆", excerpt="數量是 50 件\x00\ud800"),
             ],
             sources=[Source("row:1", "假品項的數量是５件。")],
         )

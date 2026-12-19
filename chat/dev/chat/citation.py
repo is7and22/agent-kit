@@ -15,6 +15,10 @@
         async def withhold(self, state, report):
             return {"messages": [AIMessage(content="找不到可靠的依據，這題先不回答。")]}
 
+        @text_reply_node          # 這個節點自己把文字送給使用者時才要；漏了使用者收不到字
+        async def __call__(self, state):
+            return await super().__call__(state)
+
     builder.add_node("check_citations", CheckCitations(on_missing=CitationAction.BLOCK))
 
 ## 來源只放這次執行取到的
@@ -112,22 +116,40 @@ class CitationChecker(Protocol):
 
 # 全形的 ASCII（！到～）與全形空白。不用 NFKC：它會把 10² 變成 102，內容不同也算相同
 _HALF_WIDTH = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)} | {0x3000: 0x20}
-_WORD_GAP = re.compile(r"(?<=[0-9A-Za-z])\s+(?=[0-9A-Za-z])")
-_OTHER_SPACE = re.compile(r"(?<![0-9A-Za-z])\s+|\s+(?![0-9A-Za-z\s])")
+# 半形數字之間的全形逗號、句點是句讀，不是千分位或小數點：補一格空白，跟 `1,234` 分得開
+_WIDE_PAUSE = re.compile(r"(?<=[0-9])([，．])(?=[0-9])")
+_SPACE = re.compile(r"\s+")
+_WORD_END = re.compile(r"[0-9A-Za-z]")
+_NUMBER_PAUSE = re.compile(r"[0-9][.,]")
 
 
 def normalize(text: str) -> str:
-    """全形英數與標點轉半形、去空白。英數字之間的空白留一格：`1 2` 與 `12` 是不同的內容。"""
-    return _OTHER_SPACE.sub("", _WORD_GAP.sub(" ", text.translate(_HALF_WIDTH).strip()))
+    """全形英數與標點轉半形、去空白。
+
+    兩種空白留一格，拿掉會變成別的內容：英數字之間（`1 2` 不是 `12`），數字後的逗號、句點與下一個
+    數字之間（`15, 20` 是兩個數，`1,234` 是一個）。
+    """
+    half = _WIDE_PAUSE.sub(r"\1 ", text).translate(_HALF_WIDTH).strip()
+
+    def gap(m: re.Match[str]) -> str:
+        before, after = half[max(0, m.start() - 2):m.start()], half[m.end()]   # strip 過，空白後面一定有字
+        words = _WORD_END.fullmatch(before[-1]) and _WORD_END.fullmatch(after)
+        pause = _NUMBER_PAUSE.fullmatch(before) and after in "0123456789"
+        return " " if words or pause else ""
+
+    return _SPACE.sub(gap, half)
 
 
 def _contains(text: str, excerpt: str) -> bool:
-    """`excerpt` 逐字出現在 `text`，而且沒有把數字切斷：`5件` 不算出現在 `15件` 裡。"""
-    pattern = re.escape(excerpt)
+    """`excerpt` 逐字出現在 `text`，而且沒有把數字切斷：`5件` 不算出現在 `15件` 裡。兩者都正規化過。"""
+    # 摘錄自己中間的 `15,20` 與 `15, 20` 只差空白或全半形，算相同
+    pattern = re.sub(r"(?<=[0-9])(,|\\\.)(?:\\ )?(?=[0-9])", r"\1 ?", re.escape(excerpt))
     if excerpt[0] in "0123456789":
         pattern = r"(?<![0-9])(?<![0-9][.,])" + pattern
     if excerpt[-1] in "0123456789":
         pattern += r"(?![0-9])(?![.,][0-9])"
+    elif _NUMBER_PAUSE.fullmatch(excerpt[-2:]):
+        pattern += r"(?![0-9])"
     return re.search(pattern, text) is not None
 
 
@@ -156,11 +178,15 @@ class ExactCitationChecker:
 CitationPolicy = CitationAction | Callable[[Any, tuple[CitationResult, ...]], CitationAction]
 
 
+def _is_policy(value: object) -> bool:
+    return isinstance(value, CitationAction) or callable(value)
+
+
 class CitationGate(NodeBase):
     """交出回答前的查核節點，見模組 docstring。
 
     - `on_missing`：有依據找不到時的處置，必填
-    - `on_uncited`：回答一條依據都沒附時的處置。預設 `None` 照常交出（寒暄沒有依據可附），紀錄的
+    - `on_uncited`：回答一條依據都沒附時的處置（`MARK` 時 `report.missing` 是空的，要看 `report.action`）。預設 `None` 照常交出（寒暄沒有依據可附），紀錄的
       `evidence` 是空清單；每個回答都該有依據的 agent 要設，不然模型不附依據就繞過查核
     - `checker`：預設 `ExactCitationChecker`
 
@@ -175,6 +201,11 @@ class CitationGate(NodeBase):
         on_uncited: CitationPolicy | None = None,
         checker: CitationChecker | None = None,
     ) -> None:
+        # 從設定檔讀來的處置可能漏了或是字串；`None` 不擋的話，找不到的依據會照樣交出
+        if not _is_policy(on_missing):
+            raise TypeError(f"on_missing 要是 CitationAction 或函式：{on_missing!r}")
+        if on_uncited is not None and not _is_policy(on_uncited):
+            raise TypeError(f"on_uncited 要是 CitationAction、函式或 None：{on_uncited!r}")
         self._on_missing = on_missing
         self._on_uncited = on_uncited
         self._checker: CitationChecker = checker if checker is not None else ExactCitationChecker()
@@ -220,7 +251,7 @@ class CitationGate(NodeBase):
 
 
 def _evidence(result: CitationResult, action: CitationAction | None) -> dict[str, object]:
-    """查核結果 → 紀錄的 `evidence` 一項。`source`、`label`、`excerpt` 可能是模型寫的，空的或含 NUL 也要記得下來。"""
+    """查核結果 → 紀錄的 `evidence` 一項。`source`、`label`、`excerpt` 可能是模型寫的，空的或含存不進去的字元也要記得下來。"""
     c = result.citation
     check: dict[str, object] = {"found": result.found}
     if not result.found:
@@ -231,7 +262,7 @@ def _evidence(result: CitationResult, action: CitationAction | None) -> dict[str
     return {
         "source": source,
         "label": _storable(c.label) or source,
-        "url": c.url,
+        "url": None if c.url is None else _storable(c.url),
         "excerpt": None if c.excerpt is None else _storable(c.excerpt),
         "version": c.version,
         "readAt": c.read_at,
@@ -239,8 +270,9 @@ def _evidence(result: CitationResult, action: CitationAction | None) -> dict[str
     }
 
 
-def _storable(text: str) -> str:
-    return text.replace("\x00", "")
+def _storable(text: str | None) -> str:
+    """拿掉 Postgres 的 jsonb 不收的 NUL 與落單的 surrogate。模型的 JSON 漏了欄位時會是 None。"""
+    return (text or "").replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
 
 
 __all__ = [

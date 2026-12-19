@@ -553,10 +553,10 @@ builder.add_node("check_citations", CheckCitations(on_missing=CitationAction.BLO
 | 參數 | 內容 |
 |---|---|
 | `on_missing` | 必填，kit 沒有預設。`BLOCK` 擋下、`MARK` 標記後照交、`REWRITE` 交回重寫；也可以給函式 `(state, results) -> CitationAction` |
-| `on_uncited` | 回答一條依據都沒附時的處置。預設照常交出（寒暄沒有依據可附）。每個回答都該有依據的 agent 要設，不然模型不附依據就繞過查核 |
+| `on_uncited` | 回答一條依據都沒附時的處置。預設照常交出（寒暄沒有依據可附）。每個回答都該有依據的 agent 要設，不然模型不附依據就繞過查核。設 `MARK` 時 `report.missing` 是空的，`deliver` 要看 `report.action` |
 | `checker` | 預設 `ExactCitationChecker`。語意比對自己實作 `CitationChecker`：每條依據回一筆 `CitationResult`，少回或順序不對就丟錯 |
 
-預設的比對：先用 `source` 找來源，再看 `excerpt` 有沒有逐字出現在那份來源裡。空白與全半形的差異不計，數字不能被切斷（`5件` 不算出現在 `15件` 裡）。編號對而內容被改過、沒附 `excerpt`，都是找不到。很短的摘錄容易剛好出現在來源裡，提示詞要求模型附完整的一句。
+預設的比對：先用 `source` 找來源，再看 `excerpt` 有沒有逐字出現在那份來源裡。空白與全半形的差異不計，數字不能被切斷（`5件` 不算出現在 `15件` 裡；`15，20 日` 的逗號是句讀，引 `15` 找得到）。編號對而內容被改過、沒附 `excerpt`，都是找不到。很短的摘錄容易剛好出現在來源裡，提示詞要求模型附完整的一句。
 
 接的時候要注意：
 
@@ -576,7 +576,7 @@ builder.add_node("check_citations", CheckCitations(on_missing=CitationAction.BLO
 
 - 掛了查核就由它交 `evidence`，其他節點不要再交同一批，會重複
 - 交回重寫的那一版不進紀錄，只記一行 log（條數）：`evidence` 是累加的，進了會跟最後交出那一版的依據混在一起
-- 一條依據都沒附的，`evidence` 是空清單
+- 一條依據都沒附的，`evidence` 是空清單，採用哪種處置不另外記
 
 ### 人的決定：續答那一輪
 
