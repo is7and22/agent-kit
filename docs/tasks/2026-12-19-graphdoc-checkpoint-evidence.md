@@ -1,8 +1,10 @@
 ---
 type: ticket
-status: open
+status: dispatched
 repo: agent-kit
 maps_to: [賦能]
+session: backend-ak-checkpoint-evidence
+dispatched_at: 2026-12-19T14:24:34
 ---
 # graphdoc 檢查點分兩欄：有沒有做由程式結構推，做對沒有由測試與評估結果印證
 
@@ -56,3 +58,4 @@ authorized: 「或是檢查是否agent 有遵循實作.應該透過評估，代�
 2. 一份結果檔含通過、失敗、缺少三種：印證檔三個檢查點各為已印證、失敗、沒有印證；換一個 commit 標過期。會紅：讀宣告或不比 commit
 3. 盤點表在單子進度，每種宣告都有歸類；改成結構保證的項目，拿掉宣告後判定不變
 4. Python 3.11 與 3.14 測試綠、`pre-commit run --all-files` 綠；README 與 golden 更新；併 main 並 push，傳 [完成] 後停
+- 14:24 session-window：派出 backend-ak-checkpoint-evidence
